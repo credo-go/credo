@@ -8,6 +8,7 @@ These changes are on `main` and not yet in a release.
 
 | v0.26 | Unreleased |
 | --- | --- |
+| `app.Provide(NewT)` beside `app.Manage(NewT)`, or an `app.Alias` of the type `NewT` returns, which built two values | Keep one of the two, since `Finalize` fails otherwise: the `Provide` call when other code resolves `T`, the `Manage` call when nothing does. A second value comes from a constructor that returns a type of its own |
 | `app.Provide(NewT)` beside `app.Workers().Continuous(name, NewT)` or `Scheduled`, or an `app.Alias` of the type `NewT` returns, which built two values | `app.Workers().Continuous(name, (*T).Run)`, which runs the binding's value: `Finalize` fails otherwise. A worker that needs a value of its own gets it from a constructor that returns a type of its own |
 | `q.Where("tenant = ?", "a").WhereOr("grp = ?", "z")` on a `SelectQuery`, which reads `WHERE (tenant = 'a') OR (grp = 'z')` | One `Where`, `Where("tenant = ? OR grp = ?", "a", "z")`, or one callback with both conditions, `ApplyFilter(func(f *sqldb.Filter) { f.Where("tenant = ?", "a").WhereOr("grp = ?", "z") })`. Moving the `WhereOr` alone into a callback changes the query: `Where("tenant = ?", "a").ApplyFilter(func(f *sqldb.Filter) { f.WhereOr("grp = ?", "z") })` reads `WHERE (tenant = 'a') AND ((grp = 'z'))` |
 | A loop of `q.WhereOr(…)` over a list | The same loop of `f.WhereOr(…)` inside one `ApplyFilter` callback: a `WhereOr` that begins the callback begins its group |

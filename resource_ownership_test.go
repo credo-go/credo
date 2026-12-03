@@ -333,7 +333,9 @@ func (w *ownHolder) Run(ctx context.Context) error {
 // a Manage constructor builds is not a binding and cannot be a view. One
 // that embeds a bound resource fails the start, registered before the
 // binding or after it, naming the named field; one that returns the
-// binding's own value names the remedy that drops the second registration.
+// binding's own value under another result type names the remedy that drops
+// the second registration (declared to return the binding's type, it fails
+// Finalize: TestManage_ConstructorBoundResultTypeFailsFinalize).
 // A worker that holds the resource in a named field leaves it its owner's.
 func TestOwnership_WorkerConstructorValue(t *testing.T) {
 	for _, order := range []string{"binding first", "constructor first"} {
@@ -385,7 +387,7 @@ func TestOwnership_WorkerConstructorValue(t *testing.T) {
 		t.Run("a Manage constructor that returns the binding's value, "+order, func(t *testing.T) {
 			app := mustNew(t)
 			register(app, newOwnRes(&journal{}, "pool"), func() {
-				app.Manage(func(r *ownRes) *ownRes { return r }, credo.ComponentName("again"))
+				app.Manage(func(r *ownRes) credo.Component { return r }, credo.ComponentName("again"))
 			})
 			ownStartFailure(t, app.Start(t.Context()), "again", "the value the constructor handed to "+
 				"Manage(again) builds, a *credo_test.ownRes, holds the resource that the ProvideValue binding of "+

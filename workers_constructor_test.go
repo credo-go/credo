@@ -1124,13 +1124,124 @@ func (o *ctorDBOwner) Shutdown(context.Context) error {
 	return nil
 }
 
+// ctorCloser is an interface with a teardown that a *ctorRelay is aliased
+// under.
+type ctorCloser interface {
+	Shutdown(ctx context.Context) error
+}
+
+// boundManaged is the Finalize finding of the constructor handed to Manage
+// as name that returns t, bound by binding; noun is what the second remedy
+// drops, the binding or the alias.
+func boundManaged(name, t, binding, noun string) string {
+	return "the constructor handed to Manage(" + name + ") returns " + t + ", the type of " + binding + ", and a " +
+		"constructor handed to Manage never becomes a binding, so the App would build a second " + t + " beside " +
+		"the binding's; keep one of the two: drop the Manage call when other code resolves " + t + ", or drop the " +
+		noun + " when nothing does; for a second value, have the constructor return a type of its own"
+}
+
+// TestManage_ConstructorBoundResultTypeFailsFinalize: a constructor handed
+// to Manage whose result type is the type of a binding — made with Provide
+// before the call or after it, with ProvideValue, borrowed — or of an alias
+// fails Finalize, naming the call, the binding and both remedies; nothing is
+// built, and the start fails with the same report. A constructor that
+// returns the binding's own value is reported the same way.
+func TestManage_ConstructorBoundResultTypeFailsFinalize(t *testing.T) {
+	const relay = "*credo_test.ctorRelay"
+	for _, tc := range []struct {
+		name string
+		// wire hands the constructor to Manage through manage and binds its
+		// type.
+		wire func(app *credo.App, manage func(ctor any, opts ...credo.RegistrationOption))
+		want string
+	}{
+		{"Provide before Manage", func(app *credo.App, manage func(any, ...credo.RegistrationOption)) {
+			app.Provide(func() *ctorRelay { return newCtorRelay(&journal{}) })
+			manage(func() *ctorRelay { return newCtorRelay(&journal{}) })
+		}, boundManaged(relay, relay, "the Provide binding of "+relay, "binding")},
+		{"Provide after Manage", func(app *credo.App, manage func(any, ...credo.RegistrationOption)) {
+			manage(func() *ctorRelay { return newCtorRelay(&journal{}) })
+			app.Provide(func() *ctorRelay { return newCtorRelay(&journal{}) })
+		}, boundManaged(relay, relay, "the Provide binding of "+relay, "binding")},
+		{"ProvideValue, a named component", func(app *credo.App, manage func(any, ...credo.RegistrationOption)) {
+			manage(func() (*ctorRelay, error) { return newCtorRelay(&journal{}), nil }, credo.ComponentName("second"))
+			app.ProvideValue(newCtorRelay(&journal{}))
+		}, boundManaged("second", relay, "the ProvideValue binding of "+relay, "binding")},
+		{"borrowed", func(app *credo.App, manage func(any, ...credo.RegistrationOption)) {
+			app.ProvideValue(newCtorRelay(&journal{}), credo.Borrowed())
+			manage(func() *ctorRelay { return newCtorRelay(&journal{}) })
+		}, boundManaged(relay, relay, "the ProvideValue binding of "+relay, "binding")},
+		{"the binding's own value", func(app *credo.App, manage func(any, ...credo.RegistrationOption)) {
+			app.Provide(func() *ctorRelay { return newCtorRelay(&journal{}) })
+			manage(func(r *ctorRelay) *ctorRelay { return r })
+		}, boundManaged(relay, relay, "the Provide binding of "+relay, "binding")},
+		{"an alias of the result type", func(app *credo.App, manage func(any, ...credo.RegistrationOption)) {
+			app.Provide(func() *ctorRelay { return newCtorRelay(&journal{}) })
+			app.Alias[ctorCloser, *ctorRelay]()
+			manage(func() ctorCloser { return newCtorRelay(&journal{}) })
+		}, boundManaged("credo_test.ctorCloser", "credo_test.ctorCloser", "app.Alias[credo_test.ctorCloser, "+relay+
+			"](), an alias of the Provide binding of "+relay, "alias")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := mustNew(t)
+			var built atomic.Int32
+			tc.wire(app, func(ctor any, opts ...credo.RegistrationOption) {
+				app.Manage(countCalls(ctor, &built), opts...)
+			})
+			want := "di: " + tc.want
+			if got := finalizeErrors(t, app); !slices.Equal(got, []string{want}) {
+				t.Fatalf("Finalize() = %q\nwant %q", got, want)
+			}
+			err := app.Start(t.Context())
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("Start() = %v\nwant the Finalize report", err)
+			}
+			if n := built.Load(); n != 0 {
+				t.Errorf("the constructor handed to Manage ran %d times, want 0", n)
+			}
+		})
+	}
+}
+
+// TestManage_ConstructorBoundResultTypeAmongTheGraphErrors: the finding of a
+// Manage constructor whose result type is bound takes the place of the
+// Manage call among the other graph errors, though the binding is registered
+// after them, and the unit is still checked for its tier, since the remedy
+// may keep it.
+func TestManage_ConstructorBoundResultTypeAmongTheGraphErrors(t *testing.T) {
+	const relay = "*credo_test.ctorRelay"
+	app := mustNew(t)
+	app.Provide(func(*ctorMissing) *ctorFirst { return &ctorFirst{} })
+	app.Manage(func(*ctorIngressDep) *ctorRelay { return newCtorRelay(&journal{}) })
+	app.Provide(func(*ctorMissing) *ctorLast { return &ctorLast{} })
+	app.Provide(func() *ctorRelay { return newCtorRelay(&journal{}) })
+	app.ProvideValue(&ctorIngressDep{}, credo.Ingress())
+	got := finalizeErrors(t, app)
+	want := []string{
+		"di: missing dependency: *credo_test.ctorFirst → *credo_test.ctorMissing (not registered); provide " +
+			"*credo_test.ctorMissing before Finalize",
+		"di: " + boundManaged(relay, relay, "the Provide binding of "+relay, "binding"),
+		"di: internal component Manage(" + relay + ") depends on the ingress component *credo_test.ctorIngressDep",
+		"di: missing dependency: *credo_test.ctorLast → *credo_test.ctorMissing (not registered); provide " +
+			"*credo_test.ctorMissing before Finalize",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("Finalize() =\n%q\nwant %d findings", got, len(want))
+	}
+	for i := range want {
+		if !strings.HasPrefix(got[i], want[i]) {
+			t.Errorf("finding %d = %q\nwant it to begin %q", i, got[i], want[i])
+		}
+	}
+}
+
 // TestManage_OneOwnerPerResource: a value handed to Manage owns what it
 // holds. A Manage value beside a ProvideValue binding of its resource, a
 // wrapper of a bound handle handed in, and two Manage calls of one value
 // panic; a constructor whose value embeds a bound handle — owned or borrowed
-// — or returns a binding's own value fails the start, naming the remedy; a
-// wrapper that holds the handle in a named field is a component of its own,
-// with an entry of its own.
+// — or returns a binding's own value under another result type fails the
+// start, naming the remedy; a wrapper that holds the handle in a named field
+// is a component of its own, with an entry of its own.
 func TestManage_OneOwnerPerResource(t *testing.T) {
 	t.Run("a value a ProvideValue binding owns", func(t *testing.T) {
 		app := mustNew(t)
@@ -1173,10 +1284,10 @@ func TestManage_OneOwnerPerResource(t *testing.T) {
 	}
 	t.Run("a constructor that returns a binding's own value", func(t *testing.T) {
 		app := mustNew(t)
-		app.Manage(func(r *ctorRelay) *ctorRelay { return r })
+		app.Manage(func(r *ctorRelay) credo.Component { return r })
 		app.Provide(func() *ctorRelay { return newCtorRelay(&journal{}) })
-		entry := lifecycleEntry(t, app.Start(t.Context()), "*credo_test.ctorRelay")
-		const want = "the value the constructor handed to Manage(*credo_test.ctorRelay) builds, a " +
+		entry := lifecycleEntry(t, app.Start(t.Context()), "credo.Component")
+		const want = "the value the constructor handed to Manage(credo.Component) builds, a " +
 			"*credo_test.ctorRelay, holds the resource that the Provide binding of *credo_test.ctorRelay owns, and " +
 			"a resource has one owner; drop the Manage call, since that binding already owns the value"
 		if entry.Phase != credo.PhaseStart || entry.Err == nil || !strings.Contains(entry.Err.Error(), want) {

@@ -321,6 +321,8 @@ A value handed to `Manage` owns what it holds, and so does the value a construct
 the value the constructor handed to Manage(relay) builds, a *Relay, holds the resource that the ProvideValue binding of *sqldb.DB owns, and a resource has one owner; hold the *sqldb.DB in a named field of *Relay, so that it is a resource of its own
 ```
 
+A constructor whose result type is the type of a binding or of an alias would build a second value beside the binding's, and fails `Finalize` before anything is built. The finding names both ways to keep one registration, the binding when other code resolves the type and the `Manage` call when nothing does, and a deliberate second value comes from a constructor that returns a type of its own ([container spec](container.md#finalize-and-container-lifecycle)). A constructor that returns a binding's own value therefore reaches the start only under another result type.
+
 A `Manage` call's options are its own resource's: `credo.ComponentName`, `credo.Ingress()` and `credo.OptionalReadiness()` shape the entry and the teardown of the value it owns.
 
 ### Contexts

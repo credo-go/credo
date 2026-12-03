@@ -226,10 +226,13 @@ func (app *App) BindMany[I, T any]() {
 //
 // each circular dependency, constructors that take a context.Context, each
 // internal component that depends on an ingress one, with the path and both
-// remedies, and each worker constructor whose result type is the type of a
-// binding or of an alias: a worker's constructor never becomes a binding,
-// so it would build a second value beside the binding's, and the remedy is
-// a run function over the binding, the method expression (*T).Run.
+// remedies, and each constructor of a worker, or handed to [App.Manage],
+// whose result type is the type of a binding or of an alias: such a
+// constructor never becomes a binding, so it would build a second value
+// beside the binding's. A worker's remedy is a run function over the
+// binding, the method expression (*T).Run; a Manage call's is to keep one of
+// the two registrations, the binding when other code resolves the type and
+// the Manage call when nothing does.
 //
 // Finalize is idempotent and optional: an early check of the graph. If not
 // called explicitly, the first resolving call ([App.Resolve] and its
