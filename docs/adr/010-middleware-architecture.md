@@ -44,6 +44,8 @@ The method delegates to the root group's `Middleware`: the App's routes, groups 
 
 **`PreRouting` is named for when it runs:** before the match, on every request, the router's own 404 and 405 included. A middleware that acts before the match, or on a request no route matches, stays there: `CORS` answers a preflight, an `OPTIONS` request for which the router has no route, so on the routed tier the router's 405 would answer it instead; `Rewrite` changes the path that routing matches; and `Secure`'s headers and rate limiting's budget cover the router's 404 and 405 too. `CSRF` needs no route and works on either tier; authentication and `ContractGuard` go on the routed tier. The [middleware guide](../guides/middleware.md) shows the tier of each of Credo's middleware in one table.
 
+**A preflight the router refuses says where CORS belongs.** `app.Middleware(middleware.CORS())` adds the headers to a matched `GET`, and a preflight gets the router's 405 without them, while the browser reports only that the preflight failed. In debug mode the router's own 405 and 404 write one Warn record per App when the refused request has the shape of a preflight — `OPTIONS` with `Origin` and `Access-Control-Request-Method` — naming the path and the remedy, `app.PreRouting`. The record comes from the router: it fires on the request that fails, needs no knowledge of which middleware sits where, and a custom status handler does not suppress it. It is a debug-mode record because the router cannot tell an App whose CORS sits on the wrong tier from one that has none on purpose, and any outside client can send a preflight; in production it would name a remedy to an application that refuses cross-origin requests by design.
+
 **A mount is a route.** A request a `Mount` matches has a `RouteInfo` of kind mount — the mount's prefix as its pattern, the App's meta, no name and no method — so `HasRoute` is true for it, and its handler runs inside the routed tier, through a chain compiled as a route's is. A mount belongs to no group and has no route value of its own, so group and route middleware still do not apply to it, while authentication on the routed tier covers a mounted path.
 
 **`ContractGuard` fails closed without a route.** Registered before routing, it sees no route on any request; it answers 500 through the error pipeline and logs one Error naming its registration before routing and the remedy: `app.Middleware`, a group or a route.
@@ -52,6 +54,10 @@ Rejected:
 
 - **An open stage or rank registry:** the tier is ordinary middleware in registration order.
 - **A warning at preparation for a `ContractGuard` before routing:** it lets every request through until someone reads the log, and the framework could emit it only by identifying one middleware among the functions it is given.
+- **A warning inside `middleware.CORS` when it finds a matched route:** on the routed tier it never runs when only preflights arrive, so it would stay silent on the request that fails.
+- **`middleware.CORS` failing when it finds a matched route:** CORS on a group whose routes include `OPTIONS` works, and every request that is not a preflight passes through it with a route.
+- **A type that tells pre-routing middleware from routed middleware at registration:** `credo.Middleware` is the one middleware type.
+- **Renaming `app.Middleware` and `app.PreRouting`:** `Middleware` on the App, a group and a route means the routes under that scope.
 
 ### Compile-Time Chain Building
 

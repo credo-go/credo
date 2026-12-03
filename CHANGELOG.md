@@ -16,6 +16,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Added
 
+- In debug mode the router reports a CORS preflight it refuses. The first `OPTIONS` request with `Origin` and `Access-Control-Request-Method` that reaches the router's own 404 or 405 is logged at Warn, once per App, with its path and the remedy: register CORS with `app.PreRouting`, since the routed tier does not run for a request no route serves.
 - `validation.SliceLength[E](min, max)` and `validation.MapLength[K, V](min, max)` bound the number of elements of a slice or a map, inclusive. An empty collection passes, and a failure has the code `count` with `min` and `max` as its parameters.
 - `Request.QueryValues(name)` returns every value of a query parameter given more than once, in order, from the values `QueryParam` reads; nil when the parameter is absent.
 - `SecureConfig.DisableXFrameOptions` turns `X-Frame-Options` off, for an application whose `Content-Security-Policy` sets `frame-ancestors`.

@@ -56,7 +56,7 @@ Progress is tracked by the boxes below.
   - **Not changed:** ADR-005's rejection of root-level file options. An example that needs explicit files calls `config.Load` and says why.
   - **Check first:** whether anything in the example still needs the configuration before `New`. If nothing does, `config.Load` and `WithRawConfig` go and the automatic load stays.
   - **Tests:** the example builds, vets and starts (`go run .`), and its README matches what it does.
-- [ ] **A5. A preflight the router refuses says where CORS belongs.**
+- [x] **A5. A preflight the router refuses says where CORS belongs.**
   - **Problem:** `app.Middleware(middleware.CORS())` adds the headers to a matched `GET`, and a preflight — an `OPTIONS` request no route serves — gets the router's 405 without them, because the routed tier does not run for the router's own 404 and 405. The middleware guide's tier table says so; nothing says so at run time, and the browser reports only a failed preflight.
   - **Fix:** in debug mode the router's own 405 and 404 write one Warn record per App when the refused request has the shape of a preflight — `OPTIONS` with `Origin` and `Access-Control-Request-Method` — naming the path and the remedy: register CORS with `app.PreRouting`.
   - **Decided:**
