@@ -73,6 +73,10 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - A field promoted from an unexported embedded struct is bound from a query or form and named in its violation, as `encoding/json` promotes it; a field promoted through an embedded pointer is named as well, where its violation had an empty field.
 - `App.Routes` on an App with host routes may be called while another goroutine prepares the App; it read the host list that preparation sorts.
 
+### Documentation
+
+- `examples/saas` follows the documented configuration and module path: `credo.New()` loads the configuration, each section is named once with a `config.Section` descriptor, `app.Provide(AppSection.Decode)` binds the `app` section, and its features are modules registered with one `app.UseModules` call.
+
 ## [0.26.0] - 2026-11-09
 
 **Pre-v1 reshaping.** This release reshapes the contracts v1 will freeze so that each has one way to do each thing:

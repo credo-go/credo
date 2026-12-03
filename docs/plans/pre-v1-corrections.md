@@ -50,7 +50,7 @@ Progress is tracked by the boxes below.
   - **Check first:** every path by which `Health` reaches a status other than up — a closed database, a failed ping, a deadline — so that `Ready` reports each with the same text and the same wrapped cause.
   - **Tests:** the existing `Ready` tests pass unchanged; one test compares `Ready`'s error with `Health`'s status and cause on each failing path.
   - **Docs:** the store spec where it describes `Ready`; CHANGELOG under Changed.
-- [ ] **A4. `examples/saas` uses typed sections and modules.**
+- [x] **A4. `examples/saas` uses typed sections and modules.**
   - **Problem:** the reference example loads with `config.Load()`, reads `rawCfg.Unmarshal("app", &appCfg)` by string key, passes `credo.WithRawConfig(rawCfg)` and binds `app.ProvideValue(&appCfg)`, where the documentation gives `config.Section[T]` with `app.Provide(Section.Decode)` and `credo.Module` as the primary path.
   - **Fix:** the example follows the documented path: a section descriptor per section, `app.Provide(Section.Decode)`, and its features as modules registered with one `app.UseModules`.
   - **Not changed:** ADR-005's rejection of root-level file options. An example that needs explicit files calls `config.Load` and says why.
