@@ -14,6 +14,10 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ## [Unreleased]
 
+### Security
+
+- **store/sqldb:** an `ApplyFilter` callback no longer reaches the conditions another call adds. Each call adds its callback's conditions as one group joined with `AND`, so a scope holds beside a callback with an `OR`, where a select returned, and an update or a delete changed, rows outside it.
+
 ### Added
 
 - In debug mode the router reports a CORS preflight it refuses. The first `OPTIONS` request with `Origin` and `Access-Control-Request-Method` that reaches the router's own 404 or 405 is logged at Warn, once per App, with its path and the remedy: register CORS with `app.PreRouting`, since the routed tier does not run for a request no route serves.
@@ -33,6 +37,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 - `Context.Render` reports a `RenderMeta` value it drops because no `SuccessRenderer` is installed: one Warn record per route, in debug mode and outside it, naming the route and the remedies, `app.UseSuccessRenderer` or `Response.JSON`. The response is unchanged.
 - **store/sqldb:** `DB.Ready` pings and returns the errors it returned, without building a `store.Health` on every `/ready` request. `DB.Health` is unchanged.
+- **BREAKING: `SelectQuery.WhereOr` is removed, and each `ApplyFilter` call is one group of the WHERE clause.** Write an `OR` inside one `Where` (`Where("a = ? OR b = ?", x, y)`) or inside an `ApplyFilter` callback with `Filter.WhereOr`, together with the conditions it alternates with; the statement text of every filtered query gains a pair of parentheses.
 - **BREAKING: `credo.URLParam` is removed.** A mounted stdlib handler reads a parameter of the mount prefix with `r.PathValue(name)`, which is what the function returned there.
 - **BREAKING: `middleware.MetaAccept` is renamed `MetaContentType`.** The key restricts the request's `Content-Type`; `Accept` is the header that negotiates the response. The name the key prints is `content_type`, where it was `accept`. No alias stays.
 - **BREAKING (behavior): the default page size is 20 and the maximum 100.** `pagination.DefaultPerPage` and `MaxPerPage` were both 50: a request without `per_page` gets 20 records where it got 50, and a `per_page` between 51 and 100 is kept where it was cut to 50.

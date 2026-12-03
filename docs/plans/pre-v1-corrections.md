@@ -185,7 +185,7 @@ Progress is tracked by the boxes below.
   - **Check first:** that the route context's own `URLParam` method, which the mount uses to fill the child's path values, has no other caller that the removal leaves dead.
   - **Tests:** the mount tests read the prefix parameters with `r.PathValue`.
   - **Docs:** ADR-007, the router spec, the routing guide, the godoc of `Mount`, and the `NOTICES` line for `routectx.go`, which also lists a name the file no longer exports.
-- [ ] **B6. An `ApplyFilter` callback is one group, and no proxy has `WhereOr`.**
+- [x] **B6. An `ApplyFilter` callback is one group, and no proxy has `WhereOr`.**
   - **Problem:** `ApplyFilter` runs its callback on the query's root WHERE clause, so an `OR` inside one callback reaches the conditions of another. With `tenantScope` as the godoc of `Filter` gives it, and a second callback that adds `Where("grp = ?", "x").WhereOr("grp = ?", "z")` (probe, 2026-12-03, SQLite, Bun v1.3.0):
     - the query renders `WHERE (tenant = 'a') AND (grp = 'x') OR (grp = 'z')`: a select returns another tenant's row, and a delete and an update built from the same two calls change one;
     - with the two calls in the other order it renders `WHERE (grp = 'x') OR (grp = 'z') AND (tenant = 'a')`, and returns another tenant's row as well;
