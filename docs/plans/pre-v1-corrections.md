@@ -146,7 +146,7 @@ Progress is tracked by the boxes below.
 
 ## Part B: Breaking changes
 
-- [ ] **B1. A paginated response has a JSON shape.**
+- [x] **B1. A paginated response has a JSON shape.**
   - **Problem:** `pagination.Page[T]` carries no `json` tags, so `c.Response().JSON(200, page)` writes the Go field names — `Records`, `Total`, `Page`, `PerPage`, `TotalPages` — beside a `Meta` whose members are snake case. The documented path, `page.ToDataMeta()` with `c.Render(200, data, credo.RenderMeta(meta))`, writes `data` alone when no `SuccessRenderer` is installed. An application without an envelope has no call that writes a correct paginated body.
   - **Fix:** tags on the existing fields: `records`, `total_count`, `page`, `per_page`, `total_pages`. `Response.JSON(200, page)` is the path of an application without an envelope; `ToDataMeta` with `Render` stays the path of one with a `SuccessRenderer`, and the package documentation says which is which.
   - **Decided:** *tags, no marshaler*, so that the application's JSON profile (ADR-021) reaches the records as it reaches any struct. `has_next` and `has_prev`, which `Meta` carries, are not in the shape; a client derives them from `page` and `total_pages`. Rejected: a marshaler that writes `{"data": […], "meta": {…}}`, a method that must pass the profile's options on to the records; and deleting `ToDataMeta`, which is how a page reaches an envelope.
