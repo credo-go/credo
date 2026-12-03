@@ -239,7 +239,7 @@ What is given up is one shape: the methods of a handle that has a lifecycle, pro
   - **Break:** `Finalize` reports an internal consumer of a holder of an ingress owner.
   - **Check first:** the route rule — an edge that a registration which reached the resource through another registration of it contributes is dropped when it closes a cycle — with a holder built from its owner's binding, which has the edge twice.
   - **Tests:** a holder handed in before its owner with a consumer that has `Start` (the owner starts first); an internal consumer of a holder of an ingress owner (the report names the path); a holder and an owner both built by constructors; the existing holder tests.
-- [ ] **C2. An owner a constructor builds after a holder exists is refused.**
+- [x] **C2. An owner a constructor builds after a holder exists is refused.**
   - **Problem:** the start order is planned before anything is built, so the plan can place a holder after an owner handed in and cannot place it after an owner that does not exist yet. A view in that position is refused today; a holder is accepted, and its consumers are ordered by nothing.
   - **Fix:** a constructor-built value that claims a resource a holder already holds fails its build, naming the holder and both remedies: hand the owner in as a value, or build the holder from the owner's binding. The same refusal covers a value a worker constructor or a `Manage` constructor builds.
   - **Decided:** *refused, not documented.* ADR-024 refuses wherever an order would otherwise be lost without a word. Rejected: accepting it without the edge and documenting when the edge exists.

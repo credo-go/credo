@@ -84,7 +84,9 @@ func (c *Container) teardownValueOf(u *Unit) any {
 // it is a view. A registration that claims nothing, such as a second binding
 // of a value with Close beside the one that carries credo.CloseOnShutdown(),
 // is a plain holder: it declares nothing and, as a view does, depends on the
-// owner (heldResourceOwnerLocked). A view must carry an identity for
+// owner (heldResourceOwnerLocked), which exists before it: an owner a
+// constructor builds after a view or a plain holder of its resource exists is
+// refused (ownerOrderErrorLocked). A view must carry an identity for
 // an owner to own. The check records nothing, so the callers run it before
 // the checks of the value's own capabilities: a second holder is told to
 // declare itself before it is told what its type hides. replaced is the
@@ -272,10 +274,12 @@ func (c *Container) forgetNameLocked(u *Unit) {
 
 // forgetHolderLocked removes a holder whose binding an override replaced:
 // the replaced value never becomes the App's. When it owned its resource,
-// the resource has no owner until another registration claims it, and a
-// view of it is refused once its value exists — at Finalize for a value bound
-// with ProvideValue, at its build for one a constructor builds — naming the
-// override. c.mu must be held.
+// the resource has no owner until another registration claims it: a view of
+// it is refused once its value exists — at Finalize for a value bound with
+// ProvideValue, at its build for one a constructor builds — naming the
+// override, and a value a constructor builds that claims it while a view or a
+// plain holder of it remains is refused (ownerOrderErrorLocked). c.mu must be
+// held.
 func (c *Container) forgetHolderLocked(u *Unit) {
 	if u == nil || u.key == nil {
 		return
@@ -297,15 +301,15 @@ func (c *Container) forgetHolderLocked(u *Unit) {
 
 // admitBuiltLocked checks a value a constructor has just built and records
 // it: it must not claim a resource another registration owns, a view's owner
-// must exist before it and an owner must not come after a view of its
-// resource, its type must not hide the Start or Ready of a component, and a
-// component found only on its value is internal, so it must not depend on an
-// ingress component. c.mu must be held.
+// must exist before it and an owner must not come after a registration that
+// holds its resource, its type must not hide the Start or Ready of a
+// component, and a component found only on its value is internal, so it must
+// not depend on an ingress component. c.mu must be held.
 func (c *Container) admitBuiltLocked(u *Unit, value any, token any, hasToken bool) error {
 	if err := c.ownershipErrorLocked(u, value, token, hasToken, nil); err != nil {
 		return err
 	}
-	if err := c.viewOrderErrorLocked(u, value, token, hasToken); err != nil {
+	if err := c.ownerOrderErrorLocked(u, value, token, hasToken); err != nil {
 		return err
 	}
 	if err := hiddenCapabilityError(u, value); err != nil {
@@ -327,15 +331,18 @@ func (c *Container) admitBuiltLocked(u *Unit, value any, token any, hasToken boo
 	return nil
 }
 
-// viewOrderErrorLocked enforces, for a value a constructor has just built,
-// that a view's owner exists before the view's value. A view whose value has
-// Shutdown and whose resource no registration owns yet is refused, since
-// nothing would start that resource or shut it down; a value that claims a
-// resource a view already holds while no registration owns it is refused,
-// since the view came first. A value handed in is admitted before anything
-// is built, so these hold for it in either registration order; Finalize
-// checks the views bound with ProvideValue. c.mu must be held.
-func (c *Container) viewOrderErrorLocked(u *Unit, value, token any, hasToken bool) error {
+// ownerOrderErrorLocked enforces, for a value a constructor has just built,
+// that the owner of a resource exists before the values that hold it: the
+// start plan is made before anything is built, so it orders the consumers of
+// a holder after an owner that exists and cannot order them after one that
+// does not exist yet. A view whose value has Shutdown and whose resource no
+// registration owns yet is refused, since nothing would start that resource
+// or shut it down; a value that claims a resource a view or a plain holder
+// already holds while no registration owns it is refused, since the holder
+// came first. A value handed in is admitted before anything is built, so
+// these hold for it in either registration order; Finalize checks the views
+// bound with ProvideValue. c.mu must be held.
+func (c *Container) ownerOrderErrorLocked(u *Unit, value, token any, hasToken bool) error {
 	switch {
 	case !hasToken || c.owners[token] != nil:
 		return nil
@@ -344,10 +351,15 @@ func (c *Container) viewOrderErrorLocked(u *Unit, value, token any, hasToken boo
 			return c.unownedViewError(u, value, token, true)
 		}
 	case u.claims(value):
-		for _, h := range c.resources[token] {
-			if h.view {
-				return lateOwnerError(u, h, value, token, c.valueOf(h))
-			}
+		// While no registration owns the resource, every registration that
+		// holds it claims nothing: a view, or a plain holder. A view is named
+		// first, as it declared that another registration owns the resource.
+		holders := c.resources[token]
+		if i := slices.IndexFunc(holders, func(h *Unit) bool { return h.view }); i >= 0 {
+			return lateOwnerError(u, holders[i], value, token, c.valueOf(holders[i]))
+		}
+		if len(holders) > 0 {
+			return lateOwnerError(u, holders[0], value, token, c.valueOf(holders[0]))
 		}
 	}
 	return nil
@@ -364,7 +376,7 @@ func (c *Container) unownedViewError(u *Unit, value, token any, built bool) erro
 		return fmt.Errorf("credo.View() declares %s a view of a resource another registration owns, but its "+
 			"owner, %s, was replaced with credo.Override(), and a replaced value is not the App's; override %s "+
 			"too, so that it holds the replacing value, or %s, so that it follows the override", u.t, what, u.t,
-			deriveViewRemedy(u, value, token, old.t, built))
+			deriveHolderRemedy(u, value, token, old.t, built))
 	}
 	why := fmt.Sprintf("no value handed in owns it, and its value, a %T, has Shutdown: a view's owner exists "+
 		"before the view's value, and a value bound with ProvideValue exists before anything is built, so only a "+
@@ -375,44 +387,61 @@ func (c *Container) unownedViewError(u *Unit, value, token any, built bool) erro
 	}
 	return fmt.Errorf("credo.View() declares %s a view of a resource another registration owns, but %s; give the "+
 		"owner as a value, with ProvideValue or Manage, or %s, so that the owner exists first, or drop credo.View() "+
-		"from %s, so that it owns the resource", u.t, why, deriveViewRemedy(u, value, token, nil, built), u.t)
+		"from %s, so that it owns the resource", u.t, why, deriveHolderRemedy(u, value, token, nil, built), u.t)
 }
 
 // lateOwnerError refuses u, a value a constructor has just built that
-// claims a resource view already holds while no registration owns it: a
-// view's owner exists before the view's value. viewValue is the view's value
-// and token the resource's identity.
-func lateOwnerError(u, view *Unit, value, token, viewValue any) error {
+// claims a resource holder already holds while no registration owns it —
+// holder is a view or a plain holder: the owner of a resource exists before
+// the values that hold it. It names the holder and the remedies: give the
+// owner as a value, or derive the holder from the owner's binding.
+// holderValue is the holder's value and token the resource's identity.
+func lateOwnerError(u, holder *Unit, value, token, holderValue any) error {
 	vt := reflect.TypeOf(value)
-	viewWhat, _ := view.registrationPhrase()
-	held := func(subject string) string {
-		return fmt.Sprintf("%s claims the resource that %s, a view, already holds, and a view's owner exists "+
-			"before the view's value", subject, viewWhat)
+	what, _ := holder.registrationPhrase()
+	rule := "the owner of a resource exists before any value that holds it"
+	if holder.view {
+		what += ", a view,"
+		rule = "a view's owner exists before the view's value"
 	}
+	held := func(subject string) string {
+		return fmt.Sprintf("%s claims the resource that %s already holds, and %s", subject, what, rule)
+	}
+	built := !holder.valueBinding
 	switch {
 	case u.worker != "":
 		return fmt.Errorf("%s; bind the %s in place of the worker's constructor — with ProvideValue, or with "+
 			"Provide and %s — and register the worker by its run function, the method expression (%s).Run, so "+
 			"that the owner exists first", held(fmt.Sprintf("the value %s builds, a %s,", u.worker, vt)), vt,
-			deriveViewRemedy(view, viewValue, token, vt, !view.valueBinding), vt)
+			deriveHolderRemedy(holder, holderValue, token, vt, built), vt)
 	case u.managed:
 		return fmt.Errorf("%s; hand the %s to Manage as a value, or bind it in place of the Manage call — with "+
 			"ProvideValue, or with Provide and %s — so that the owner exists first",
 			held(fmt.Sprintf("the value the constructor handed to %s builds, a %s,", u.label(), vt)), vt,
-			deriveViewRemedy(view, viewValue, token, vt, !view.valueBinding))
+			deriveHolderRemedy(holder, holderValue, token, vt, built))
 	}
 	return fmt.Errorf("%s; bind the %s with ProvideValue, or %s, so that the owner exists first",
-		held("the Provide binding of "+u.t.String()), u.t, deriveViewRemedy(view, viewValue, token, u.t,
-			!view.valueBinding))
+		held("the Provide binding of "+u.t.String()), u.t, deriveHolderRemedy(holder, holderValue, token, u.t,
+			built))
 }
 
-// deriveViewRemedy tells view u how to come from its owner's binding, so
-// that the owner exists before it: an interface over the resource itself is
-// an Alias of the owner's type, and anything else, a wrapper, is built by a
-// constructor that takes the owner's binding. ownerT is the owner's type
-// when it is known, else the view's value stands for it. built is true for
-// a view a constructor builds, false for one bound with ProvideValue.
-func deriveViewRemedy(u *Unit, value, token any, ownerT reflect.Type, built bool) string {
+// deriveHolderRemedy tells u, a view or a plain holder, how to come from its
+// owner's binding, so that the owner exists before it: an interface over the
+// resource itself is an Alias of the owner's type, and anything else, a
+// wrapper, is built by a constructor that takes the owner's binding, with
+// credo.View() when u is a view. A worker constructor's value, the one value
+// a constructor that is not a binding builds without claiming it, is told to
+// have that constructor take the owner's binding. ownerT is the owner's type
+// when it is known, else the holder's value stands for it. built is true for
+// a value a constructor builds, false for one bound with ProvideValue.
+func deriveHolderRemedy(u *Unit, value, token any, ownerT reflect.Type, built bool) string {
+	binding := "the owner's binding"
+	if ownerT != nil {
+		binding = "the " + ownerT.String()
+	}
+	if u.worker != "" {
+		return fmt.Sprintf("have the constructor of %s take %s", u.worker, binding)
+	}
 	in := "ProvideValue"
 	if built {
 		in = "its constructor"
@@ -423,15 +452,14 @@ func deriveViewRemedy(u *Unit, value, token any, ownerT reflect.Type, built bool
 		}
 		return fmt.Sprintf("bind %s with app.Alias[%s, %s]() in place of %s", u.t, u.t, ownerT, in)
 	}
-	binding := "the owner's binding"
-	if ownerT != nil {
-		binding = "the " + ownerT.String()
-	}
 	if built {
 		return fmt.Sprintf("have the constructor of %s take %s", u.t, binding)
 	}
-	return fmt.Sprintf("build %s with a constructor that takes %s, with credo.View(), in place of ProvideValue", u.t,
-		binding)
+	view := ""
+	if u.view {
+		view = ", with credo.View(),"
+	}
+	return fmt.Sprintf("build %s with a constructor that takes %s%s in place of ProvideValue", u.t, binding, view)
 }
 
 // workerValueIngressError reports the value a worker's constructor builds,

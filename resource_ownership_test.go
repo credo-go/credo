@@ -802,6 +802,88 @@ func TestOwnership_OwnerAfterItsView(t *testing.T) {
 	}
 }
 
+// TestOwnership_OwnerAfterAHolder: a value a constructor builds that claims
+// a resource a plain holder already holds, while no registration owns it,
+// fails its build — a Provide binding, a worker constructor's value, a Manage
+// constructor's value — whichever was registered first, since the holder
+// handed in exists before anything is built; each names the holder and the
+// remedies that fit the owner: give the owner as a value, or derive the
+// holder from the owner's binding. A holder that is an interface over the
+// resource itself is told of Alias. Nothing is started, and the drain
+// releases the refused value, which no other registration owns.
+func TestOwnership_OwnerAfterAHolder(t *testing.T) {
+	const holder = "the ProvideValue binding of credo_test.ownIndex already holds, and the owner of a resource " +
+		"exists before any value that holds it; "
+	for _, tc := range []struct {
+		name     string
+		register func(app *credo.App, r *ownRes)
+		entry    string
+		want     string
+	}{
+		{"a Provide owner", func(app *credo.App, r *ownRes) {
+			app.Provide(func() *ownRes { return r })
+		}, "*credo_test.ownRes", "di: constructing *credo_test.ownRes: the Provide binding of *credo_test.ownRes " +
+			"claims the resource that " + holder + "bind the *credo_test.ownRes with ProvideValue, or build " +
+			"credo_test.ownIndex with a constructor that takes the *credo_test.ownRes in place of ProvideValue, so " +
+			"that the owner exists first"},
+		{"a worker constructor's value", func(app *credo.App, r *ownRes) {
+			app.Workers().Continuous("relay", func() *ownEmbedder { return &ownEmbedder{r} })
+		}, "worker-value:relay", `di: constructing *credo_test.ownEmbedder: the value Workers.Continuous("relay") ` +
+			"builds, a *credo_test.ownEmbedder, claims the resource that " + holder + "bind the " +
+			"*credo_test.ownEmbedder in place of the worker's constructor — with ProvideValue, or with Provide and " +
+			"build credo_test.ownIndex with a constructor that takes the *credo_test.ownEmbedder in place of " +
+			"ProvideValue — and register the worker by its run function, the method expression " +
+			"(*credo_test.ownEmbedder).Run, so that the owner exists first"},
+		{"a Manage constructor's value", func(app *credo.App, r *ownRes) {
+			app.Manage(func() *ownRes { return r }, credo.ComponentName("pool"))
+		}, "pool", "di: constructing *credo_test.ownRes: the value the constructor handed to Manage(pool) builds, " +
+			"a *credo_test.ownRes, claims the resource that " + holder + "hand the *credo_test.ownRes to Manage as a " +
+			"value, or bind it in place of the Manage call — with ProvideValue, or with Provide and build " +
+			"credo_test.ownIndex with a constructor that takes the *credo_test.ownRes in place of ProvideValue — so " +
+			"that the owner exists first"},
+	} {
+		for _, order := range []string{"holder first", "owner first"} {
+			t.Run(tc.name+", "+order, func(t *testing.T) {
+				j := &journal{}
+				r := newOwnRes(j, "pool")
+				app := mustNew(t)
+				if order == "owner first" {
+					tc.register(app, r)
+				}
+				app.ProvideValue(ownIndex{r})
+				if order == "holder first" {
+					tc.register(app, r)
+				}
+				entry := lifecycleEntry(t, app.Start(t.Context()), tc.entry)
+				if entry.Phase != credo.PhaseStart || entry.Err == nil || entry.Err.Error() != tc.want {
+					t.Fatalf("entry = %+v\nwant a start failure %q", entry, tc.want)
+				}
+				ownEvents(t, j, "stop:pool")
+			})
+		}
+	}
+	t.Run("an interface over a client a constructor builds with credo.CloseOnShutdown()", func(t *testing.T) {
+		j := &journal{}
+		conn := &ownConn{j: j}
+		app := mustNew(t)
+		app.ProvideValue[ownExecer](conn)
+		app.Provide(func() *ownConn { return conn }, credo.CloseOnShutdown())
+		startComponents(t, app)
+		const want = "di: constructing *credo_test.ownConn: the Provide binding of *credo_test.ownConn claims the " +
+			"resource that the ProvideValue binding of credo_test.ownExecer already holds, and the owner of a " +
+			"resource exists before any value that holds it; bind the *credo_test.ownConn with ProvideValue, or " +
+			"bind credo_test.ownExecer with app.Alias[credo_test.ownExecer, *credo_test.ownConn]() in place of " +
+			"ProvideValue, so that the owner exists first"
+		if _, err := app.Resolve[*ownConn](); err == nil || err.Error() != want {
+			t.Fatalf("Resolve() = %v\nwant %q", err, want)
+		}
+		if err := shutdownApp(t, app, 2*time.Second); err != nil {
+			t.Fatalf("Shutdown() = %v", err)
+		}
+		ownEvents(t, j, "close:conn")
+	})
+}
+
 // TestOwnership_ViewStartsAfterItsOwner: a consumer of a view registered
 // before both — a view bound with ProvideValue before its owner handed in,
 // or a view a constructor builds from the owner's binding, before the owner
@@ -848,9 +930,9 @@ func TestOwnership_ViewStartsAfterItsOwner(t *testing.T) {
 // forwards the resource's identity, has no Shutdown and carries no option —
 // depends on the owner of its resource. A consumer of the holder that has
 // Start, registered before both, starts after the owner and stops before it,
-// with the holder handed in before its owner or built from the owner's
-// binding while a constructor builds the owner too; /ready shows the owner's
-// one entry.
+// with the holder and its owner both handed in, in either order, or the
+// holder built from the owner's binding while a constructor builds the owner
+// too; /ready shows the owner's one entry.
 func TestOwnership_HolderStartsAfterItsOwner(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -859,6 +941,10 @@ func TestOwnership_HolderStartsAfterItsOwner(t *testing.T) {
 		{"handed in before its owner", func(app *credo.App, r *ownRes) {
 			app.ProvideValue(ownIndex{r})
 			app.ProvideValue(r, credo.ComponentName("pool"))
+		}},
+		{"handed in after its owner", func(app *credo.App, r *ownRes) {
+			app.ProvideValue(r, credo.ComponentName("pool"))
+			app.ProvideValue(ownIndex{r})
 		}},
 		{"built from its owner's binding, both constructors", func(app *credo.App, r *ownRes) {
 			app.Provide(func(r *ownRes) ownIndex { return ownIndex{r} })
@@ -909,6 +995,43 @@ func TestOwnership_HolderOfAnIngressOwner(t *testing.T) {
 				t.Fatal("Start() = nil, want the Finalize error")
 			}
 			ownEvents(t, j)
+		})
+	}
+}
+
+// TestOwnership_OwnerBuiltFromAConsumerOfItsHolder: a holder handed in, a
+// consumer of the holder that has Start, and the owner built by a constructor
+// that takes that consumer. The owner is built after the holder exists, so
+// its build is refused, naming the holder and both remedies — resolved before
+// the start or built by the start walk — and the start fails; the drain
+// releases the refused value, which no registration owns. Accepted, the
+// holder's edge to the owner would close a cycle with the owner's parameter,
+// and the start would call neither Start.
+func TestOwnership_OwnerBuiltFromAConsumerOfItsHolder(t *testing.T) {
+	const want = "di: constructing *credo_test.ownRes: the Provide binding of *credo_test.ownRes claims the " +
+		"resource that the ProvideValue binding of credo_test.ownIndex already holds, and the owner of a resource " +
+		"exists before any value that holds it; bind the *credo_test.ownRes with ProvideValue, or build " +
+		"credo_test.ownIndex with a constructor that takes the *credo_test.ownRes in place of ProvideValue, so " +
+		"that the owner exists first"
+	for _, when := range []string{"resolved before the start", "built by the start walk"} {
+		t.Run(when, func(t *testing.T) {
+			j := &journal{}
+			r := newOwnRes(j, "pool")
+			app := mustNew(t)
+			app.ProvideValue(ownIndex{r})
+			app.Provide(func(ownIndex) *ownUser { return &ownUser{j: j} })
+			app.Provide(func(*ownUser) *ownRes { return r })
+			if when == "resolved before the start" {
+				if _, err := app.Resolve[*ownRes](); err == nil || err.Error() != want {
+					t.Fatalf("Resolve() = %v\nwant %q", err, want)
+				}
+			}
+			err := app.Start(t.Context())
+			entry := lifecycleEntry(t, err, "*credo_test.ownRes")
+			if entry.Phase != credo.PhaseStart || entry.Err == nil || entry.Err.Error() != want {
+				t.Fatalf("entry = %+v\nwant a start failure %q", entry, want)
+			}
+			ownEvents(t, j, "start:user", "stop:pool", "stop:user")
 		})
 	}
 }
