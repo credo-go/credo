@@ -8,6 +8,10 @@ These changes are on `main` and not yet in a release.
 
 | v0.26 | Unreleased |
 | --- | --- |
+| `q.Where("tenant = ?", "a").WhereOr("grp = ?", "z")` on a `SelectQuery`, which reads `WHERE (tenant = 'a') OR (grp = 'z')` | One `Where`, `Where("tenant = ? OR grp = ?", "a", "z")`, or one callback with both conditions, `ApplyFilter(func(f *sqldb.Filter) { f.Where("tenant = ?", "a").WhereOr("grp = ?", "z") })`. Moving the `WhereOr` alone into a callback changes the query: `Where("tenant = ?", "a").ApplyFilter(func(f *sqldb.Filter) { f.WhereOr("grp = ?", "z") })` reads `WHERE (tenant = 'a') AND ((grp = 'z'))` |
+| A loop of `q.WhereOr(…)` over a list | The same loop of `f.WhereOr(…)` inside one `ApplyFilter` callback: a `WhereOr` that begins the callback begins its group |
+| An `ApplyFilter` callback whose `OR` took in conditions added outside it, by a `Where` or another callback | Move those conditions into the callback, or build the query through `Apply` and page it with `PageWithCount`: each call's conditions are one group joined with `AND` |
+| A test or log matcher on the text of a filtered statement | Each `ApplyFilter` call's conditions are parenthesized once more: `WHERE ((tenant = 'a'))` where it read `WHERE (tenant = 'a')` |
 | `credo.URLParam(r, "tenant")` in a stdlib handler mounted with `Mount` | `r.PathValue("tenant")` |
 | `middleware.MetaAccept` | `middleware.MetaContentType`. The key prints as `content_type`, where it printed `accept`: update a log assertion or a route catalog that shows the key's name |
 | A list endpoint relying on 50 records for a request without `per_page`, or on `per_page` being cut to 50 | The default is 20 and the maximum 100. To keep the old numbers, shadow `Validate` on the query struct: set `PerPage` to 50 when it is zero or less, then call `NormalizeWithMax(50)` |

@@ -76,7 +76,10 @@ func (q *UpdateQuery) Apply(fns ...func(*bun.UpdateQuery) *bun.UpdateQuery) *Upd
 
 // ApplyFilter runs fn on a [Filter] over this query's WHERE clause, so a single
 // predicate — tenant scoping, soft-delete filters, ownership checks — scopes a
-// select, an update, and a delete alike. A nil fn is a no-op.
+// select, an update, and a delete alike. The conditions fn adds form one
+// parenthesized group, joined to the rest of the WHERE clause with AND, so an
+// OR inside fn stays inside it and a scope added by another call holds; a fn
+// that adds no condition adds no group. A nil fn is a no-op.
 func (q *UpdateQuery) ApplyFilter(fn func(*Filter)) *UpdateQuery {
 	applyFilter(q.raw.QueryBuilder(), fn)
 	return q
