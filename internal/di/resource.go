@@ -83,7 +83,8 @@ func (c *Container) teardownValueOf(u *Unit) any {
 // later registration whose value claims the same identity is refused unless
 // it is a view. A registration that claims nothing, such as a second binding
 // of a value with Close beside the one that carries credo.CloseOnShutdown(),
-// is a plain holder and declares nothing. A view must carry an identity for
+// is a plain holder: it declares nothing and, as a view does, depends on the
+// owner (heldResourceOwnerLocked). A view must carry an identity for
 // an owner to own. The check records nothing, so the callers run it before
 // the checks of the value's own capabilities: a second holder is told to
 // declare itself before it is told what its type hides. replaced is the
@@ -111,7 +112,9 @@ func (c *Container) ownershipErrorLocked(u *Unit, value any, token any, hasToken
 // admitValueLocked records a holder's newly known value, which
 // ownershipErrorLocked accepted: the first registration that claims an
 // identity becomes the owner of its resource, through which alone the App
-// starts it, reports its readiness and tears it down. c.mu must be held.
+// starts it, reports its readiness and tears it down, and every other
+// registration that holds the resource depends on that owner from then on
+// (heldResourceOwnerLocked). c.mu must be held.
 func (c *Container) admitValueLocked(u *Unit, value any, token any, hasToken bool) {
 	if !hasToken {
 		u.key = u

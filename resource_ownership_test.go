@@ -843,3 +843,72 @@ func TestOwnership_ViewStartsAfterItsOwner(t *testing.T) {
 		})
 	}
 }
+
+// TestOwnership_HolderStartsAfterItsOwner: a plain holder — ownIndex, which
+// forwards the resource's identity, has no Shutdown and carries no option —
+// depends on the owner of its resource. A consumer of the holder that has
+// Start, registered before both, starts after the owner and stops before it,
+// with the holder handed in before its owner or built from the owner's
+// binding while a constructor builds the owner too; /ready shows the owner's
+// one entry.
+func TestOwnership_HolderStartsAfterItsOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		register func(app *credo.App, r *ownRes)
+	}{
+		{"handed in before its owner", func(app *credo.App, r *ownRes) {
+			app.ProvideValue(ownIndex{r})
+			app.ProvideValue(r, credo.ComponentName("pool"))
+		}},
+		{"built from its owner's binding, both constructors", func(app *credo.App, r *ownRes) {
+			app.Provide(func(r *ownRes) ownIndex { return ownIndex{r} })
+			app.Provide(func() *ownRes { return r }, credo.ComponentName("pool"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := &journal{}
+			r := newOwnRes(j, "pool")
+			ready := ownServe(t, func(app *credo.App) {
+				app.Provide(func(ownIndex) *ownUser { return &ownUser{j: j} })
+				tc.register(app, r)
+			})
+			if !slices.Equal(ready, []string{"pool"}) {
+				t.Errorf("/ready entries = %q, want the owner's one entry", ready)
+			}
+			ownEvents(t, j, "start:pool", "start:user", "stop:user", "stop:pool")
+		})
+	}
+}
+
+// TestOwnership_HolderOfAnIngressOwner: an internal component that uses a
+// plain holder handed in, whose resource an ingress registration owns, fails
+// Finalize — the holder registered before the owner or after it — naming the
+// path through the holder and both remedies; nothing is started.
+func TestOwnership_HolderOfAnIngressOwner(t *testing.T) {
+	const want = "di: internal component *credo_test.ownUser depends on the ingress component *credo_test.ownRes: " +
+		"*credo_test.ownUser → credo_test.ownIndex → *credo_test.ownRes; declare *credo_test.ownUser ingress " +
+		"with credo.Ingress(), or split *credo_test.ownRes so that what internal components use is an internal " +
+		"part it depends on"
+	for _, order := range []string{"owner first", "holder first"} {
+		t.Run(order, func(t *testing.T) {
+			j := &journal{}
+			r := newOwnRes(j, "pool")
+			app := mustNew(t)
+			if order == "owner first" {
+				app.ProvideValue(r, credo.Ingress())
+			}
+			app.ProvideValue(ownIndex{r})
+			app.Provide(func(ownIndex) *ownUser { return &ownUser{j: j} })
+			if order == "holder first" {
+				app.ProvideValue(r, credo.Ingress())
+			}
+			if err := app.Finalize(); err == nil || err.Error() != want {
+				t.Fatalf("Finalize() = %v\nwant %q", err, want)
+			}
+			if err := app.Start(t.Context()); err == nil {
+				t.Fatal("Start() = nil, want the Finalize error")
+			}
+			ownEvents(t, j)
+		})
+	}
+}

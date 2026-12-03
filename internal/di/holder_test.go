@@ -425,6 +425,184 @@ type viewUser struct{}
 func (*viewUser) Ready(context.Context) error    { return nil }
 func (*viewUser) Shutdown(context.Context) error { return nil }
 
+// unitNames returns the names of units, in order.
+func unitNames(units []*di.Unit) []string {
+	names := make([]string, len(units))
+	for i, u := range units {
+		names[i] = u.Name()
+	}
+	return names
+}
+
+// TestOwner_HolderDependsOnItsOwner: a plain holder — a registration that
+// shares a resource's identity and claims nothing — depends on the owner, as
+// a view does. A consumer of a holder handed in before its owner is planned
+// after the owner, and the ingress check follows the edge from the holder to
+// an ingress owner, naming the path through the holder, whether the holder
+// forwards the resource's identity or binds the owner's pointer under a
+// second type, and whichever of the two was registered first.
+func TestOwner_HolderDependsOnItsOwner(t *testing.T) {
+	t.Run("the start plan", func(t *testing.T) {
+		res := &holderRes{ev: &events{}}
+		c := di.New()
+		if err := c.ProvideValue[holderIndex](holderIndex{res}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Manage(func(holderIndex) *viewUser { return &viewUser{} }, di.Options{Name: "user"}); err != nil {
+			t.Fatal(err)
+		}
+		c.MustProvideValue[*holderRes](res)
+		seal(t, c)
+		if got, want := unitNames(c.StartPlan(di.TierInternal)), []string{"*di_test.holderRes", "user"}; !slices.Equal(got, want) {
+			t.Fatalf("StartPlan = %q, want %q: the owner before the holder's consumer", got, want)
+		}
+	})
+	// register is one registration of the ingress check's table.
+	type register func(c *di.Container) error
+	const remedy = "; declare Manage(user) ingress with credo.Ingress(), or split %s so that what internal " +
+		"components use is an internal part it depends on"
+	for _, tc := range []struct {
+		name string
+		// pair returns the owner's and the holder's registrations, over a
+		// resource of their own.
+		pair func() (owner, holder register)
+		user any
+		want string
+	}{
+		{
+			"a struct that forwards the identity",
+			func() (register, register) {
+				res := &holderRes{ev: &events{}}
+				return func(c *di.Container) error {
+						return c.ProvideValueWith[*holderRes](res, di.Options{Ingress: true})
+					}, func(c *di.Container) error {
+						return c.ProvideValue[holderIndex](holderIndex{res})
+					}
+			},
+			func(holderIndex) *viewUser { return &viewUser{} },
+			"di: internal component Manage(user) depends on the ingress component *di_test.holderRes: " +
+				"Manage(user) → di_test.holderIndex → *di_test.holderRes" +
+				strings.Replace(remedy, "%s", "*di_test.holderRes", 1),
+		},
+		{
+			"a second binding of the owner's pointer",
+			func() (register, register) {
+				conn := &closeErrConn{ev: &events{}}
+				return func(c *di.Container) error {
+						return c.ProvideValueWith[*closeErrConn](conn, di.Options{CloseOnShutdown: true, Ingress: true})
+					}, func(c *di.Container) error {
+						return c.ProvideValue[errCloser](conn)
+					}
+			},
+			func(errCloser) *viewUser { return &viewUser{} },
+			"di: internal component Manage(user) depends on the ingress component *di_test.closeErrConn: " +
+				"Manage(user) → di_test.errCloser → *di_test.closeErrConn" +
+				strings.Replace(remedy, "%s", "*di_test.closeErrConn", 1),
+		},
+	} {
+		for _, order := range []string{"holder first", "owner first"} {
+			t.Run(tc.name+", "+order, func(t *testing.T) {
+				c := di.New()
+				owner, holder := tc.pair()
+				first, second := holder, owner
+				if order == "owner first" {
+					first, second = owner, holder
+				}
+				if err := first(c); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := c.Manage(tc.user, di.Options{Name: "user"}); err != nil {
+					t.Fatal(err)
+				}
+				if err := second(c); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Seal(); err == nil || err.Error() != tc.want {
+					t.Fatalf("Seal() = %v\nwant %q", err, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// poolUser uses the pool and is a component of its own.
+type poolUser struct{ ev *events }
+
+func (u *poolUser) Shutdown(context.Context) error { u.ev.add("shutdown user"); return nil }
+
+// holderOf holds the pool, names it as its identity, and keeps a component
+// that uses the pool and one that does not.
+type holderOf struct {
+	pool *unitPool
+	user *poolUser
+	m    *unitMetrics
+}
+
+func (h holderOf) ResourceIdentity() any { return h.pool }
+
+// TestOwner_HolderAndOwnerBuiltByConstructors: a holder and its owner both
+// built by constructors. A holder built from its owner's binding reaches the
+// owner twice — through its constructor's parameter and as the holder of the
+// owner's resource — and the edge counts once: the drain treats it as it
+// treats a view built the same way, so the holder's dependency on a
+// component that uses the owner closes a cycle and is dropped, and that
+// component stops before the owner, while its dependency on a component
+// that does not use the owner holds, and that one stops after the owner. A
+// holder built without the owner's binding, after the owner, leads the
+// check of a component found only on its value to the ingress owner.
+func TestOwner_HolderAndOwnerBuiltByConstructors(t *testing.T) {
+	for _, view := range []bool{false, true} {
+		name := "a holder built from its owner's binding"
+		if view {
+			name = "a view built from its owner's binding"
+		}
+		t.Run(name, func(t *testing.T) {
+			ev := &events{}
+			c := di.New()
+			c.MustProvide(func() *unitPool { return &unitPool{ev: ev, name: "pool"} })
+			c.MustProvide(func(*unitPool) *poolUser { return &poolUser{ev: ev} })
+			c.MustProvide(func() *unitMetrics { return &unitMetrics{ev: ev} })
+			if err := c.ProvideWith(func(p *unitPool, u *poolUser, m *unitMetrics) holderOf {
+				return holderOf{pool: p, user: u, m: m}
+			}, di.Options{View: view}); err != nil {
+				t.Fatal(err)
+			}
+			seal(t, c)
+			if _, err := c.Resolve[holderOf](); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Shutdown(t.Context()); err != nil {
+				t.Fatalf("Shutdown: %v", err)
+			}
+			if got, want := ev.list(), []string{"shutdown user", "shutdown pool", "shutdown metrics"}; !slices.Equal(got,
+				want) {
+				t.Fatalf("events = %q, want %q", got, want)
+			}
+		})
+	}
+	t.Run("a holder built after an ingress owner", func(t *testing.T) {
+		res := &holderRes{ev: &events{}}
+		c := di.New()
+		if err := c.ProvideWith(func() *holderRes { return res }, di.Options{Ingress: true}); err != nil {
+			t.Fatal(err)
+		}
+		c.MustProvide(func() holderIndex { return holderIndex{res} })
+		c.MustProvide(func(holderIndex) hiddenComponent { return &hiddenImpl{} })
+		seal(t, c)
+		if _, err := c.Resolve[*holderRes](); err != nil {
+			t.Fatal(err)
+		}
+		const want = "di: constructing di_test.hiddenComponent: di_test.hiddenComponent is an internal component " +
+			"— its Shutdown is found only on its built value — and depends on the ingress component " +
+			"*di_test.holderRes: di_test.hiddenComponent → di_test.holderIndex → *di_test.holderRes; provide the " +
+			"concrete type with credo.Ingress() and Alias the interface, or split *di_test.holderRes so that what " +
+			"internal components use is an internal part"
+		if _, err := c.Resolve[hiddenComponent](); err == nil || err.Error() != want {
+			t.Fatalf("Resolve() = %v\nwant %q", err, want)
+		}
+	})
+}
+
 // TestAddEdge_OrdersStartAndDrain: an edge between two units that are not
 // bindings builds its target first and stops its source first, whatever
 // their registration order.

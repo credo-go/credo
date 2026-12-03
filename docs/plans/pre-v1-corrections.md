@@ -232,7 +232,7 @@ What each shape becomes:
 
 What is given up is one shape: the methods of a handle that has a lifecycle, promoted into a second bound type. A ports-only wiring over an adapter with `Shutdown` binds the concrete type once its interfaces do not nest.
 
-- [ ] **C1. A holder depends on the owner of its resource.**
+- [x] **C1. A holder depends on the owner of its resource.**
   - **Problem:** a view depends on its owner; a holder gets the teardown order from the shared identity and nothing else. With a holder handed in before its owner, a consumer of the holder that has `Start` starts before the owner, and `Finalize` accepts an internal consumer of a holder of an ingress owner (probe, 2026-11-13).
   - **Fix:** the edge from a registration to the owner of the resource it holds applies to every holder, under a name that reads "holds a resource it does not own" in place of "is a view".
   - **Decided:** *the edge is kept, for every holder.* A consumer that starts before the resource it uses, and an internal component that outlives the ingress one it uses, are the two defects ownership exists to prevent. Rejected: dropping the edge, so that identity orders the teardown only and constructor parameters order everything else.
