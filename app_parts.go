@@ -159,8 +159,8 @@ type appFeatures struct {
 // appRequest holds the settings every request reads: debug mode, strict
 // bodies, the multipart memory threshold, the JSON profiles and the trusted
 // proxies. New writes them; the request path reads them once preparation has
-// published the handler. foreignRequestReported and preflightRefusedReported
-// are the two fields a request writes.
+// published the handler. The three *Reported flags are the fields a request
+// writes.
 type appRequest struct {
 	// foreignRequestReported records that the debug report of a replaced
 	// embedded request was made for a request no route matched.
@@ -170,6 +170,11 @@ type appRequest struct {
 	// preflight the router's own 404 or 405 refused was made; it is made once
 	// per App.
 	preflightRefusedReported atomic.Bool
+
+	// renderMetaDroppedReported records that the report of a RenderMeta value
+	// dropped for want of a success renderer was made for a Render call no
+	// route matched; a matched route keeps its own flag.
+	renderMetaDroppedReported atomic.Bool
 
 	// debug enables development-mode warnings.
 	// Set via WithDebug option or server.debug config key.

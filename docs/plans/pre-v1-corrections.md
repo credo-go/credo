@@ -65,7 +65,7 @@ Progress is tracked by the boxes below.
     - *No change to the tiers.* Rejected: a type that tells pre-routing middleware from routed middleware at registration, since `credo.Middleware` is the one middleware type; and renaming `app.Middleware` and `app.PreRouting`, since `Middleware` on the App, a group and a route means the routes under that scope.
   - **Tests:** two refused preflights give one record; none without debug mode, for an `OPTIONS` without `Origin`, or when CORS on `app.PreRouting` answers the preflight; a custom 404 or 405 `StatusHandler` does not suppress it.
   - **Docs:** ADR-010 (the rejected alternatives), the middleware spec and guide; CHANGELOG under Added.
-- [ ] **A6. `RenderMeta` dropped for want of a success renderer is reported.**
+- [x] **A6. `RenderMeta` dropped for want of a success renderer is reported.**
   - **Problem:** `c.Render(200, data, credo.RenderMeta(meta))` writes `data` and drops `meta` when no `SuccessRenderer` is installed. The godoc of `Render` and of `RenderMeta` says so; nothing says so at run time, and a paginated response loses its totals.
   - **Fix:** one Warn record per route, in debug mode and outside it, naming the route and both remedies: install a renderer with `app.UseSuccessRenderer`, or write the body with `Response.JSON`.
   - **Decided:**
