@@ -41,6 +41,36 @@ func TestNormalize(t *testing.T) {
 	}
 }
 
+// The default page size is below the maximum, so per_page raises the page
+// size as well as lowers it.
+func TestPageSizeDefaults(t *testing.T) {
+	if pagination.DefaultPerPage != 20 || pagination.MaxPerPage != 100 {
+		t.Fatalf("DefaultPerPage, MaxPerPage = %d, %d; want 20, 100", pagination.DefaultPerPage, pagination.MaxPerPage)
+	}
+	tests := []struct {
+		name string
+		in   int
+		want int
+	}{
+		{"absent", 0, 20},
+		{"below the default", 5, 5},
+		{"between the default and the maximum", 75, 75},
+		{"the maximum", 100, 100},
+		{"above the maximum", 101, 100},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := pagination.PageRequest{Page: 1, PerPage: tt.in}
+			if err := r.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			if r.PerPage != tt.want {
+				t.Errorf("PerPage = %d, want %d", r.PerPage, tt.want)
+			}
+		})
+	}
+}
+
 func TestNormalizeWithMax(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -51,7 +81,9 @@ func TestNormalizeWithMax(t *testing.T) {
 		{"raised cap allows larger pages", pagination.PageRequest{Page: 1, PerPage: 120}, 200, 120},
 		{"raised cap still clamps", pagination.PageRequest{Page: 1, PerPage: 999}, 200, 200},
 		{"lower cap clamps below default", pagination.PageRequest{Page: 1, PerPage: 30}, 20, 20},
-		{"default fill then clamp to low cap", pagination.PageRequest{Page: 1}, 20, 20},
+		{"default fill then clamp to low cap", pagination.PageRequest{Page: 1}, 10, 10},
+		{"cap above the package maximum keeps a larger page", pagination.PageRequest{Page: 1, PerPage: 150}, 200, 150},
+		{"cap below the package maximum clamps", pagination.PageRequest{Page: 1, PerPage: 75}, 50, 50},
 		{"zero max falls back to MaxPerPage", pagination.PageRequest{Page: 1, PerPage: 999}, 0, pagination.MaxPerPage},
 		{"negative max falls back to MaxPerPage", pagination.PageRequest{Page: 1, PerPage: 999}, -1, pagination.MaxPerPage},
 	}

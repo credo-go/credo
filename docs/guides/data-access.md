@@ -351,7 +351,7 @@ func (r *UserRepo) List(ctx context.Context, req *pagination.PageRequest) (*pagi
 }
 ```
 
-`BindQuery` applies the request-input policy automatically — `pagination.PageRequest` implements `Validate`, so binding it from the request query fills defaults and clamps `page`/`per_page` in place before the repository sees it. `Page` itself does not repeat that forgiving policy. It copies the request and strictly validates the snapshot without mutating the caller:
+`BindQuery` applies the request-input policy automatically — `pagination.PageRequest` implements `Validate`, so binding it from the request query fills defaults and clamps `page`/`per_page` in place before the repository sees it: a request without `per_page` gets 20 records, and one that asks for more than 100 gets 100. `Page` itself does not repeat that forgiving policy. It copies the request and strictly validates the snapshot without mutating the caller:
 
 ```go
 func (h *UserHandler) List(c *credo.Context) error {
