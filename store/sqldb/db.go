@@ -107,19 +107,21 @@ func (db *DB) Start(ctx context.Context) error {
 	return nil
 }
 
-// Ready reports whether the database answers: nil when [DB.Health] is up,
-// else an error naming the status that wraps Health's cause, so errors.Is and
-// errors.As reach it.
+// Ready reports whether the database answers a ping: nil when it does, else
+// an error naming the status [DB.Health] reports for the same failure, down,
+// that wraps the ping's error, so errors.Is and errors.As reach it.
+//
+// Ready pings and builds no [store.Health]: the readiness runner that asks it
+// measures the latency itself, and nothing on that path reads the pool
+// statistics.
 func (db *DB) Ready(ctx context.Context) error {
-	h := db.Health(ctx)
-	switch {
-	case h.Status == store.StatusUp:
-		return nil
-	case h.Cause != nil:
-		return fmt.Errorf("sqldb: database is %s: %w", h.Status, h.Cause)
-	default:
-		return fmt.Errorf("sqldb: database is %s", h.Status)
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	if err := db.db.PingContext(ctx); err != nil {
+		return fmt.Errorf("sqldb: database is %s: %w", store.StatusDown, err)
+	}
+	return nil
 }
 
 // startLogger is the logger of what Start logs: WithLogger's, else the App

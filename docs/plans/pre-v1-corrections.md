@@ -43,7 +43,7 @@ Progress is tracked by the boxes below.
     - *One violation code for both rules, `count`*, with `min` and `max` as its parameters, as `NotEmptySlice` and `NotEmptyMap` share `not_empty`. Rejected: reusing `length`, whose catalog text speaks of characters.
   - **Tests:** below, at and above each bound; nil and empty; the code, the message and the parameters of the violation; `SliceLength` beside `Each` on one field.
   - **Docs:** ADR-011, the validation spec and the built-in message catalog; CHANGELOG under Added.
-- [ ] **A3. `sqldb.DB.Ready` pings without building a `Health`.**
+- [x] **A3. `sqldb.DB.Ready` pings without building a `Health`.**
   - **Problem:** `Ready` calls `Health`, which times the ping, reads the pool statistics and fills a nine-entry map, and `Ready` keeps only the status and the cause. The readiness runner measures the latency itself, so every `/ready` request pays for a value nothing reads.
   - **Fix:** `Ready` pings and returns the errors it returns today: nil when the database answers, else `sqldb: database is <status>` wrapping the cause.
   - **Not changed:** `store.Health` and `DB.Health`.

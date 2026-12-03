@@ -84,7 +84,7 @@ type Health struct {
 
 Status, latency, details, and the typed cause travel as one snapshot, so a caller never parses free-form `Details` for the reason: `Details["error"]` values are adapter metadata, not a trusted error contract. `Health.Clone` preserves the `Cause` identity and copies the top-level `Details` map (nested values stay shared). `Cause` is never encoded by `encoding/json`.
 
-`Health` is what an adapter's `Health` returns — `sqldb`'s among them — and what its `Ready` reads. `/ready` never sees a `Health`: it asks the component's `Ready`, whose error names the status, and logs that error, including its text only under `HealthConfig.ExposeErrors` ([health spec](health.md#readiness-aggregation)). `Details` never reaches the probe response, so pool statistics remain available to application code and future metrics without becoming a public probe-response schema.
+`Health` is what an adapter's `Health` returns, `sqldb`'s among them. `/ready` never sees a `Health`: it asks the component's `Ready` — `sqldb`'s pings and builds no `Health` — whose error names the status `Health` reports for the same failure, and logs that error, including its text only under `HealthConfig.ExposeErrors` ([health spec](health.md#readiness-aggregation)). `Details` never reaches the probe response, so pool statistics remain available to application code and future metrics without becoming a public probe-response schema.
 
 ### TX Context
 
@@ -143,7 +143,8 @@ func (db *DB) ResourceIdentity() any
 // WithOptionalStart.
 func (db *DB) Start(ctx context.Context) error
 
-// Ready returns an error naming the status when Health is not up.
+// Ready pings: nil when the database answers, else "sqldb: database is DOWN" wrapping the
+// ping's error, the status and the cause Health reports for that failure.
 func (db *DB) Ready(ctx context.Context) error
 
 func (db *DB) Ping(ctx context.Context) error
