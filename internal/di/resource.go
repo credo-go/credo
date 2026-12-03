@@ -447,3 +447,35 @@ func workerValueIngressError(u *Unit, dep, built reflect.Type, path []pathStep) 
 		"depends on the ingress component %s: %s; split the worker, so that the part with the teardown does "+
 		"not use %s", u.worker, dep, formatPath(path), dep)
 }
+
+// boundWorkerResultErrorLocked reports u, the value a worker's constructor
+// builds, when the constructor's result type is the type of a binding or of
+// an alias. The constructor never becomes a binding, so it would build a
+// second value of that type, which the worker runs while the code that
+// resolves the binding uses the binding's own. The remedy is the run
+// function over the binding, which runs the binding's value, or a type of
+// its own for a deliberate second value. It returns nil when nothing binds
+// the type. c.mu must be held.
+func (c *Container) boundWorkerResultErrorLocked(u *Unit) error {
+	_, bound, ok := c.findRegistrationLocked(u.t)
+	if !ok {
+		return nil
+	}
+	binding := c.unitOf[bound]
+	if binding == nil {
+		return nil
+	}
+	what, _ := binding.registrationPhrase()
+	if bound != u.t {
+		what = fmt.Sprintf("app.Alias[%s, %s](), an alias of %s", u.t, bound, what)
+	}
+	run := fmt.Sprintf("the worker's run function, the method expression (%s).Run,", u.t)
+	if !u.t.Implements(runnerType) {
+		run = fmt.Sprintf("a run function that takes the %s and calls it, func(ctx context.Context, w %s) error "+
+			"{ return w(ctx) },", u.t, u.t)
+	}
+	return fmt.Errorf("the constructor of %s returns %s, the type of %s, and a worker's constructor never "+
+		"becomes a binding, so the App would build the worker a second %s beside the binding's; register %s in "+
+		"place of the constructor, or, for a second value, have the constructor return a type of its own",
+		u.worker, u.t, what, u.t, run)
+}

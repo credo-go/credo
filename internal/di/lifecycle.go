@@ -29,6 +29,9 @@ type shutdowner interface {
 //   - context.Context parameters, which constructors cannot take;
 //   - an internal component that depends on an ingress component, directly or
 //     through bindings that are not components;
+//   - a worker's constructor whose result type is the type of a binding or of
+//     an alias: the constructor never becomes a binding, so it would build a
+//     second value of that type beside the binding's;
 //   - a view bound with ProvideValue whose value has Shutdown and whose
 //     resource no value handed in owns: a view's owner exists before the
 //     view's value, and only a value handed in exists before anything is
@@ -157,9 +160,23 @@ func (c *Container) validate() error {
 		}
 	}
 
+	// A worker's constructor never becomes a binding, so one whose result
+	// type is bound builds a second value of it. Its remedy removes the unit,
+	// so the unit's tier is not checked as well.
+	bound := make(map[*Unit]bool)
+	for _, u := range c.units {
+		if u.worker == "" {
+			continue
+		}
+		if err := c.boundWorkerResultErrorLocked(u); err != nil {
+			bound[u] = true
+			findings = append(findings, finding{u.index, fmt.Errorf("di: %w", err)})
+		}
+	}
+
 	// No dependency crosses the tiers backwards.
 	for _, u := range c.units {
-		if !u.component || u.tier != TierInternal {
+		if !u.component || u.tier != TierInternal || bound[u] {
 			continue
 		}
 		p := c.ingressPathLocked(u)

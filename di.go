@@ -224,9 +224,12 @@ func (app *App) BindMany[I, T any]() {
 //
 //	di: missing dependency: *app.OrderService → *app.PaymentClient → *http.Client (not registered); ...
 //
-// each circular dependency, constructors that take a context.Context, and
-// each internal component that depends on an ingress one, with the path and
-// both remedies.
+// each circular dependency, constructors that take a context.Context, each
+// internal component that depends on an ingress one, with the path and both
+// remedies, and each worker constructor whose result type is the type of a
+// binding or of an alias: a worker's constructor never becomes a binding,
+// so it would build a second value beside the binding's, and the remedy is
+// a run function over the binding, the method expression (*T).Run.
 //
 // Finalize is idempotent and optional: an early check of the graph. If not
 // called explicitly, the first resolving call ([App.Resolve] and its
