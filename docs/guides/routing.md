@@ -502,6 +502,8 @@ for _, ri := range app.Routes() {
 
 The slice is in a deterministic total order (`Host`, `Pattern`, `Method`, `Kind`), so it is a stable source for route/permission catalogs and golden-file tests. Introspection reads live route state, so call it once wiring is complete — not concurrently with route registration.
 
+A test that walks `app.Routes()` and fails for each route whose `GetMeta` finds no value for the application's access key reports a route registered outside its group, which would otherwise be public unnoticed ([Testing Guide](testing.md#every-route-declares-who-may-call-it)).
+
 ---
 
 ## Testing Handlers

@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"fmt"
 	"strconv"
 )
 
@@ -32,6 +33,50 @@ func NotEmptyMap[K comparable, V any]() Rule[map[K]V] {
 		}
 		return nil
 	})
+}
+
+// SliceLength creates a [Rule] that validates the number of elements of a
+// slice is between min and max (inclusive). A body-size limit bounds bytes, so
+// a list of small elements passes it at any count the bytes allow; this rule
+// bounds the count.
+//
+// An empty slice (nil or zero length) passes, as an empty string passes
+// [Length] — use [NotEmptySlice] to enforce presence. A failure has the code
+// "count" with the bounds as its "min" and "max" parameters.
+//
+//	validation.Field(&o.Items,
+//	    validation.NotEmptySlice[Item](), validation.SliceLength[Item](1, 100))
+func SliceLength[E any](min, max int) Rule[[]E] {
+	return funcRule[[]E](func(value []E) error {
+		return checkCount(len(value), min, max)
+	})
+}
+
+// MapLength creates a [Rule] that validates the number of entries of a map is
+// between min and max (inclusive). It is the map counterpart of
+// [SliceLength]: an empty map (nil or zero length) passes — use [NotEmptyMap]
+// to enforce presence — and a failure has the code "count" with the bounds as
+// its "min" and "max" parameters.
+//
+//	validation.Field(&c.Labels, validation.MapLength[string, string](0, 20))
+func MapLength[K comparable, V any](min, max int) Rule[map[K]V] {
+	return funcRule[map[K]V](func(value map[K]V) error {
+		return checkCount(len(value), min, max)
+	})
+}
+
+// checkCount is the element-count check SliceLength and MapLength share.
+func checkCount(n, min, max int) error {
+	if n == 0 {
+		return nil
+	}
+	if n < min || n > max {
+		return newRuleError("count",
+			fmt.Sprintf("must have between %d and %d items", min, max),
+			map[string]any{"min": min, "max": max},
+		)
+	}
+	return nil
 }
 
 // Each creates a [Rule] that validates each element of a slice against the

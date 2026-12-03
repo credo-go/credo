@@ -16,6 +16,9 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Added
 
+- In debug mode the router reports a CORS preflight it refuses. The first `OPTIONS` request with `Origin` and `Access-Control-Request-Method` that reaches the router's own 404 or 405 is logged at Warn, once per App, with its path and the remedy: register CORS with `app.PreRouting`, since the routed tier does not run for a request no route serves.
+- `validation.SliceLength[E](min, max)` and `validation.MapLength[K, V](min, max)` bound the number of elements of a slice or a map, inclusive. An empty collection passes, and a failure has the code `count` with `min` and `max` as its parameters.
+- `Request.QueryValues(name)` returns every value of a query parameter given more than once, in order, from the values `QueryParam` reads; nil when the parameter is absent.
 - `SecureConfig.DisableXFrameOptions` turns `X-Frame-Options` off, for an application whose `Content-Security-Policy` sets `frame-ancestors`.
 - A framework `log` section: `log.level` (`debug`, `info`, `warn`, `error`) and `log.format` (`text`, `json`) select the App's logger when none is passed with `WithLogger`. A reload applies both to the logger and to every logger derived from it.
 - `credo.New` records what its automatic configuration load read: the files found, the `.env` file and the environment prefix, never a key or a value. The record is at Info when a file was read and at Debug otherwise, so a test that counts the records of the App's logger at Debug sees one more.
@@ -28,6 +31,8 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Changed
 
+- `Context.Render` reports a `RenderMeta` value it drops because no `SuccessRenderer` is installed: one Warn record per route, in debug mode and outside it, naming the route and the remedies, `app.UseSuccessRenderer` or `Response.JSON`. The response is unchanged.
+- **store/sqldb:** `DB.Ready` pings and returns the errors it returned, without building a `store.Health` on every `/ready` request. `DB.Health` is unchanged.
 - **BREAKING (behavior): text after a catch-all panics at registration.** A pattern such as `/a/{p...}/x` can never match; it now panics with the message `middleware.Rewrite` gives such a pattern, and so does a catch-all in a `Mount` or `Static` prefix.
 - **BREAKING: `ContractGuard` requires a Content-Type on a body by default.** A body-carrying request without one fails a `MetaAccept` contract with 415; `ContractConfig.AllowMissingContentType` lets it pass, and `RequireContentType` is removed.
 - **BREAKING (behavior): a `UseHealth` that mounts no endpoint is the App's `UseHealth` call.** A second `UseHealth` after it panics, where it was accepted.
@@ -67,6 +72,12 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 - A field promoted from an unexported embedded struct is bound from a query or form and named in its violation, as `encoding/json` promotes it; a field promoted through an embedded pointer is named as well, where its violation had an empty field.
 - `App.Routes` on an App with host routes may be called while another goroutine prepares the App; it read the host list that preparation sorts.
+
+### Documentation
+
+- A guide for applications whose code a coding agent writes, `docs/guides/coding-agents.md`: `go list -mod=readonly -m -f "{{.Dir}}" github.com/credo-go/credo` prints the directory of the Credo version an application builds against, whose `docs/` holds that version's guides, specs and ADRs, and a template for the application's agent instructions file sends the agent there.
+- A testing guide, `docs/guides/testing.md`: a handler through the App, the requests an endpoint's tests cover, configuration, log records, time, a database in a test and message keys. It holds a test over `app.Routes()` that fails for each route that does not declare who may call it. The code of the guide is compiled as tests of the root package and of `store/sqldb`.
+- `examples/saas` follows the documented configuration and module path: `credo.New()` loads the configuration, each section is named once with a `config.Section` descriptor, `app.Provide(AppSection.Decode)` binds the `app` section, and its features are modules registered with one `app.UseModules` call.
 
 ## [0.26.0] - 2026-11-09
 

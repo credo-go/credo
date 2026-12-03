@@ -1,20 +1,29 @@
 // Package main demonstrates a full SaaS application built with the Credo framework.
 //
-// run() follows the documented bootstrap order, every satellite included:
+// run() follows the documented bootstrap order, every satellite included,
+// with the application's features as modules:
 //
-//  1. Configuration: config.Load, typed sections and credo.New, which
-//     builds the logger from the "log" section
-//  2. Bindings: the opened store as a value, typed config, and the
-//     constructors, Infra first
-//  3. Feature mounts and satellite registrations: request features, i18n,
-//     health, the store, a scheduled worker, the WebSocket server and hooks
-//  4. Finalize: an optional early check of the whole graph
-//  5. Resolve, middleware and routes, built from resolved values
+//  1. Configuration: credo.New loads it by itself and builds the logger
+//     from the "log" section
+//  2. Shared bindings, before the modules: the store, opened from its
+//     section and bound as a value, and the typed "app" section
+//  3. Feature mounts and the HTTP setup every module shares: request
+//     features, i18n, health, pre-routing middleware, the 404 answer and
+//     the authenticated API group
+//  4. Modules: one UseModules call runs every module's Services (the
+//     constructors, Infra first, a scheduled worker and the WebSocket
+//     server), then every module's Handlers (Resolve and routes)
+//  5. Hooks built from a resolved value
 //  6. Run: signal-aware serving with a graceful drain
 //
 // Features shown:
-//   - Configuration loading (config.Load with YAML + .env + env overrides)
-//   - Typed config at the module boundary, injected via DI
+//   - Configuration loaded automatically by credo.New (YAML + .env + env
+//     overrides)
+//   - Typed sections, each named once with a config.Section descriptor:
+//     "app" bound in DI with app.Provide(AppSection.Decode), the store's
+//     section read with app.GetConfig during registration
+//   - Application modules (credo.Module): each feature registers its
+//     services, then its handlers, through one app.UseModules call
 //   - The framework's "log" section: log.level and log.format select the
 //     App's logger, with no logger built here
 //   - Configuration reload: a SIGHUP (systemctl reload) or app.Reload applies
@@ -60,7 +69,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Configuration types (typed config via DI)
+// Configuration sections (typed config, named once)
 // ---------------------------------------------------------------------------
 
 // AppConfig holds user-defined application settings.
@@ -70,10 +79,19 @@ type AppConfig struct {
 	Debug       bool
 }
 
+// AppSection names the "app" section and the type it decodes into, once; no
+// string key appears anywhere else. run() binds it with
+// app.Provide(AppSection.Decode), so AppConfig is decoded and validated when
+// it is first resolved, and a missing or invalid section fails there, naming
+// the key. It is a static section: a reload that changes it reports a
+// restart.
+var AppSection = config.Section[AppConfig]("app")
+
 // DatabaseConfig holds database connection settings. Field names map to
 // snake_case config keys automatically (e.g. MaxOpen → "max_open",
 // SSLMode → "ssl_mode"); a credo:"..." tag is only needed when the desired
-// key differs from the field's snake_case name.
+// key differs from the field's snake_case name. Decoding is strict, so the
+// struct covers every key of its section.
 type DatabaseConfig struct {
 	Driver      string
 	Host        string
@@ -91,6 +109,11 @@ func (c DatabaseConfig) DSN() string {
 	return fmt.Sprintf("%s://%s:%s@%s:%d/%s?sslmode=%s",
 		c.Driver, c.User, c.Password, c.Host, c.Port, c.Name, c.SSLMode)
 }
+
+// DatabaseSection names the store's section. Only the composition root reads
+// it, to open the store, so it is read there with app.GetConfig and not
+// bound: the store is what the services take.
+var DatabaseSection = config.Section[DatabaseConfig]("databases.default")
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -432,56 +455,121 @@ func requireRole(role string) credo.Middleware {
 }
 
 // ---------------------------------------------------------------------------
+// Modules (one per feature, registered with one app.UseModules call)
+// ---------------------------------------------------------------------------
+
+// accountModule is sign-in and the signed-in user: the public login route,
+// the user's profile and the admin dashboard, which also requires the admin
+// role. Its routes call no service.
+type accountModule struct {
+	api *credo.Group // the authenticated API group run() builds
+}
+
+// Services registers nothing, since the module provides no service. A module
+// has both methods, and one with nothing for a phase leaves it empty.
+func (accountModule) Services(*credo.App) {}
+
+// Handlers registers the module's routes.
+func (m accountModule) Handlers(app *credo.App) {
+	// Public route (no token required).
+	app.POST("/auth/login", loginHandler).Name("auth.login")
+
+	// Authenticated route (the API group's JWT check).
+	m.api.GET("/me", meHandler).Name("user.me")
+
+	// Admin routes (the API group's JWT check, then the admin role).
+	admin := m.api.Group("/admin")
+	admin.Middleware(requireRole("admin"))
+	admin.GET("/dashboard", adminDashboardHandler).Name("admin.dashboard")
+}
+
+// tenantsModule is the tenants feature: its service, a scheduled worker over
+// the store, and the tenant routes on the authenticated API group.
+type tenantsModule struct {
+	api *credo.Group // the authenticated API group run() builds
+}
+
+// Services registers the module's constructors; nothing is built yet. The
+// store they take is shared, so run() binds it before the modules.
+func (tenantsModule) Services(app *credo.App) {
+	app.Provide(NewTenantService)
+
+	// A scheduled worker its constructor builds over the container's
+	// values: one run per hour.
+	app.Workers().Scheduled("usage-report", "@every 1h", NewUsageReporter)
+}
+
+// Handlers resolves the service and binds its routes. Every module's
+// Services has run by now, so this Resolve, the App's first, finalizes the
+// container over the whole graph and panics with every problem it finds —
+// missing dependencies, cycles — before anything is built.
+func (m tenantsModule) Handlers(app *credo.App) {
+	svc := app.MustResolve[*TenantService]()
+	m.api.GET("/tenants", listTenantsHandler(svc)).Name("tenants.list")
+	m.api.POST("/tenants", createTenantHandler(svc)).Name("tenants.create")
+}
+
+// realtimeModule is the WebSocket echo endpoint and the server behind it.
+type realtimeModule struct {
+	ws *websocket.Server
+}
+
+// Services hands the WebSocket server to the App. Its type declares the
+// ingress tier, so Manage needs no option: it starts with the App and drains
+// beside the HTTP drain, before the services its handlers use.
+func (m *realtimeModule) Services(app *credo.App) {
+	m.ws = websocket.New()
+	app.Manage(m.ws)
+}
+
+// Handlers serves the echo endpoint through the server.
+func (m *realtimeModule) Handlers(app *credo.App) {
+	app.GET("/ws/echo", m.ws.Handler(echoHandler)).Name("ws.echo")
+}
+
+// ---------------------------------------------------------------------------
 // Application setup
 // ---------------------------------------------------------------------------
 
 func run() error {
-	// 1. Configuration. Load the YAML/JSON file + .env + env vars, read the
-	// application's typed sections at the module boundary and create the
-	// App. The logger is the framework's: credo.New builds it from the "log"
-	// section (log.level, log.format) and holds the section live, so a
-	// config reload (SIGHUP / app.Reload) applies a new level and a new
-	// format without a restart. An application that needs another handler
-	// passes its own logger with credo.WithLogger, and the section is then
-	// not read.
-	rawCfg, err := config.Load()
-	if err != nil {
-		return fmt.Errorf("config load: %w", err)
-	}
-
-	var appCfg AppConfig
-	if err = rawCfg.Unmarshal("app", &appCfg); err != nil {
-		return fmt.Errorf("unmarshal app config: %w", err)
-	}
-	var dbCfg DatabaseConfig
-	if err = rawCfg.Unmarshal("databases.default", &dbCfg); err != nil {
-		return fmt.Errorf("unmarshal database config: %w", err)
-	}
-
-	app, err := credo.New(
-		credo.WithRawConfig(rawCfg),
-		credo.WithShutdownTimeout(15*time.Second),
-	)
+	// 1. Configuration. credo.New loads it by itself — config.yaml, a .env
+	// file and CREDO_-prefixed environment variables, from the working
+	// directory — and logs which sources it read. Nothing here needs the
+	// configuration before the App exists, so there is no config.Load: an
+	// application that selects its files calls config.Load(config.WithFiles(…))
+	// and passes the result with credo.WithRawConfig. The logger is the
+	// framework's: credo.New builds it from the "log" section (log.level,
+	// log.format) and holds the section live, so a config reload (SIGHUP /
+	// app.Reload) applies a new level and a new format without a restart. An
+	// application that needs another handler passes its own logger with
+	// credo.WithLogger, and the section is then not read.
+	app, err := credo.New(credo.WithShutdownTimeout(15 * time.Second))
 	if err != nil {
 		return fmt.Errorf("credo.New: %w", err)
 	}
 	logger := app.Logger()
 
-	// 2. Bindings. The store is opened here, as sqldb.Open would open a
+	// 2. Shared bindings, before the modules. The store's section is read
+	// through its descriptor, during registration: GetConfig never finalizes
+	// the container. The store is opened from it, as sqldb.Open would open a
 	// database, and bound as a value: its type plans the ping at start, the
 	// /ready entry and the teardown after its consumers, and ComponentName
-	// names it in logs and /ready. Then the typed config and the
-	// constructors; nothing is built yet, and a misused registration panics
-	// at its line.
+	// names it in logs and /ready. AppSection.Decode is an ordinary
+	// constructor over the App's configuration, so the "app" section is bound
+	// as AppConfig. Nothing is built yet, and a misused registration panics at
+	// its line.
+	dbCfg, err := app.GetConfig(DatabaseSection)
+	if err != nil {
+		return fmt.Errorf("database config: %w", err)
+	}
 	tenantStore, err := OpenTenantStore(dbCfg)
 	if err != nil {
 		return err
 	}
 	app.ProvideValue(tenantStore, credo.ComponentName("tenants-db"))
-	app.ProvideValue(&appCfg)
-	app.Provide(NewTenantService)
+	app.Provide(AppSection.Decode)
 
-	// 3. Feature mounts and satellite registrations, in any order.
+	// 3. Feature mounts and the HTTP setup every module shares, in any order.
 	//
 	// Framework HTTP features: panic recovery is on by default; request
 	// correlation, access logging and response compression are installed once
@@ -491,40 +579,6 @@ func run() error {
 	app.UseCompress()
 	app.UseI18n(i18nConfig())
 	app.UseHealth() // /health (liveness) and /ready (readiness)
-
-	// A scheduled worker its constructor builds over the container's
-	// values: one run per hour.
-	app.Workers().Scheduled("usage-report", "@every 1h", NewUsageReporter)
-
-	// The WebSocket server's type declares the ingress tier, so Manage needs
-	// no option: it starts with the App and drains beside the HTTP drain,
-	// before the services its handlers use.
-	ws := websocket.New()
-	app.Manage(ws)
-
-	// Hooks. Nothing here follows the "log" section: change log.level or
-	// log.format in the config file and `systemctl reload` (SIGHUP) or
-	// app.Reload applies it to this logger and to every logger derived from
-	// it. "app" stays static, so a reload that changes app.name reports a
-	// restart.
-	app.OnStart(func(context.Context) error {
-		logger.Info("application started", "app", appCfg.Name, "addr", app.Addr().String())
-		return nil
-	})
-	app.OnStop(func(context.Context) error {
-		logger.Info("application shutting down", "app", appCfg.Name)
-		return nil
-	})
-
-	// 4. Finalize validates the whole graph — missing dependencies, cycles —
-	// and reports every problem at once, before anything is built. It is
-	// optional: without it, the first Resolve below finalizes the container.
-	if err := app.Finalize(); err != nil {
-		return fmt.Errorf("DI finalize: %w", err)
-	}
-
-	// 5. Resolve, middleware and routes, built from resolved values.
-	tenantSvc := app.MustResolve[*TenantService]()
 
 	// Pre-routing middleware you add yourself: it runs on every request,
 	// the router's 404 and 405 included.
@@ -536,27 +590,6 @@ func run() error {
 		}),
 	)
 
-	// Public routes (no auth required).
-	app.POST("/auth/login", loginHandler).Name("auth.login")
-	app.GET("/ws/echo", ws.Handler(echoHandler)).Name("ws.echo")
-
-	// Authenticated routes (JWT required).
-	jwtAuth := newJWTAuthenticator()
-	authenticated := app.Group("/api/v1")
-	authenticated.Middleware(
-		auth.Middleware[User](jwtAuth),
-	)
-
-	authenticated.GET("/me", meHandler).Name("user.me")
-	authenticated.GET("/tenants", listTenantsHandler(tenantSvc)).Name("tenants.list")
-	authenticated.POST("/tenants", createTenantHandler(tenantSvc)).Name("tenants.create")
-
-	// Admin routes (JWT + admin role required).
-	admin := authenticated.Group("/admin")
-	admin.Middleware(requireRole("admin"))
-
-	admin.GET("/dashboard", adminDashboardHandler).Name("admin.dashboard")
-
 	// Custom answer for the router's own 404 (StatusHandler accepts 404 and
 	// 405 only).
 	app.StatusHandler(http.StatusNotFound, func(c *credo.Context) error {
@@ -564,6 +597,41 @@ func run() error {
 			"error":   "not_found",
 			"message": fmt.Sprintf("No route matches %s %s", c.Request().Method, c.Request().URL.Path),
 		})
+	})
+
+	// The authenticated API group the account and tenants modules serve
+	// under: every route in it requires a JWT bearer token.
+	api := app.Group("/api/v1")
+	api.Middleware(auth.Middleware[User](newJWTAuthenticator()))
+
+	// 4. The features, as modules. One UseModules call runs every module's
+	// Services, in order, then every module's Handlers, so the first Resolve
+	// comes after every registration and the Finalize it triggers sees the
+	// whole graph. UseModules is called once: every module goes to this call.
+	app.UseModules(
+		accountModule{api: api},
+		tenantsModule{api: api},
+		&realtimeModule{},
+	)
+
+	// 5. Hooks built from a resolved value. The Resolve comes after
+	// UseModules: before it, it would finalize the container before the
+	// modules registered their services. Nothing here follows the "log"
+	// section: change log.level or log.format in the config file and
+	// `systemctl reload` (SIGHUP) or app.Reload applies it to this logger and
+	// to every logger derived from it. "app" stays static, so a reload that
+	// changes app.name reports a restart.
+	appCfg, err := app.Resolve[AppConfig]()
+	if err != nil {
+		return fmt.Errorf("app config: %w", err)
+	}
+	app.OnStart(func(context.Context) error {
+		logger.Info("application started", "app", appCfg.Name, "addr", app.Addr().String())
+		return nil
+	})
+	app.OnStop(func(context.Context) error {
+		logger.Info("application shutting down", "app", appCfg.Name)
+		return nil
 	})
 
 	// 6. Run. The start phase pings the store, builds and starts the

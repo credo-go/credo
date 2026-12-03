@@ -44,6 +44,8 @@ The method delegates to the root group's `Middleware`: the App's routes, groups 
 
 **`PreRouting` is named for when it runs:** before the match, on every request, the router's own 404 and 405 included. A middleware that acts before the match, or on a request no route matches, stays there: `CORS` answers a preflight, an `OPTIONS` request for which the router has no route, so on the routed tier the router's 405 would answer it instead; `Rewrite` changes the path that routing matches; and `Secure`'s headers and rate limiting's budget cover the router's 404 and 405 too. `CSRF` needs no route and works on either tier; authentication and `ContractGuard` go on the routed tier. The [middleware guide](../guides/middleware.md) shows the tier of each of Credo's middleware in one table.
 
+**A preflight the router refuses says where CORS belongs.** `app.Middleware(middleware.CORS())` adds the headers to a matched `GET`, and a preflight gets the router's 405 without them, while the browser reports only that the preflight failed. In debug mode the router's own 405 and 404 write one Warn record per App when the refused request has the shape of a preflight — `OPTIONS` with `Origin` and `Access-Control-Request-Method` — naming the path and the remedy, `app.PreRouting`. The record comes from the router: it fires on the request that fails, needs no knowledge of which middleware sits where, and a custom status handler does not suppress it. It is a debug-mode record because the router cannot tell an App whose CORS sits on the wrong tier from one that has none on purpose, and any outside client can send a preflight; in production it would name a remedy to an application that refuses cross-origin requests by design.
+
 **A mount is a route.** A request a `Mount` matches has a `RouteInfo` of kind mount — the mount's prefix as its pattern, the App's meta, no name and no method — so `HasRoute` is true for it, and its handler runs inside the routed tier, through a chain compiled as a route's is. A mount belongs to no group and has no route value of its own, so group and route middleware still do not apply to it, while authentication on the routed tier covers a mounted path.
 
 **`ContractGuard` fails closed without a route.** Registered before routing, it sees no route on any request; it answers 500 through the error pipeline and logs one Error naming its registration before routing and the remedy: `app.Middleware`, a group or a route.
@@ -52,6 +54,10 @@ Rejected:
 
 - **An open stage or rank registry:** the tier is ordinary middleware in registration order.
 - **A warning at preparation for a `ContractGuard` before routing:** it lets every request through until someone reads the log, and the framework could emit it only by identifying one middleware among the functions it is given.
+- **A warning inside `middleware.CORS` when it finds a matched route:** on the routed tier it never runs when only preflights arrive, so it would stay silent on the request that fails.
+- **`middleware.CORS` failing when it finds a matched route:** CORS on a group whose routes include `OPTIONS` works, and every request that is not a preflight passes through it with a route.
+- **A type that tells pre-routing middleware from routed middleware at registration:** `credo.Middleware` is the one middleware type.
+- **Renaming `app.Middleware` and `app.PreRouting`:** `Middleware` on the App, a group and a route means the routes under that scope.
 
 ### Compile-Time Chain Building
 
@@ -94,6 +100,8 @@ Why not middleware: these features need to see the final response, the original 
 
 Timeout, CORS, CSRF, Secure, Rewrite, ContractGuard and rate limiting (`ratelimit.Middleware`) are user middleware because their route/group scope and their order relative to application policy are useful.
 
+`ContractGuard` stays among them. Rejected: deleting it and leaving each contract to a check inside its handler. Its contracts are declared on the route as meta, where route introspection (`app.Routes()`) and the routed tier read them; a check inside a handler is visible to neither.
+
 ### Built-in HTTP Feature Configuration Criterion
 
 The default activation policy determines the public configuration path for selectable built-in HTTP features:
@@ -116,6 +124,8 @@ Custom renderer installation is optional even though core error rendering always
 Access logging is explicit (`app.UseAccessLog(cfg...)`) and observes the final response outside recovery and centralized error rendering, so it is the one authoritative access record. `AccessLogConfig.Logger` selects a dedicated sink without giving up that boundary; the logger is not derived from `c.Logger()`, so arbitrary request-scoped enrichment is not inherited, while `request_id` is restored explicitly and exactly once.
 
 Filtering is split by observation phase, because each phase knows different things. The `Skipper` runs before routing and sees request data only, which suits blanket path/header skips (metrics scrape, static assets). The `MetaAccessLog` route meta is read once the route is known, so a route or a whole group is silenced declaratively, and a route-level value overrides its group's. `MinLevel` and `ResultFilter` run after the final response; the filter reads the `*Exchange` ([Observers of the final response](#observers-of-the-final-response)), with its status, duration and bytes, its route and request metadata, and the request's values.
+
+`AccessLogConfig.Skipper` stays beside the later filters. Rejected: deleting it. Each feature that chooses its requests — the access log, compression, decompression — has a `Skipper` that decides on the request before routing, and a panic in one becoming a 500 is the executor's contract for every feature selector ([callback and finalization failures](../specs/http-features.md#callback-and-finalization-failures)). `ResultFilter` is a different seam: it runs after the response, and its panic skips one record.
 
 Status drives the record's level (`1xx/2xx/3xx → Info`, `4xx → Warn`, `5xx+ → Error`); `MinLevel` controls admission and never rewrites that level, and `ResultFilter` cannot restore a record the threshold rejected. The default is Info, so an installed access log preserves every status class and keeps the traffic/latency denominator while request metrics remain deferred; high-volume applications opt into Warn or Error. The [observability contract](../specs/http-features.md#observability-contract) defines the exact order, the record and its measurements.
 

@@ -1,8 +1,11 @@
 # Comprehensive Credo configuration for a SaaS application.
 #
+# credo.New() loads this file by itself from the working directory; main.go
+# calls no config.Load.
+#
 # Section categories:
 #   [framework-read]  Automatically consumed by credo.New()
-#   [user-read]       Read via rawCfg.Unmarshal("key", &cfg) at module boundary, injected via DI
+#   [user-read]       Named once in main.go with a config.Section descriptor
 #
 # Complete copyable configuration references live in ../references/config.
 #
@@ -19,7 +22,7 @@
 
 # ---------------------------------------------------------------------------
 # Server [framework-read]
-# Automatically consumed by credo.New(credo.WithRawConfig(rawCfg)).
+# Automatically consumed by credo.New().
 # The framework reads "server" itself, and "i18n" once app.UseI18n is
 # installed (this example passes its catalog in code, so it has no "i18n"
 # section); every other section is the application's.
@@ -49,11 +52,13 @@ server:
 # ---------------------------------------------------------------------------
 # Databases [user-read]
 # Named database connections. main.go reads "databases.default" into its own
-# DatabaseConfig and opens an in-memory stand-in store from it. With
-# store/sqldb, each entry is unmarshalled into sqldb.Config and the opened
-# *sqldb.DB is bound with app.ProvideValue, a component the start phase pings
-# and /ready reports.
-# Usage:  rawCfg.Unmarshal("databases.default", &cfg)
+# DatabaseConfig through its descriptor and opens an in-memory stand-in store
+# from it; the section is not bound, since only the store reads it. With
+# store/sqldb, each entry is a config.Section[sqldb.Config] descriptor and the
+# opened *sqldb.DB is bound with app.ProvideValue, a component the start phase
+# pings and /ready reports.
+# Usage:  var DatabaseSection = config.Section[DatabaseConfig]("databases.default")
+#         dbCfg, err := app.GetConfig(DatabaseSection)
 # ---------------------------------------------------------------------------
 databases:
   default:
@@ -91,8 +96,10 @@ log:
 
 # ---------------------------------------------------------------------------
 # Application [user-read]
-# User-defined application settings, injected via DI.
-# Usage:  rawCfg.Unmarshal("app", &cfg)
+# User-defined application settings, bound in DI as AppConfig. A static
+# section: a reload that changes it reports a restart.
+# Usage:  var AppSection = config.Section[AppConfig]("app")
+#         app.Provide(AppSection.Decode)
 # ---------------------------------------------------------------------------
 app:
   name: "My SaaS App"
