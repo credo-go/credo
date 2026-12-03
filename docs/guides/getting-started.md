@@ -14,6 +14,8 @@ go get github.com/credo-go/credo@latest
 
 Requires Go 1.27 or later.
 
+If a coding agent writes code in your application, give it the template in the [Coding Agents guide](coding-agents.md): it sends the agent to the documents of the Credo version you build against.
+
 ---
 
 ## Hello, Credo
@@ -777,5 +779,6 @@ func main() {
 - [Localization Guide](localization.md) — locale detection, translation
 - [Middleware Guide](middleware.md) — middleware tiers, framework features, custom middleware
 - [Testing Guide](testing.md) — handlers through the App, the requests an endpoint's tests cover, configuration, logs, time, a database
+- [Coding Agents](coding-agents.md) — instructions that send a coding agent to the documents of the version you build against
 - [Validation Spec](../specs/validation.md) — rule catalog, custom rules
 - [Router Spec](../specs/router.md) — regex constraints, named routes, URL generation
