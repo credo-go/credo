@@ -34,7 +34,7 @@ Progress is tracked by the boxes below.
     - *The slice is the parsed one, not a copy*, as `http.Header.Values` returns; its godoc says it must not be modified.
   - **Tests:** a repeated parameter in order, an absent one, an empty value, and `QueryParam` and `QueryValues` agreeing on the first value.
   - **Docs:** the Context spec; CHANGELOG under Added.
-- [ ] **A2. A size rule for slices and maps.**
+- [x] **A2. A size rule for slices and maps.**
   - **Problem:** `validation.Length` is a string rule (rune count), and the collection rules are `NotEmptySlice`, `NotEmptyMap` and `Each`: nothing bounds the number of elements. A body-size limit bounds bytes, so a list of small elements passes it at any count the bytes allow.
   - **Fix:** `validation.SliceLength[E any](min, max int) Rule[[]E]` and `validation.MapLength[K comparable, V any](min, max int) Rule[map[K]V]`, inclusive bounds on the element count.
   - **Decided:**

@@ -16,6 +16,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Added
 
+- `validation.SliceLength[E](min, max)` and `validation.MapLength[K, V](min, max)` bound the number of elements of a slice or a map, inclusive. An empty collection passes, and a failure has the code `count` with `min` and `max` as its parameters.
 - `Request.QueryValues(name)` returns every value of a query parameter given more than once, in order, from the values `QueryParam` reads; nil when the parameter is absent.
 - `SecureConfig.DisableXFrameOptions` turns `X-Frame-Options` off, for an application whose `Content-Security-Policy` sets `frame-ancestors`.
 - A framework `log` section: `log.level` (`debug`, `info`, `warn`, `error`) and `log.format` (`text`, `json`) select the App's logger when none is passed with `WithLogger`. A reload applies both to the logger and to every logger derived from it.

@@ -100,9 +100,15 @@ Rejected: rendering such an error as a generic 422 violation with a fixed, safe 
 
 Together with the precedence of an explicit `HTTPError` over a wrapped validation error ([ADR-009](009-handler-and-error-handling.md#an-explicit-status-wins)), this rule is final: later changes to the error model keep it.
 
+### A Size Rule for Slices and Maps
+
+`Length` is a string rule, and a body-size limit bounds bytes, so a list of small elements passes it at any count the bytes allow. `SliceLength[E](min, max)` and `MapLength[K, V](min, max)` bound the number of elements, inclusive. The names stand beside `Length(min, max)` as `NotEmptySlice` and `NotEmptyMap` stand beside `Required`. An empty slice or map passes, as an empty string passes `Length`: presence is `NotEmptySlice` and `NotEmptyMap`. Both rules report one violation code, `count`, with `min` and `max` as its parameters, as `NotEmptySlice` and `NotEmptyMap` share `not_empty`.
+
+Rejected: reusing the code `length`, whose catalog text speaks of characters.
+
 ### No Fluent Builder (Deferred)
 
-A fluent builder over generic methods (available since Go 1.27, [golang/go#77273](https://github.com/golang/go/issues/77273)) is deliberately deferred. `Rule[T]` is the substrate any fluent layer would wrap, so the rule set grows only by small, portable rules (`NotEmptySlice`/`NotEmptyMap` are `len`-based and reusable as-is). Convenience helpers that a fluent API would make obsolete — a `RequiredField` shorthand, for example — are not added: an API born deprecated helps no one.
+A fluent builder over generic methods (available since Go 1.27, [golang/go#77273](https://github.com/golang/go/issues/77273)) is deliberately deferred. `Rule[T]` is the substrate any fluent layer would wrap, so the rule set grows only by small, portable rules (`NotEmptySlice`/`NotEmptyMap` and `SliceLength`/`MapLength` are `len`-based and reusable as-is). Convenience helpers that a fluent API would make obsolete — a `RequiredField` shorthand, for example — are not added: an API born deprecated helps no one.
 
 ## Rejected Alternatives
 
