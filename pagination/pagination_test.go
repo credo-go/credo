@@ -1,9 +1,11 @@
 package pagination_test
 
 import (
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/credo-go/credo/pagination"
@@ -497,5 +499,49 @@ func TestMap(t *testing.T) {
 			}
 		}()
 		src.Map[string](nil)
+	})
+}
+
+func TestPageJSON(t *testing.T) {
+	type item struct {
+		ID int `json:"id"`
+	}
+
+	t.Run("shape", func(t *testing.T) {
+		p := pagination.NewPage([]item{{ID: 1}, {ID: 2}}, 41, 2, 20)
+		got, err := jsonv2.Marshal(p)
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		want := `{"records":[{"id":1},{"id":2}],"total_count":41,"page":2,"per_page":20,"total_pages":3}`
+		if string(got) != want {
+			t.Errorf("got  %s; want want %s", got, want)
+		}
+	})
+
+	t.Run("nil records are an empty array", func(t *testing.T) {
+		got, err := jsonv2.Marshal(&pagination.Page[item]{Page: 1, PerPage: 20})
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		want := `{"records":[],"total_count":0,"page":1,"per_page":20,"total_pages":0}`
+		if string(got) != want {
+			t.Errorf("got  %s; want want %s", got, want)
+		}
+	})
+
+	t.Run("round trip", func(t *testing.T) {
+		p := pagination.NewPage([]item{{ID: 7}}, 1, 1, 20)
+		data, err := jsonv2.Marshal(p)
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		var back pagination.Page[item]
+		if err := jsonv2.Unmarshal(data, &back); err != nil {
+			t.Fatalf("Unmarshal: %v", err)
+		}
+		if !reflect.DeepEqual(&back, p) {
+			t.Errorf("round trip = %+v, want %+v", back, *p)
+		}
 	})
 }

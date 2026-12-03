@@ -31,7 +31,7 @@ Key design properties:
 │  Controller: ctx.Request().BindQuery(&filter)            │
 │  Repository: query.Page[Model](ctx, &filter.PageRequest) │
 │  Service:    modelPage.Map(toResponseDTO)                │
-│  Controller: page.ToDataMeta() → JSON response           │
+│  Controller: Response.JSON(200, page)                    │
 └────────────────────────────┬─────────────────────────────┘
                              │ uses types
 ┌────────────────────────────▼─────────────────────────────┐
@@ -66,15 +66,16 @@ type SortRequest struct {
 
 // Page is a generic paginated result. Its metadata is computed once and
 // carried over by Map, so model→DTO is Page[Model] → Map → Page[DTO].
+// It is a JSON body by itself: the tags use the names Meta uses.
 type Page[T any] struct {
-    Records    []T
-    Total      int64
-    Page       int
-    PerPage    int
-    TotalPages int64
+    Records    []T   `json:"records"`
+    Total      int64 `json:"total_count"`
+    Page       int   `json:"page"`
+    PerPage    int   `json:"per_page"`
+    TotalPages int64 `json:"total_pages"`
 }
 
-// Meta is pagination metadata for JSON serialization.
+// Meta is the pagination metadata an envelope carries beside the records.
 type Meta struct {
     Total      int64 `json:"total_count"`
     Page       int   `json:"page"`
@@ -137,8 +138,8 @@ func (p *Page[T]) HasNext() bool
 // HasPrev reports whether there is a page before the current one.
 func (p *Page[T]) HasPrev() bool
 
-// ToDataMeta splits Page into records slice + Meta for JSON response.
-// Meta includes HasNext and HasPrev fields.
+// ToDataMeta splits Page into the records slice and a Meta, the two parts
+// a response envelope carries apart. Meta includes HasNext and HasPrev.
 func (p *Page[T]) ToDataMeta() ([]T, *Meta)
 
 // Map returns a new Page[U] with each record transformed by fn, carrying
@@ -361,13 +362,34 @@ func (h *ProductHandler) List(ctx *credo.Context) error {
         return err // framework classifies, logs, and renders the response
     }
 
-    data, meta := page.ToDataMeta()
-    return ctx.Response().JSON(http.StatusOK, map[string]any{
-        "data": data,
-        "meta": meta,
-    })
+    return ctx.Response().JSON(http.StatusOK, page)
 }
 ```
+
+### The response body
+
+A `Page[T]` is a JSON body by itself. Its tags name the members as `Meta` names them, and the application's JSON profile reaches the records as it reaches any struct:
+
+```json
+{
+  "records": [{ "id": 1, "name": "Widget" }],
+  "total_count": 41,
+  "page": 2,
+  "per_page": 20,
+  "total_pages": 3
+}
+```
+
+The body does not carry `has_next` and `has_prev`: a client derives them from `page` and `total_pages`. Nil records are written as `[]`.
+
+Which call writes a page depends on whether the application has a response envelope:
+
+| The application | The handler writes |
+| --- | --- |
+| Has no `SuccessRenderer` | `ctx.Response().JSON(http.StatusOK, page)` |
+| Has a `SuccessRenderer` | `data, meta := page.ToDataMeta()` and `ctx.Render(http.StatusOK, data, credo.RenderMeta(meta))`: the envelope carries the records as its data and the `Meta`, with `has_next` and `has_prev`, as its metadata |
+
+`Render` without a renderer writes the data alone and reports the dropped `RenderMeta` ([Context spec](context.md)), so the second row is for an application with an envelope.
 
 ## Cursor/Keyset Design Gate
 
