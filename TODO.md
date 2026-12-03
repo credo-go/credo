@@ -635,7 +635,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 
 > **Registration note:** ContractGuard reads matched-route Meta, so it belongs on the routed tier (`app.Middleware(...)`) or on a group or route. Registered on `app.PreRouting`, which runs before the match, it fails closed since v0.26.0 (R13): 500 for every request and one Error naming the registration.
 
-- [x] Define standard meta key constants in `middleware/` (`MetaAccept`, `MetaMaxBody`, `MetaRequireHeaders`, `MetaRequireQuery`, `MetaScope`, `MetaAPIVersion`)
+- [x] Define standard meta key constants in `middleware/` (`MetaContentType`, `MetaMaxBody`, `MetaRequireHeaders`, `MetaRequireQuery`, `MetaScope`, `MetaAPIVersion`)
 - [x] `middleware.ContractGuard()` — single meta-driven middleware that reads meta and enforces:
   - [x] `Accept` → Content-Type check (wildcards, param-insensitive) → 415 Unsupported Media Type
   - [x] Missing/empty Content-Type on a body-carrying request → 415 by default; `ContractConfig.AllowMissingContentType` lets it pass

@@ -8,6 +8,7 @@ These changes are on `main` and not yet in a release.
 
 | v0.26 | Unreleased |
 | --- | --- |
+| `middleware.MetaAccept` | `middleware.MetaContentType`. The key prints as `content_type`, where it printed `accept`: update a log assertion or a route catalog that shows the key's name |
 | A list endpoint relying on 50 records for a request without `per_page`, or on `per_page` being cut to 50 | The default is 20 and the maximum 100. To keep the old numbers, shadow `Validate` on the query struct: set `PerPage` to 50 when it is zero or less, then call `NormalizeWithMax(50)` |
 | A `pagination.Page[T]` written or read as JSON, with the members `Records`, `Total`, `Page`, `PerPage`, `TotalPages` | The members are `records`, `total_count`, `page`, `per_page`, `total_pages`: update the clients that read the body, and a test that decodes it. A handler that built `{"data": …, "meta": …}` from `ToDataMeta` by hand is unchanged |
 | A route with text after a catch-all (`GET /a/{p...}/x`), which never matched and answered 405 | Registration panics: end the pattern with the catch-all (`/a/{p...}`) and read the rest from its capture |

@@ -225,11 +225,11 @@ app.OPTIONS("/products", func(c *credo.Context) error {
 })
 ```
 
-If the application already uses `middleware.ContractGuard`, `MetaAccept` is the existing generic way to restrict request media types; it is optional and is not QUERY-specific:
+If the application already uses `middleware.ContractGuard`, `MetaContentType` is the existing generic way to restrict request media types; it is optional and is not QUERY-specific:
 
 ```go
 app.QUERY("/products", queryProducts).
-    SetMeta(middleware.MetaAccept, []string{"application/json"})
+    SetMeta(middleware.MetaContentType, []string{"application/json"})
 ```
 
 Verify that every proxy, WAF, CDN, API gateway, and observability pipeline in front of the service passes and records QUERY correctly. A QUERY-aware cache must include request content and relevant metadata in its cache key; use `Cache-Control: no-store` when the deployment chain cannot guarantee that.

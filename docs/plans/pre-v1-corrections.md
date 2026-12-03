@@ -170,7 +170,7 @@ Progress is tracked by the boxes below.
   - **Check first:** that the unit of a worker's or a managed constructor's value keeps the constructor's declared result type where `Finalize` reads it; and that a bound component is built and started by the start walk without a `Resolve`, which the `Manage` remedy relies on.
   - **Tests:** `Provide` before the worker registration and after it; an alias of the result type; a `Manage` constructor; two worker registrations of an unbound constructor pass; the position of the finding in a report with other graph errors.
   - **Docs:** ADR-023, the worker spec and guide, and the container spec's list of what `Finalize` reports.
-- [ ] **B4. `middleware.MetaAccept` is renamed `MetaContentType`.**
+- [x] **B4. `middleware.MetaAccept` is renamed `MetaContentType`.**
   - **Problem:** `MetaAccept` restricts the request's `Content-Type`, while `Accept` is the HTTP header that negotiates the response's media type. The name is misleading as implemented.
   - **Fix:** the key is `middleware.MetaContentType`, and the name it is created with is `content_type` in place of `accept`. No alias stays.
   - **Decided:** *the name of the header it checks.* Rejected: `MetaConsumes`, OpenAPI's word, which names no header.
