@@ -379,6 +379,109 @@ func TestOwner_ConstructorOwnerAfterAView(t *testing.T) {
 	}
 }
 
+// holderIndexWorker is the value a worker's constructor builds that holds
+// the resource without its lifecycle.
+type holderIndexWorker struct{ r *holderRes }
+
+func (w holderIndexWorker) ResourceIdentity() any { return w.r }
+
+func (holderIndexWorker) Run(context.Context) error { return nil }
+
+// TestOwner_ConstructorOwnerAfterAHolder: a value a constructor builds that
+// claims a resource a plain holder already holds, while no registration owns
+// it, fails its build — a binding's, a worker constructor's, a Manage
+// constructor's — naming the holder and the remedies that fit the owner and
+// the holder: give the owner as a value, or derive the holder from the
+// owner's binding. The holder is handed in, built by a binding's constructor
+// that does not take the owner, or built by a worker's constructor. The drain
+// releases the refused value, which no other registration owns.
+func TestOwner_ConstructorOwnerAfterAHolder(t *testing.T) {
+	const rule = "already holds, and the owner of a resource exists before any value that holds it; "
+	// register registers the holder or the owner of res and returns what
+	// builds it, or nil for a value handed in.
+	type register func(c *di.Container, res *holderRes) (build func() error)
+	handedIn := func(c *di.Container, res *holderRes) func() error {
+		c.MustProvideValue[holderIndex](holderIndex{res})
+		return nil
+	}
+	provided := func(c *di.Container, res *holderRes) func() error {
+		c.MustProvide(func() *holderRes { return res })
+		return func() error { _, err := c.Resolve[*holderRes](); return err }
+	}
+	managed := func(o di.Options) register {
+		return func(c *di.Container, res *holderRes) func() error {
+			u, err := c.Manage(func() *holderRes { return res }, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func() error { _, err := c.BuildUnit(u); return err }
+		}
+	}
+	for _, tc := range []struct {
+		name          string
+		holder, owner register
+		want          string
+	}{
+		{"a binding", handedIn, provided, "di: constructing *di_test.holderRes: the Provide binding of " +
+			"*di_test.holderRes claims the resource that the ProvideValue binding of di_test.holderIndex " + rule +
+			"bind the *di_test.holderRes with ProvideValue, or build di_test.holderIndex with a constructor that " +
+			"takes the *di_test.holderRes in place of ProvideValue, so that the owner exists first"},
+		{"a worker constructor", handedIn,
+			managed(di.Options{Name: "worker-value:x", Worker: `Workers.Continuous("x")`}),
+			`di: constructing *di_test.holderRes: the value Workers.Continuous("x") builds, a *di_test.holderRes, ` +
+				"claims the resource that the ProvideValue binding of di_test.holderIndex " + rule + "bind the " +
+				"*di_test.holderRes in place of the worker's constructor — with ProvideValue, or with Provide and " +
+				"build di_test.holderIndex with a constructor that takes the *di_test.holderRes in place of " +
+				"ProvideValue — and register the worker by its run function, the method expression " +
+				"(*di_test.holderRes).Run, so that the owner exists first"},
+		{"a Manage constructor", handedIn, managed(di.Options{Name: "m"}), "di: constructing *di_test.holderRes: " +
+			"the value the constructor handed to Manage(m) builds, a *di_test.holderRes, claims the resource that " +
+			"the ProvideValue binding of di_test.holderIndex " + rule + "hand the *di_test.holderRes to Manage as " +
+			"a value, or bind it in place of the Manage call — with ProvideValue, or with Provide and build " +
+			"di_test.holderIndex with a constructor that takes the *di_test.holderRes in place of ProvideValue — " +
+			"so that the owner exists first"},
+		{"a binding, the holder built by a constructor", func(c *di.Container, res *holderRes) func() error {
+			c.MustProvide(func() holderIndex { return holderIndex{res} })
+			return func() error { _, err := c.Resolve[holderIndex](); return err }
+		}, provided, "di: constructing *di_test.holderRes: the Provide binding of *di_test.holderRes claims the " +
+			"resource that the Provide binding of di_test.holderIndex " + rule + "bind the *di_test.holderRes with " +
+			"ProvideValue, or have the constructor of di_test.holderIndex take the *di_test.holderRes, so that the " +
+			"owner exists first"},
+		{"a binding, the holder a worker's value", func(c *di.Container, res *holderRes) func() error {
+			u, err := c.Manage(func() holderIndexWorker { return holderIndexWorker{res} },
+				di.Options{Name: "worker-value:idx", Worker: `Workers.Continuous("idx")`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func() error { _, err := c.BuildUnit(u); return err }
+		}, provided, "di: constructing *di_test.holderRes: the Provide binding of *di_test.holderRes claims the " +
+			`resource that the value the constructor of Workers.Continuous("idx") builds ` + rule + "bind the " +
+			`*di_test.holderRes with ProvideValue, or have the constructor of Workers.Continuous("idx") take the ` +
+			"*di_test.holderRes, so that the owner exists first"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := &events{}
+			res := &holderRes{ev: ev}
+			c := di.New()
+			buildHolder := tc.holder(c, res)
+			buildOwner := tc.owner(c, res)
+			seal(t, c)
+			if buildHolder != nil {
+				if err := buildHolder(); err != nil {
+					t.Fatalf("building the holder: %v", err)
+				}
+			}
+			if err := buildOwner(); err == nil || err.Error() != tc.want {
+				t.Fatalf("build = %v\nwant %q", err, tc.want)
+			}
+			_ = c.Shutdown(t.Context())
+			if got := ev.list(); !slices.Equal(got, []string{"shutdown"}) {
+				t.Errorf("events = %v, want the refused value released once", got)
+			}
+		})
+	}
+}
+
 // TestOwner_ViewDependsOnItsOwner: a consumer of a view handed in before its
 // owner starts after the owner, and the ingress check follows the edge from
 // the view to its owner.
@@ -436,27 +539,40 @@ func unitNames(units []*di.Unit) []string {
 
 // TestOwner_HolderDependsOnItsOwner: a plain holder — a registration that
 // shares a resource's identity and claims nothing — depends on the owner, as
-// a view does. A consumer of a holder handed in before its owner is planned
-// after the owner, and the ingress check follows the edge from the holder to
-// an ingress owner, naming the path through the holder, whether the holder
+// a view does. A consumer of a holder registered before the holder and its
+// owner, both handed in, in either order, is planned after the owner, and
+// both build; the ingress check follows the edge from the holder to an
+// ingress owner, naming the path through the holder, whether the holder
 // forwards the resource's identity or binds the owner's pointer under a
 // second type, and whichever of the two was registered first.
 func TestOwner_HolderDependsOnItsOwner(t *testing.T) {
-	t.Run("the start plan", func(t *testing.T) {
-		res := &holderRes{ev: &events{}}
-		c := di.New()
-		if err := c.ProvideValue[holderIndex](holderIndex{res}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := c.Manage(func(holderIndex) *viewUser { return &viewUser{} }, di.Options{Name: "user"}); err != nil {
-			t.Fatal(err)
-		}
-		c.MustProvideValue[*holderRes](res)
-		seal(t, c)
-		if got, want := unitNames(c.StartPlan(di.TierInternal)), []string{"*di_test.holderRes", "user"}; !slices.Equal(got, want) {
-			t.Fatalf("StartPlan = %q, want %q: the owner before the holder's consumer", got, want)
-		}
-	})
+	for _, order := range []string{"holder first", "owner first"} {
+		t.Run("the start plan, "+order, func(t *testing.T) {
+			res := &holderRes{ev: &events{}}
+			c := di.New()
+			if _, err := c.Manage(func(holderIndex) *viewUser { return &viewUser{} },
+				di.Options{Name: "user"}); err != nil {
+				t.Fatal(err)
+			}
+			holder := func() { c.MustProvideValue[holderIndex](holderIndex{res}) }
+			owner := func() { c.MustProvideValue[*holderRes](res) }
+			if order == "holder first" {
+				holder()
+				owner()
+			} else {
+				owner()
+				holder()
+			}
+			seal(t, c)
+			got, want := unitNames(c.StartPlan(di.TierInternal)), []string{"*di_test.holderRes", "user"}
+			if !slices.Equal(got, want) {
+				t.Fatalf("StartPlan = %q, want %q: the owner before the holder's consumer", got, want)
+			}
+			if err := buildAll(t, c); err != nil {
+				t.Fatalf("build = %v", err)
+			}
+		})
+	}
 	// register is one registration of the ingress check's table.
 	type register func(c *di.Container) error
 	const remedy = "; declare Manage(user) ingress with credo.Ingress(), or split %s so that what internal " +

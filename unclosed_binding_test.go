@@ -180,9 +180,10 @@ func TestUnclosedBinding_EachCloseShapeWarnsOnce(t *testing.T) {
 // TestUnclosedBinding_NoWarning: no warning for a binding the App closes
 // (credo.CloseOnShutdown()), one its caller closes (credo.Borrowed()), a
 // view, a component, a plain holder beside an owner in either registration
-// order — the owner a value handed in or a binding built lazily after the
-// start — a binding never built, a binding an override replaced, a binding
-// whose type hides Close, or any binding without debug mode.
+// order — both values handed in, or both built lazily after the start, the
+// holder from the owner's binding — a binding never built, a binding an
+// override replaced, a binding whose type hides Close, or any binding without
+// debug mode.
 func TestUnclosedBinding_NoWarning(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -209,14 +210,14 @@ func TestUnclosedBinding_NoWarning(t *testing.T) {
 			app.ProvideValue[unclCloseExecer](conn)
 			app.ProvideValue(conn, credo.CloseOnShutdown())
 		}, nil, true},
-		{"a plain holder beside a lazily built owner, owner first", true, func(app *credo.App, conn *unclErrConn) {
+		{"a plain holder built from a lazily built owner, owner first", true, func(app *credo.App, conn *unclErrConn) {
 			app.Provide(func() *unclErrConn { return conn }, credo.CloseOnShutdown())
-			app.ProvideValue[unclCloseExecer](conn)
-		}, func(app *credo.App) { app.MustResolve[*unclErrConn]() }, true},
-		{"a plain holder beside a lazily built owner, holder first", true, func(app *credo.App, conn *unclErrConn) {
-			app.ProvideValue[unclCloseExecer](conn)
+			app.Provide(func(c *unclErrConn) unclCloseExecer { return c })
+		}, func(app *credo.App) { app.MustResolve[unclCloseExecer]() }, true},
+		{"a plain holder built from a lazily built owner, holder first", true, func(app *credo.App, conn *unclErrConn) {
+			app.Provide(func(c *unclErrConn) unclCloseExecer { return c })
 			app.Provide(func() *unclErrConn { return conn }, credo.CloseOnShutdown())
-		}, func(app *credo.App) { app.MustResolve[*unclErrConn]() }, true},
+		}, func(app *credo.App) { app.MustResolve[unclCloseExecer]() }, true},
 		{"a binding never built", true, func(app *credo.App, conn *unclErrConn) {
 			app.Provide(func() *unclErrConn { return conn })
 		}, nil, false},

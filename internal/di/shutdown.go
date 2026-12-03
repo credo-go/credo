@@ -481,9 +481,10 @@ func (c *Container) teardownHolderLocked(members []*Unit) *Unit {
 // unit that holds a resource it does not own to the owner of that resource
 // (heldResourceOwnerLocked); a holder built from its owner's binding reaches
 // the owner both ways. The construction graph has no cycle, and the edge to
-// the owner closes one only when the owner is built after a holder of its
-// resource exists; otherwise at least one holder of a group, its owner when
-// it has one, is not derived. c.mu must be held.
+// the owner closes none, since an owner a constructor builds after a holder
+// of its resource exists is refused (ownerOrderErrorLocked): at least one
+// holder of a group, its owner when it has one, is not derived. c.mu must be
+// held.
 func (c *Container) derivedHoldersLocked(members []*Unit) map[*Unit]bool {
 	if len(members) < 2 {
 		return nil

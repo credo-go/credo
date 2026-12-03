@@ -86,10 +86,16 @@ type IngressComponent interface {
 // holder depend on the owner: a consumer of either starts after the owner
 // and stops before it, and one in the internal tier depends on the ingress
 // tier when an ingress registration owns the resource, as if it used the
-// owner. Without the method a comparable value — a pointer, or a struct over
-// one — is its own identity. A value that releases state of its own must not
-// share an identity: a wrapper that does holds the handle in a named field
-// instead of embedding it.
+// owner. The owner exists before them, since the start is planned before
+// anything is built: a value a constructor builds that claims a resource a
+// view or a plain holder already holds fails its build. The owner is then
+// handed in as a value, or the holder is built from the owner's binding —
+// an [App.Alias] for an interface over the resource itself, a constructor
+// that takes the owner's binding for anything else. Without the method a
+// comparable value — a pointer, or a struct over one — is its own identity.
+// A value that releases state of its own must not share an identity: a
+// wrapper that does holds the handle in a named field instead of embedding
+// it.
 type ResourceIdentifier interface {
 	ResourceIdentity() any
 }
