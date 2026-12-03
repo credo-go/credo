@@ -8,6 +8,7 @@ These changes are on `main` and not yet in a release.
 
 | v0.26 | Unreleased |
 | --- | --- |
+| `app.Provide(NewT)` beside `app.Workers().Continuous(name, NewT)` or `Scheduled`, or an `app.Alias` of the type `NewT` returns, which built two values | `app.Workers().Continuous(name, (*T).Run)`, which runs the binding's value: `Finalize` fails otherwise. A worker that needs a value of its own gets it from a constructor that returns a type of its own |
 | `q.Where("tenant = ?", "a").WhereOr("grp = ?", "z")` on a `SelectQuery`, which reads `WHERE (tenant = 'a') OR (grp = 'z')` | One `Where`, `Where("tenant = ? OR grp = ?", "a", "z")`, or one callback with both conditions, `ApplyFilter(func(f *sqldb.Filter) { f.Where("tenant = ?", "a").WhereOr("grp = ?", "z") })`. Moving the `WhereOr` alone into a callback changes the query: `Where("tenant = ?", "a").ApplyFilter(func(f *sqldb.Filter) { f.WhereOr("grp = ?", "z") })` reads `WHERE (tenant = 'a') AND ((grp = 'z'))` |
 | A loop of `q.WhereOr(…)` over a list | The same loop of `f.WhereOr(…)` inside one `ApplyFilter` callback: a `WhereOr` that begins the callback begins its group |
 | An `ApplyFilter` callback whose `OR` took in conditions added outside it, by a `Where` or another callback | Move those conditions into the callback, or build the query through `Apply` and page it with `PageWithCount`: each call's conditions are one group joined with `AND` |
@@ -440,7 +441,7 @@ Each row is a compile error, or a log key or message the compiler cannot see, wi
 | Two supervisors, each with its own `Snapshot` and `Lookup` | One registry: `Snapshot` and `Lookup` cover every worker of the App |
 | Worker log key `worker=<name>` | `component=worker:<name>`; `module=worker`, `kind`, `status` and `reason` stay |
 | Registration panic `worker: Continuous("x"): …` | `credo: Workers.Continuous("x"): …`, and likewise for `Scheduled` |
-| `app.Provide(NewT)` with `workers.ContinuousProvided[T](name, cfg...)`, when nothing else resolves `T` | `app.Workers().Continuous(name, NewT, cfg...)`, and the `Provide` call goes, since kept beside the constructor it builds a second value; likewise `ScheduledProvided` becomes `Scheduled(name, expr, NewT, cfg...)` |
+| `app.Provide(NewT)` with `workers.ContinuousProvided[T](name, cfg...)`, when nothing else resolves `T` | `app.Workers().Continuous(name, NewT, cfg...)`, and the `Provide` call goes, since kept beside the constructor it fails `Finalize`; likewise `ScheduledProvided` becomes `Scheduled(name, expr, NewT, cfg...)` |
 | A provided worker that other code also resolves | Keep `app.Provide(NewT)` and register the method expression of its `Run`: `app.Workers().Continuous(name, (*T).Run, cfg...)`. The binding keeps its options, and the loop's tier comes from the worker's configuration |
 | Resolving a worker its constructor builds | Not injectable: bind it as above, or share a handle that the code handing it work also holds |
 | `testutil.WithOverride` on a provided worker's type | Unchanged for a bound worker; for a worker its constructor builds, override its dependencies |

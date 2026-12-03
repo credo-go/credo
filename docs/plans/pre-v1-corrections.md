@@ -170,6 +170,7 @@ Progress is tracked by the boxes below.
   - **Check first:** that the unit of a worker's or a managed constructor's value keeps the constructor's declared result type where `Finalize` reads it; and that a bound component is built and started by the start walk without a `Resolve`, which the `Manage` remedy relies on.
   - **Tests:** `Provide` before the worker registration and after it; an alias of the result type; a `Manage` constructor; two worker registrations of an unbound constructor pass; the position of the finding in a report with other graph errors.
   - **Docs:** ADR-023, the worker spec and guide, and the container spec's list of what `Finalize` reports.
+  - **Open:** the worker half is done. The `Manage` half waits on a decision: the second check found that the start walk builds a bound component without a `Resolve` only when its type shows `Start` or `Ready`, and one whose type shows `Shutdown` alone is built when something resolves it, so removing the `Manage` call changes whether that value is built and the remedy as written is wrong for it.
 - [x] **B4. `middleware.MetaAccept` is renamed `MetaContentType`.**
   - **Problem:** `MetaAccept` restricts the request's `Content-Type`, while `Accept` is the HTTP header that negotiates the response's media type. The name is misleading as implemented.
   - **Fix:** the key is `middleware.MetaContentType`, and the name it is created with is `content_type` in place of `accept`. No alias stays.

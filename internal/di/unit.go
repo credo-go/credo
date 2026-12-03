@@ -108,7 +108,14 @@ var (
 	starterType    = reflect.TypeFor[starter]()
 	readierType    = reflect.TypeFor[readier]()
 	ingressType    = reflect.TypeFor[ingressComponent]()
+	runnerType     = reflect.TypeFor[runner]()
 )
+
+// runner mirrors the root's Worker: a type whose method expression (T).Run
+// is a worker's run function.
+type runner interface {
+	Run(ctx context.Context) error
+}
 
 // starter, readier and identifier mirror the root's Starter, Readier and
 // ResourceIdentifier capabilities; structural typing makes them the same.
