@@ -88,7 +88,8 @@ type Request struct {
 func (r *Request) RouteParam(name string) string  // single path/host param; "" when absent (preferred)
 func (r *Request) RouteParams() map[string]string // all params; a read-only view
 func (r *Request) PathValue(name string) string   // stdlib-shaped shadow → RouteParam, falls back to embedded request
-func (r *Request) QueryParam(name string) string
+func (r *Request) QueryParam(name string) string    // the first value; "" when absent
+func (r *Request) QueryValues(name string) []string // every value, in query order; nil when absent; must not be modified
 func (r *Request) Scheme() string                 // "http" or "https"
 func (r *Request) RealIP() string                 // original client IP with trusted proxy support
 

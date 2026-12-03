@@ -26,7 +26,7 @@ Progress is tracked by the boxes below.
 
 ## Part A: Additions, fixes and records
 
-- [ ] **A1. `Request` reads a query parameter's every value.**
+- [x] **A1. `Request` reads a query parameter's every value.**
   - **Problem:** `Request.QueryParam(name)` returns the first value, and the parsed values it reads are unexported. A handler that reads `?tag=a&tag=b` calls `c.Request().URL.Query()["tag"]`, which parses the query again on every call.
   - **Fix:** `Request.QueryValues(name) []string` over the parsed values `QueryParam` reads; nil when the parameter is absent.
   - **Decided:**

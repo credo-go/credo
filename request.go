@@ -172,6 +172,17 @@ func (r *Request) QueryParam(name string) string {
 	return r.query().Get(name)
 }
 
+// QueryValues returns every value of a query string parameter, in the order
+// the query gives them: for ?tag=a&tag=b, QueryValues("tag") is ["a", "b"].
+// It returns nil when the parameter is not present, and its first element is
+// what [Request.QueryParam] returns.
+//
+// The slice is the one the request parsed its query into, shared with
+// QueryParam and BindQuery; it must not be modified.
+func (r *Request) QueryValues(name string) []string {
+	return r.query()[name]
+}
+
 // Scheme reports the scheme the original client used: "http" or "https".
 //
 // If the request arrived over TLS directly, Scheme returns "https". Otherwise,
