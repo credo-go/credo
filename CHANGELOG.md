@@ -75,6 +75,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Documentation
 
+- A testing guide, `docs/guides/testing.md`: a handler through the App, the requests an endpoint's tests cover, configuration, log records, time, a database in a test and message keys. It holds a test over `app.Routes()` that fails for each route that does not declare who may call it. The code of the guide is compiled as tests of the root package and of `store/sqldb`.
 - `examples/saas` follows the documented configuration and module path: `credo.New()` loads the configuration, each section is named once with a `config.Section` descriptor, `app.Provide(AppSection.Decode)` binds the `app` section, and its features are modules registered with one `app.UseModules` call.
 
 ## [0.26.0] - 2026-11-09

@@ -776,5 +776,6 @@ func main() {
 - [Worker Guide](worker.md) — continuous workers, schedules, shutdown, status snapshots
 - [Localization Guide](localization.md) — locale detection, translation
 - [Middleware Guide](middleware.md) — middleware tiers, framework features, custom middleware
+- [Testing Guide](testing.md) — handlers through the App, the requests an endpoint's tests cover, configuration, logs, time, a database
 - [Validation Spec](../specs/validation.md) — rule catalog, custom rules
 - [Router Spec](../specs/router.md) — regex constraints, named routes, URL generation

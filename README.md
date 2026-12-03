@@ -211,6 +211,7 @@ A value the App should start or ask for readiness is provided as its concrete ty
 - User guide: `docs/guides/static-files.md`
 - User guide: `docs/guides/worker.md`
 - User guide: `docs/guides/websocket.md`
+- User guide: `docs/guides/testing.md`
 - Migration guide: `docs/guides/pre-v1-migration.md`
 - Architecture decisions: [`docs/adr/`](docs/adr/README.md)
 - Detailed specs: [`docs/specs/`](docs/specs/README.md)

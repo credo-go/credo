@@ -101,7 +101,7 @@ Progress is tracked by the boxes below.
     - 3.3, store: `ErrDeadlock` and `ErrSerialization` tell a caller that a transaction may be run again, and nothing runs it again. Decide whether `sqldb` offers a retrying form of `InTx`, with its attempt limit and a delay between attempts, for the outermost transaction only.
     - 3.7, test utilities: a test database whose pool is one connection inside a transaction that never commits, so requests served in the test's process see the test's rows and nothing outlives the test.
     - 4.8, HTTP client: a test transport that answers the requests a test declares and fails any other, so a test cannot reach a real host by accident.
-- [ ] **A8. A testing guide.**
+- [x] **A8. A testing guide.**
   - **Problem:** what an application needs to test against Credo is spread over three guides — "Testing" in the dependency-injection guide, "Testing Handlers" in the routing guide, "Testing Workers" in the worker guide — and the godoc of `testutil`. No page starts from "I have a handler, a service and a repository; what do I write", and nothing says which requests a handler's tests cover.
   - **Fix:** `docs/guides/testing.md`:
     - a handler through the real pipeline, with `testutil.NewApp` and `app.ServeHTTP`;
@@ -118,7 +118,7 @@ Progress is tracked by the boxes below.
     - what `sqldb.Open` gives a test that passes an in-memory SQLite DSN with a pool larger than one connection — the module's own test helper opens a shared-memory database with a bounded pool, because a bare `:memory:` DSN is one database per connection — so that the database section states what holds.
   - **Tests:** every code block of the guide compiles as an example test in the package it documents, or is copied from one.
   - **Docs:** the guide, its line in the README's list of guides, and a link from the getting-started guide.
-- [ ] **A9. A test that every route declares who may call it.**
+- [x] **A9. A test that every route declares who may call it.**
   - **Problem:** an application protects a route by registering it in a group that carries the authentication middleware, or by a meta key its guard reads on the routed tier. A route registered outside the group, or without the key, is public, and nothing reports it: a guard that reads a missing key as "no requirement" lets it through.
   - **Fix:** a recipe in the testing guide and in the auth spec's route-meta section: one test that walks `app.Routes()` and fails for each route whose `GetMeta` finds no value for the application's access key, naming the method and the pattern. A public route declares that it is public.
   - **Decided:**
@@ -127,7 +127,7 @@ Progress is tracked by the boxes below.
   - **Check first:** the recipe was run once on a throwaway App (2026-12-03) and told a declared route from an undeclared one, a group's value from a route's own. The same run showed what the recipe must say:
     - the automatic `HEAD` twin of a `GET` is listed with its route's meta, and is skipped by `RouteInfo.AutoHead`;
     - the health routes are listed without a value: registered through `HealthConfig.Group` on a group that declares them public, or exempted by their names `credo.health` and `credo.ready`;
-    - a mount reads the App's meta only, and a value set on the App is every route's default, which would make the test pass for all of them: a mount is exempted by its pattern, and the key is never set on the App;
+    - a mount reads the App's meta only, and a value set on the App is every route's default, which would make the test pass for all of them: a mount is reported until the test lists its pattern, and the key is never set on the App;
     - a static route is declared through `StaticRoute.SetMeta`.
   - **Tests:** the recipe is an example test in the root package: a route without the key fails it, and the four cases above pass it.
   - **Docs:** the testing guide, the auth spec, and a sentence in the routing guide where it describes route meta.
