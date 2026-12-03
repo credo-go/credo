@@ -6,12 +6,15 @@ import (
 	"strings"
 )
 
-// Default pagination constants.
+// Default pagination constants. The default page size is below the
+// maximum, so a request's per_page raises the page size as well as lowers
+// it; an endpoint that serves larger pages raises its own cap with
+// [PageRequest.NormalizeWithMax].
 const (
 	DefaultPage    = 1
-	DefaultPerPage = 50
+	DefaultPerPage = 20
 	MinPerPage     = 1
-	MaxPerPage     = 50
+	MaxPerPage     = 100
 )
 
 // ErrInvalidPageRequest reports that pagination execution values violate the
@@ -105,7 +108,7 @@ func (r *PageRequest) NormalizeWithMax(maxPerPage int) {
 		r.PerPage = DefaultPerPage
 	}
 	// Defensive: unreachable with current constants (MinPerPage=1,
-	// DefaultPerPage=50) but guards against future constant changes.
+	// DefaultPerPage=20) but guards against future constant changes.
 	r.PerPage = max(min(r.PerPage, maxPerPage), MinPerPage)
 }
 

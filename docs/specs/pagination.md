@@ -15,7 +15,7 @@ Key design properties:
 - **ORM-agnostic core** — `Page[T]`, `Meta`, `PageRequest`, `SortRequest` and `SortConfig` import only the standard library: types, normalization, and sort validation.
 - **Exact totals or an error** — `Page.Total` is the number of rows the data query returns without its LIMIT and OFFSET, from Bun's count on a query the wrapper can prove; any other query fails before I/O and pages with the caller's count through `PageWithCount` ([logical total](#logical-total-and-supported-count-shapes)). Unknown totals are not encoded in `Page`.
 - **Metadata computed once, carried across mapping** — a `Page[T]`'s pagination metadata (`Total`, `Page`, `PerPage`, `TotalPages`) is computed once, by `Page[T]` or `NewPage`, and never recomputed or hand-copied. When the response carries the queried type, `Page[T]` returns it directly; for a model→DTO response, build `Page[Model]` and `Map` it to `Page[DTO]` — `Page.Map` carries the metadata over.
-- **Forgiving input policy, strict execution** — `Normalize()` converts zero/negative values to defaults and caps `PerPage` at `MaxPerPage` (50); `NormalizeWithMax(n)` applies a custom cap per endpoint. Both mutate the request. `Offset()` and adapter terminals are strict, non-mutating execution boundaries: invalid values return `ErrInvalidPageRequest` rather than being silently normalized into a different query, and a valid custom `PerPage` above 50 is kept.
+- **Forgiving input policy, strict execution** — `Normalize()` converts zero/negative values to defaults and caps `PerPage` at `MaxPerPage` (100); an absent `PerPage` becomes `DefaultPerPage` (20), below the maximum, so a request's `per_page` raises the page size as well as lowers it. `NormalizeWithMax(n)` applies a custom cap per endpoint. Both mutate the request. `Offset()` and adapter terminals are strict, non-mutating execution boundaries: invalid values return `ErrInvalidPageRequest` rather than being silently normalized into a different query, and a valid custom `PerPage` above 100 is kept.
 - **Request binding** — `PageRequest` and `SortRequest` are embeddable structs that work with `ctx.Request().BindQuery(&filter)` via `query:"..."` tags.
 - **SQL injection prevention** — `SortRequest.ValidateSort` validates sort fields against a whitelist. Only pre-approved DB columns can appear in ORDER BY; unknown fields fall back to the configured default silently.
 - **Cursor API not exported yet** — the forward-only contract is designed below, but its consumer, Bun-hook, and real-database gates remain open.
@@ -152,9 +152,9 @@ func (p *Page[T]) Map[U any](fn func(T) U) *Page[U]
 
 ```go
 DefaultPage    = 1
-DefaultPerPage = 50
+DefaultPerPage = 20
 MinPerPage     = 1
-MaxPerPage     = 50
+MaxPerPage     = 100
 ```
 
 ## Adapter: `SelectQuery.Page[T]`

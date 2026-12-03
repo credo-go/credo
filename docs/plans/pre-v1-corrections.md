@@ -153,7 +153,7 @@ Progress is tracked by the boxes below.
   - **Break:** the members of a `Page[T]` written or read as JSON are renamed.
   - **Tests:** the encoded shape under the default profile, nil records as `[]`, and a round trip through `encoding/json/v2`.
   - **Docs:** the pagination spec and `pagination/doc.go`, and ADR-015 where it describes a page.
-- [ ] **B2. The default page size is below the maximum.**
+- [x] **B2. The default page size is below the maximum.**
   - **Problem:** `DefaultPerPage` and `MaxPerPage` are both 50, so `per_page` can lower the page size and never raise it; a larger page takes `NormalizeWithMax` on every endpoint that wants one.
   - **Fix:** `DefaultPerPage` is 20 and `MaxPerPage` is 100.
   - **Break:** a request without `per_page` gets 20 records where it got 50, and a `per_page` between 51 and 100 is kept where it was cut to 50.

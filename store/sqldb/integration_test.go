@@ -1667,16 +1667,16 @@ func TestSelectQuery_Page_DoesNotNormalize(t *testing.T) {
 		}
 	}
 
-	// PerPage 100 is above pagination.MaxPerPage (50). Page assumes the
+	// PerPage 250 is above pagination.MaxPerPage (100). Page assumes the
 	// request is already normalized and must NOT clamp it: it uses the raw
 	// value, echoes it back, and returns all three rows.
-	req := &pagination.PageRequest{Page: 1, PerPage: 100}
+	req := &pagination.PageRequest{Page: 1, PerPage: 250}
 	page, err := db.Select().OrderExpr("name ASC").Page[User](ctx, req)
 	if err != nil {
 		t.Fatalf("Page() = %v", err)
 	}
-	if page.PerPage != 100 {
-		t.Errorf("page.PerPage = %d, want 100 (Page must not normalize/clamp)", page.PerPage)
+	if page.PerPage != 250 {
+		t.Errorf("page.PerPage = %d, want 250 (Page must not normalize/clamp)", page.PerPage)
 	}
 	if page.Total != 3 || page.TotalPages != 1 || len(page.Records) != 3 {
 		t.Fatalf("page = %+v, want Total 3, TotalPages 1, 3 records", page)
