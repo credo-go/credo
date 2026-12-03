@@ -220,7 +220,7 @@ A value the App should start or ask for readiness is provided as its concrete ty
 ## Repository Layout (High Level)
 
 - Root package (`github.com/credo-go/credo`): `App`, `Context`, routing, handler/middleware types
-- `config/`: config loading; `config.Load` returns `*config.Config` (satisfies `credo.RawConfig`), with typed `Get[T]` access
+- `config/`: config loading; `config.Load` returns `*config.Config` (satisfies `credo.RawConfig`), and a `config.Section[T]` descriptor decodes a typed section
 - `middleware/`, `validation/`, `auth/`, `store/`, ...: feature packages
 - `internal/`: private implementations (router radix tree, DI internals, etc.)
 - `docs/`: ADRs (`docs/adr/`) and detailed specs (`docs/specs/`)
