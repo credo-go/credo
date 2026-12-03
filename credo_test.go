@@ -1459,8 +1459,7 @@ func TestRouting_SameShapeDifferentParamNamesPanics(t *testing.T) {
 }
 
 // A pattern names each capture once. With a name used twice, RouteParam
-// answered with the first capture while RouteParams and URLParam answered with
-// the last; registration now rejects the pattern, wherever its parts came
+// answered with the first capture while RouteParams answered with the last; registration now rejects the pattern, wherever its parts came
 // from, before anything is registered — the same shape with distinct names is
 // still free afterwards.
 func TestRouting_DuplicateParamNamePanics(t *testing.T) {

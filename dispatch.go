@@ -442,7 +442,7 @@ func (w *discardBodyWriter) Unwrap() http.ResponseWriter {
 // The pattern may carry parameters ("/t/{tenant}", "/v/{major}.{minor}",
 // "/y/{year:[0-9]{4}}"). The handler then receives the path below the matched
 // prefix, and each parameter of the prefix as a path value: a stdlib handler
-// reads it with r.PathValue("tenant") or [URLParam], a mounted Credo app with
+// reads it with r.PathValue("tenant"), a mounted Credo app with
 // c.Request().PathValue("tenant") — [Request.RouteParam] returns that app's
 // own route parameters only. Path values the request already carried are
 // kept; a name used again holds the value of the prefix closest to the
