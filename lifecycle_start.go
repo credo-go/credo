@@ -211,10 +211,9 @@ func (lm *lifecycleManager) build(r *startRun, u *di.Unit) (value any, ok bool, 
 
 // startWalk runs the start walk: per tier, internal then ingress, it builds
 // each planned component in dependency order and calls its Start, then runs
-// the tier's start hooks FIFO, then refuses a view whose resource no
-// registration owns. A tier whose plan cannot place a unit fails before its
-// first build. It stops at the first failure or at an interrupt; on success
-// it stores running, unless an interrupt came first.
+// the tier's start hooks FIFO. A tier whose plan cannot place a unit fails
+// before its first build. It stops at the first failure or at an interrupt;
+// on success it stores running, unless an interrupt came first.
 func (lm *lifecycleManager) startWalk(r *startRun) startOutcome {
 	c := lm.deps.container
 	for _, s := range lm.frameworkSteps {

@@ -609,8 +609,9 @@ func TestWorkersShared_WorkerHoldsABoundDatabase(t *testing.T) {
 		entry := lifecycleEntry(t, app.Start(t.Context()), "worker-value:relay")
 		const want = `the value Workers.Continuous("relay") builds, a *credo_test.ctorDBEmbedder, holds the ` +
 			"resource that the ProvideValue binding of *credo_test.ctorDB owns, and a resource has one owner; " +
-			"hold the *credo_test.ctorDB in a named field of *credo_test.ctorDBEmbedder, so that it is a resource " +
-			"of its own"
+			"hold the *credo_test.ctorDB in a named field of *credo_test.ctorDBEmbedder, and order the " +
+			"*credo_test.ctorDBEmbedder after the *credo_test.ctorDB: make it a resource of its own, built by its " +
+			"constructor, which takes the *credo_test.ctorDB"
 		if entry.Phase != credo.PhaseStart || entry.Err == nil || !strings.Contains(entry.Err.Error(), want) {
 			t.Fatalf("entry = %+v\nwant a start failure containing %q", entry, want)
 		}
@@ -981,25 +982,33 @@ func (d *tierDB) Shutdown(context.Context) error {
 
 type tierWrapper struct{ *tierDB }
 
+// tierHolder holds the handle in a named field and forwards its identity: a
+// holder of the handle's resource.
+type tierHolder struct{ db *tierDB }
+
+func (h tierHolder) ResourceIdentity() any { return h.db }
+
 // TestResourceTier_IsTheOwners: a wrapper that embeds a raw handle and asks
 // for credo.Ingress() beside it is refused in either order — a panic for two
 // values handed in, a failed start for one a constructor builds — naming the
-// option a view leaves to its owner, and a view that asks for it panics at
-// the call. A view takes the owner's tier, in either order, with one start
-// and one teardown in it; a view of a borrowed handle is neither started nor
-// torn down.
+// remedies, and so is a raw handle a constructor builds beside a Manage call
+// of it that asks for the ingress tier; a holder, which is not a component,
+// cannot ask for a tier. A holder takes the owner's tier, in either order,
+// with one start and one teardown in it; a holder of a borrowed handle is
+// neither started nor torn down.
 func TestResourceTier_IsTheOwners(t *testing.T) {
+	const remedy = ", and a resource has one owner; bind one of the two, or hold the *credo_test.tierDB in a " +
+		"named field of credo_test.tierWrapper, and order the credo_test.tierWrapper after the *credo_test.tierDB: " +
+		"make it a resource of its own, built by "
+	const handedIn = remedy + "a constructor that takes the *credo_test.tierDB, or, when it releases no state of " +
+		"its own, a holder that forwards the identity of the *credo_test.tierDB with a ResourceIdentity method"
 	t.Run("ProvideValue, raw first", func(t *testing.T) {
 		app := mustNew(t)
 		db := &tierDB{}
 		app.ProvideValue(db)
 		msg := mustPanicMessage(t, func() { app.ProvideValue(tierWrapper{db}, credo.Ingress()) })
 		registerWant(t, msg, "credo: App.ProvideValue[credo_test.tierWrapper]: credo_test.tierWrapper holds the "+
-			"resource that the ProvideValue binding of *credo_test.tierDB owns, and a resource has one owner; "+
-			"declare credo_test.tierWrapper a view: give credo.View() to its registration in place of "+
-			"credo.Ingress(), which only the owner takes, or, when credo_test.tierWrapper releases state of its "+
-			"own, hold the *credo_test.tierDB in a named field of credo_test.tierWrapper, so that it is a resource "+
-			"of its own")
+			"resource that the ProvideValue binding of *credo_test.tierDB owns"+handedIn)
 	})
 	t.Run("ProvideValue, wrapper first", func(t *testing.T) {
 		app := mustNew(t)
@@ -1007,10 +1016,7 @@ func TestResourceTier_IsTheOwners(t *testing.T) {
 		app.ProvideValue(tierWrapper{db}, credo.Ingress())
 		msg := mustPanicMessage(t, func() { app.ProvideValue(db) })
 		registerWant(t, msg, "credo: App.ProvideValue[*credo_test.tierDB]: *credo_test.tierDB holds the resource "+
-			"that the ProvideValue binding of credo_test.tierWrapper owns, and a resource has one owner; declare "+
-			"*credo_test.tierDB a view: give credo.View() to its registration, or, when credo_test.tierWrapper "+
-			"releases state of its own, hold the *credo_test.tierDB in a named field of credo_test.tierWrapper, "+
-			"so that it is a resource of its own")
+			"that the ProvideValue binding of credo_test.tierWrapper owns"+handedIn)
 	})
 	t.Run("wrapper built by Provide", func(t *testing.T) {
 		app := mustNew(t)
@@ -1019,21 +1025,20 @@ func TestResourceTier_IsTheOwners(t *testing.T) {
 		app.Provide(func(d *tierDB) tierWrapper { return tierWrapper{d} }, credo.Ingress())
 		entry := lifecycleEntry(t, app.Start(t.Context()), "credo_test.tierWrapper")
 		const want = "credo_test.tierWrapper holds the resource that the ProvideValue binding of " +
-			"*credo_test.tierDB owns, and a resource has one owner; declare credo_test.tierWrapper a view: give " +
-			"credo.View() to its registration in place of credo.Ingress(), which only the owner takes"
-		if entry.Err == nil || !strings.Contains(entry.Err.Error(), want) {
-			t.Fatalf("entry = %+v\nwant it to contain %q", entry, want)
+			"*credo_test.tierDB owns" + remedy + "its constructor, which takes the *credo_test.tierDB"
+		if entry.Err == nil || !strings.HasSuffix(entry.Err.Error(), want) {
+			t.Fatalf("entry = %+v\nwant it to end with %q", entry, want)
 		}
 	})
-	t.Run("a view with credo.Ingress()", func(t *testing.T) {
+	t.Run("a holder with credo.Ingress()", func(t *testing.T) {
 		app := mustNew(t)
 		msg := mustPanicMessage(t, func() {
-			app.Provide(func(d *tierDB) tierWrapper { return tierWrapper{d} }, credo.View(), credo.Ingress())
+			app.Provide(func(d *tierDB) tierHolder { return tierHolder{d} }, credo.Ingress())
 		})
-		registerWant(t, msg, "credo: App.Provide[credo_test.tierWrapper]: credo.View() declares "+
-			"credo_test.tierWrapper a view of a resource another registration owns, and the tier, the name, the "+
-			"readiness entry and the teardown of a resource are its owner's alone; give credo.Ingress() to the "+
-			"owner's registration, or drop credo.View()")
+		registerWant(t, msg, "credo: App.Provide[credo_test.tierHolder]: credo.Ingress() on credo_test.tierHolder, "+
+			"which is not a component: it shows no Shutdown method and has no credo.CloseOnShutdown(), and the tier "+
+			"is planned before the value exists; give credo_test.tierHolder a Shutdown method, or provide the "+
+			"concrete type that has one")
 	})
 	t.Run("Manage with credo.Ingress() beside an internal Provide binding", func(t *testing.T) {
 		app := mustNew(t)
@@ -1042,10 +1047,9 @@ func TestResourceTier_IsTheOwners(t *testing.T) {
 		app.Manage(db, credo.Ingress())
 		entry := lifecycleEntry(t, app.Start(t.Context()), "*credo_test.tierDB")
 		const want = "*credo_test.tierDB holds the resource that the value handed to Manage as *credo_test.tierDB " +
-			"owns, and a resource has one owner; declare *credo_test.tierDB a view: give credo.View() to its " +
-			"registration"
-		if entry.Err == nil || !strings.Contains(entry.Err.Error(), want) {
-			t.Fatalf("entry = %+v\nwant it to contain %q", entry, want)
+			"owns, and a resource has one owner; drop the Manage call, so that the binding owns the value"
+		if entry.Err == nil || !strings.HasSuffix(entry.Err.Error(), want) {
+			t.Fatalf("entry = %+v\nwant it to end with %q", entry, want)
 		}
 	})
 	for _, ingress := range []bool{false, true} {
@@ -1055,26 +1059,26 @@ func TestResourceTier_IsTheOwners(t *testing.T) {
 			tier = credo.TierIngress
 			opts = append(opts, credo.Ingress())
 		}
-		for _, viewFirst := range []bool{false, true} {
+		for _, holderFirst := range []bool{false, true} {
 			name := "the owner's tier, " + tier.String() + ", owner first"
-			if viewFirst {
-				name = "the owner's tier, " + tier.String() + ", view first"
+			if holderFirst {
+				name = "the owner's tier, " + tier.String() + ", holder first"
 			}
 			t.Run(name, func(t *testing.T) {
 				app := mustNew(t)
 				db := &tierDB{fail: errors.New("close failed")}
-				view := func() { app.Provide(func(d *tierDB) tierWrapper { return tierWrapper{d} }, credo.View()) }
-				if viewFirst {
-					view()
+				holder := func() { app.Provide(func(d *tierDB) tierHolder { return tierHolder{d} }) }
+				if holderFirst {
+					holder()
 				}
 				app.ProvideValue(db, opts...)
-				if !viewFirst {
-					view()
+				if !holderFirst {
+					holder()
 				}
 				if err := app.Start(t.Context()); err != nil {
 					t.Fatalf("App.Start() = %v", err)
 				}
-				if _, err := app.Resolve[tierWrapper](); err != nil {
+				if _, err := app.Resolve[tierHolder](); err != nil {
 					t.Fatal(err)
 				}
 				err := shutdownApp(t, app, 5*time.Second)
@@ -1090,15 +1094,15 @@ func TestResourceTier_IsTheOwners(t *testing.T) {
 			})
 		}
 	}
-	t.Run("a view of a borrowed handle", func(t *testing.T) {
+	t.Run("a holder of a borrowed handle", func(t *testing.T) {
 		app := mustNew(t)
 		db := &tierDB{}
 		app.ProvideValue(db, credo.Borrowed())
-		app.Provide(func(d *tierDB) tierWrapper { return tierWrapper{d} }, credo.View())
+		app.Provide(func(d *tierDB) tierHolder { return tierHolder{d} })
 		if err := app.Start(t.Context()); err != nil {
 			t.Fatalf("App.Start() = %v", err)
 		}
-		if _, err := app.Resolve[tierWrapper](); err != nil {
+		if _, err := app.Resolve[tierHolder](); err != nil {
 			t.Fatal(err)
 		}
 		if err := shutdownApp(t, app, 5*time.Second); err != nil {
@@ -1275,8 +1279,9 @@ func TestManage_OneOwnerPerResource(t *testing.T) {
 			entry := lifecycleEntry(t, app.Start(t.Context()), "wrapper")
 			want := "the value the constructor handed to Manage(wrapper) builds, a *credo_test.ctorDBWrapper, holds " +
 				"the resource that the ProvideValue binding of *credo_test.ctorDB " + owner + ", and a resource has " +
-				"one owner; hold the *credo_test.ctorDB in a named field of *credo_test.ctorDBWrapper, so that it is " +
-				"a resource of its own"
+				"one owner; hold the *credo_test.ctorDB in a named field of *credo_test.ctorDBWrapper, and order the " +
+				"*credo_test.ctorDBWrapper after the *credo_test.ctorDB: make it a resource of its own, built by its " +
+				"constructor, which takes the *credo_test.ctorDB"
 			if entry.Phase != credo.PhaseStart || entry.Err == nil || !strings.Contains(entry.Err.Error(), want) {
 				t.Fatalf("entry = %+v\nwant a start failure containing %q", entry, want)
 			}

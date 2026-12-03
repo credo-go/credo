@@ -7,8 +7,8 @@ import (
 )
 
 // CallsStart reports whether the start walk calls the Start of u, whose
-// value is built. A resource is started once, through its owner: a view, a
-// holder that claims nothing and a borrowed owner plan no Start.
+// value is built. A resource is started once, through its owner: a holder
+// that claims nothing and a borrowed owner plan no Start.
 func (c *Container) CallsStart(u *Unit) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

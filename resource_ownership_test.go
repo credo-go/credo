@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/credo-go/credo"
-	"github.com/credo-go/credo/testutil"
 )
 
 // ownRes is a resource with a lifecycle that names itself as its identity,
@@ -37,13 +36,20 @@ func (r *ownRes) Shutdown(context.Context) error {
 
 func (*ownRes) Query() {}
 
+func (*ownRes) Ping() {}
+
 // ownWrap embeds the resource and keeps no state of its own.
 type ownWrap struct{ *ownRes }
 
-// ownQuerier is an adapter's view of the resource: it shows Query alone.
+// ownClient holds the resource in a named field: a value of its own, which
+// its constructor orders after the resource.
+type ownClient struct{ res *ownRes }
+
+// ownQuerier is an adapter's interface over the resource: it shows Query
+// alone.
 type ownQuerier interface{ Query() }
 
-// ownLifecycle shows every capability of the resource.
+// ownLifecycle shows every capability of the resource and Query.
 type ownLifecycle interface {
 	credo.Component
 	credo.Starter
@@ -51,8 +57,23 @@ type ownLifecycle interface {
 	Query()
 }
 
-// ownUser consumes a view and records its own start and stop, so the order
-// against the resource shows.
+// ownComponent shows the lifecycle of the resource and nothing else:
+// ownLifecycle contains it.
+type ownComponent interface {
+	credo.Component
+	credo.Starter
+	credo.Readier
+}
+
+// ownPinger shows the lifecycle of the resource and Ping: ownLifecycle does
+// not contain it.
+type ownPinger interface {
+	ownComponent
+	Ping()
+}
+
+// ownUser consumes the resource through a second type and records its own
+// start and stop, so the order against the resource shows.
 type ownUser struct{ j *journal }
 
 func (u *ownUser) Start(context.Context) error {
@@ -101,74 +122,103 @@ func ownStartFailure(t *testing.T, err error, name, want string) {
 	}
 }
 
-// ownOrders are the two registration orders of an owner and its view.
-var ownOrders = []string{"owner first", "view first"}
-
-// TestOwnership_WrapperBesideItsHandle: a wrapper that embeds a bound handle,
-// declared a view — bound with ProvideValue or built by a constructor,
-// before the handle or after it — leaves the handle one start, one readiness
-// entry under the handle's name and one teardown, after a consumer of the
-// view. Undeclared, the second of the two is refused, naming the first as
-// the owner and both remedies; a constructor's wrapper fails the start.
+// TestOwnership_WrapperBesideItsHandle: a wrapper that embeds the handle and
+// is bound alone owns the resource. Beside the bound handle it is a second
+// claim, refused whatever option it carries and whichever comes first:
+// handed in, at the second call; built by a constructor, when the start walk
+// builds the second of the two, the handle derived from the wrapper
+// included, and so is it beside the handle handed to Manage; each refusal
+// names the owner and the remedies — one of the two bound, or kept beside a
+// Manage call, or the handle in a named field of the wrapper, ordered after
+// the handle by a constructor that takes it or, for a wrapper handed in, by
+// the identity it forwards. A wrapper that holds the handle in a named field
+// and is built by a constructor that takes the handle's binding is a value
+// of its own: a consumer of it starts after the handle and stops before it,
+// and the handle keeps its one readiness entry.
 func TestOwnership_WrapperBesideItsHandle(t *testing.T) {
-	for _, form := range []string{"ProvideValue", "constructor"} {
-		for _, order := range ownOrders {
-			t.Run("declared, "+form+", "+order, func(t *testing.T) {
-				j := &journal{}
-				r := newOwnRes(j, "pool")
-				owner := func(app *credo.App) { app.ProvideValue(r, credo.ComponentName("pool")) }
-				view := func(app *credo.App) {
-					if form == "ProvideValue" {
-						app.ProvideValue(ownWrap{r}, credo.View())
-						return
-					}
-					app.Provide(func(r *ownRes) ownWrap { return ownWrap{r} }, credo.View())
-				}
-				ready := ownServe(t, func(app *credo.App) {
-					if order == "owner first" {
-						owner(app)
-						view(app)
-					} else {
-						view(app)
-						owner(app)
-					}
-					app.Provide(func(ownWrap) *ownUser { return &ownUser{j: j} })
-				})
-				if !slices.Equal(ready, []string{"pool"}) {
-					t.Errorf("/ready entries = %q, want the owner's one entry", ready)
-				}
-				ownEvents(t, j, "start:pool", "start:user", "stop:user", "stop:pool")
-			})
+	t.Run("bound alone", func(t *testing.T) {
+		j := &journal{}
+		ready := ownServe(t, func(app *credo.App) {
+			app.ProvideValue(ownWrap{newOwnRes(j, "pool")}, credo.ComponentName("pool"))
+			app.Provide(func(ownWrap) *ownUser { return &ownUser{j: j} })
+		})
+		if !slices.Equal(ready, []string{"pool"}) {
+			t.Errorf("/ready entries = %q, want the wrapper's one entry", ready)
 		}
-	}
-	t.Run("undeclared, handle first", func(t *testing.T) {
-		app := mustNew(t)
-		r := newOwnRes(&journal{}, "pool")
-		app.ProvideValue(r)
-		registerWant(t, mustPanicMessage(t, func() { app.ProvideValue(ownWrap{r}) }),
-			"credo: App.ProvideValue[credo_test.ownWrap]: credo_test.ownWrap holds the resource that the "+
-				"ProvideValue binding of *credo_test.ownRes owns, and a resource has one owner; declare "+
-				"credo_test.ownWrap a view: give credo.View() to its registration, or, when credo_test.ownWrap "+
-				"releases state of its own, hold the *credo_test.ownRes in a named field of credo_test.ownWrap, so "+
-				"that it is a resource of its own")
+		ownEvents(t, j, "start:pool", "start:user", "stop:user", "stop:pool")
 	})
-	t.Run("undeclared, wrapper first", func(t *testing.T) {
+	for _, order := range []string{"handle first", "wrapper first"} {
+		t.Run("a named field, built by a constructor, "+order, func(t *testing.T) {
+			j := &journal{}
+			r := newOwnRes(j, "pool")
+			ready := ownServe(t, func(app *credo.App) {
+				app.Provide(func(*ownClient) *ownUser { return &ownUser{j: j} })
+				client := func() { app.Provide(func(r *ownRes) *ownClient { return &ownClient{res: r} }) }
+				if order == "wrapper first" {
+					client()
+				}
+				app.ProvideValue(r, credo.ComponentName("pool"))
+				if order == "handle first" {
+					client()
+				}
+			})
+			if !slices.Equal(ready, []string{"pool"}) {
+				t.Errorf("/ready entries = %q, want the handle's one entry", ready)
+			}
+			ownEvents(t, j, "start:pool", "start:user", "stop:user", "stop:pool")
+		})
+	}
+	const handedIn = "and a resource has one owner; bind one of the two, or hold the *credo_test.ownRes in a named " +
+		"field of credo_test.ownWrap, and order the credo_test.ownWrap after the *credo_test.ownRes: make it a " +
+		"resource of its own, built by a constructor that takes the *credo_test.ownRes, or, when it releases no " +
+		"state of its own, a holder that forwards the identity of the *credo_test.ownRes with a ResourceIdentity " +
+		"method"
+	for _, tc := range []struct {
+		name string
+		opts []credo.RegistrationOption
+	}{
+		{"handle first", nil},
+		{"handle first, with credo.Ingress()", []credo.RegistrationOption{credo.Ingress()}},
+		{"handle first, with credo.ComponentName", []credo.RegistrationOption{credo.ComponentName("wrap")}},
+		{"handle first, with credo.OptionalReadiness()", []credo.RegistrationOption{credo.OptionalReadiness()}},
+		{"handle first, with credo.Borrowed()", []credo.RegistrationOption{credo.Borrowed()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := mustNew(t)
+			r := newOwnRes(&journal{}, "pool")
+			app.ProvideValue(r)
+			registerWant(t, mustPanicMessage(t, func() { app.ProvideValue(ownWrap{r}, tc.opts...) }),
+				"credo: App.ProvideValue[credo_test.ownWrap]: credo_test.ownWrap holds the resource that the "+
+					"ProvideValue binding of *credo_test.ownRes owns, "+handedIn)
+		})
+	}
+	t.Run("wrapper first", func(t *testing.T) {
 		app := mustNew(t)
 		r := newOwnRes(&journal{}, "pool")
 		app.ProvideValue(ownWrap{r})
 		registerWant(t, mustPanicMessage(t, func() { app.ProvideValue(r) }),
 			"credo: App.ProvideValue[*credo_test.ownRes]: *credo_test.ownRes holds the resource that the "+
-				"ProvideValue binding of credo_test.ownWrap owns, and a resource has one owner; declare "+
-				"*credo_test.ownRes a view: give credo.View() to its registration, or, when credo_test.ownWrap "+
-				"releases state of its own, hold the *credo_test.ownRes in a named field of credo_test.ownWrap, so "+
-				"that it is a resource of its own")
+				"ProvideValue binding of credo_test.ownWrap owns, "+handedIn)
 	})
-	for _, order := range ownOrders {
-		t.Run("undeclared constructor, "+order, func(t *testing.T) {
+	t.Run("handle handed to Manage first", func(t *testing.T) {
+		app := mustNew(t)
+		r := newOwnRes(&journal{}, "pool")
+		app.Manage(r)
+		registerWant(t, mustPanicMessage(t, func() { app.ProvideValue(ownWrap{r}) }),
+			"credo: App.ProvideValue[credo_test.ownWrap]: credo_test.ownWrap holds the resource that the value "+
+				"handed to Manage as *credo_test.ownRes owns, and a resource has one owner; keep one of the two "+
+				"registrations, or hold the *credo_test.ownRes in a named field of credo_test.ownWrap, and order the "+
+				"credo_test.ownWrap after the *credo_test.ownRes: make it a resource of its own, built by a "+
+				"constructor that takes the *credo_test.ownRes, bound in place of the value handed to Manage as "+
+				"*credo_test.ownRes, or, when it releases no state of its own, a holder that forwards the identity "+
+				"of the *credo_test.ownRes with a ResourceIdentity method")
+	})
+	for _, order := range []string{"handle first", "wrapper first"} {
+		t.Run("a constructor's wrapper, "+order, func(t *testing.T) {
 			app := mustNew(t)
 			r := newOwnRes(&journal{}, "pool")
 			wrap := func() { app.Provide(func(r *ownRes) ownWrap { return ownWrap{r} }) }
-			if order == "owner first" {
+			if order == "handle first" {
 				app.ProvideValue(r)
 				wrap()
 			} else {
@@ -177,106 +227,162 @@ func TestOwnership_WrapperBesideItsHandle(t *testing.T) {
 			}
 			ownStartFailure(t, app.Start(t.Context()), "credo_test.ownWrap", "credo_test.ownWrap holds the "+
 				"resource that the ProvideValue binding of *credo_test.ownRes owns, and a resource has one owner; "+
-				"declare credo_test.ownWrap a view: give credo.View() to its registration, or, when "+
-				"credo_test.ownWrap releases state of its own, hold the *credo_test.ownRes in a named field of "+
-				"credo_test.ownWrap, so that it is a resource of its own")
+				"bind one of the two, or hold the *credo_test.ownRes in a named field of credo_test.ownWrap, and "+
+				"order the credo_test.ownWrap after the *credo_test.ownRes: make it a resource of its own, built by "+
+				"its constructor, which takes the *credo_test.ownRes")
 		})
 	}
+	const wrapperOwns = "*credo_test.ownRes holds the resource that the ProvideValue binding of credo_test.ownWrap " +
+		"owns, and a resource has one owner; bind one of the two, or hold the *credo_test.ownRes in a named field " +
+		"of credo_test.ownWrap, and order the credo_test.ownWrap after the *credo_test.ownRes: make it a resource " +
+		"of its own, built by a constructor that takes the *credo_test.ownRes"
+	for _, tc := range []struct {
+		name   string
+		handle func(r *ownRes) any
+	}{
+		{"a handle a constructor builds beside the wrapper", func(r *ownRes) any {
+			return func() *ownRes { return r }
+		}},
+		{"the handle derived from the wrapper", func(*ownRes) any {
+			return func(w ownWrap) *ownRes { return w.ownRes }
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := &journal{}
+			r := newOwnRes(j, "pool")
+			app := mustNew(t)
+			app.ProvideValue(ownWrap{r}, credo.ComponentName("pool"))
+			app.Provide(tc.handle(r))
+			ownStartFailure(t, app.Start(t.Context()), "*credo_test.ownRes", wrapperOwns)
+			ownEvents(t, j, "start:pool", "stop:pool")
+		})
+	}
+	t.Run("both built by constructors", func(t *testing.T) {
+		j := &journal{}
+		r := newOwnRes(j, "pool")
+		app := mustNew(t)
+		app.Provide(func() ownWrap { return ownWrap{r} })
+		app.Provide(func() *ownRes { return r })
+		ownStartFailure(t, app.Start(t.Context()), "*credo_test.ownRes", "*credo_test.ownRes holds the "+
+			"resource that the Provide binding of credo_test.ownWrap owns, and a resource has one owner; bind one "+
+			"of the two, or hold the *credo_test.ownRes in a named field of credo_test.ownWrap, and order the "+
+			"credo_test.ownWrap after the *credo_test.ownRes: make it a resource of its own, built by its "+
+			"constructor, which takes the *credo_test.ownRes")
+		ownEvents(t, j, "start:pool", "stop:pool")
+	})
 }
 
 // TestOwnership_OnePointerTwoBindings: one pointer with a lifecycle under a
-// second, interface binding, declared with app.Alias or credo.View() — the
-// view before the owner or after it — is started, readied and shut down
-// once. Undeclared, the second binding is refused at the call, naming the
-// first as the owner: the interface after the pointer is told of both
-// app.Alias and credo.View().
+// second, interface type is an app.Alias — of the pointer's type, or of an
+// interface that contains the second — and is started, readied and shut
+// down once, through its owner. A second binding of the pointer is refused
+// at the call, naming the first as the owner and the Alias to bind: an
+// interface the owner's type implements is an Alias of that type; the
+// pointer's type beside an interface that owns it is the binding the
+// interface becomes an Alias of; and an interface beside one that does not
+// contain it takes the pointer's type as the one binding, with each
+// interface an Alias of it.
 func TestOwnership_OnePointerTwoBindings(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		register func(app *credo.App, r *ownRes)
+		register func(app *credo.App, r *ownRes, j *journal)
+		ready    string
 	}{
-		{"Alias", func(app *credo.App, r *ownRes) {
+		{"an Alias of the pointer's type", func(app *credo.App, r *ownRes, j *journal) {
 			app.ProvideValue(r)
 			app.Alias[ownLifecycle, *ownRes]()
-		}},
-		{"View, owner first", func(app *credo.App, r *ownRes) {
+			app.Provide(func(ownLifecycle) *ownUser { return &ownUser{j: j} })
+		}, "*credo_test.ownRes"},
+		{"an Alias of an interface that contains it", func(app *credo.App, r *ownRes, j *journal) {
+			app.ProvideValue[ownLifecycle](r)
+			app.Alias[ownComponent, ownLifecycle]()
+			app.Provide(func(ownComponent) *ownUser { return &ownUser{j: j} })
+		}, "credo_test.ownLifecycle"},
+		{"the pointer's type, each interface an Alias of it", func(app *credo.App, r *ownRes, j *journal) {
 			app.ProvideValue(r)
-			app.ProvideValue[ownLifecycle](r, credo.View())
-		}},
-		{"View, view first", func(app *credo.App, r *ownRes) {
-			app.ProvideValue[ownLifecycle](r, credo.View())
-			app.ProvideValue(r)
-		}},
+			app.Alias[ownLifecycle, *ownRes]()
+			app.Alias[ownPinger, *ownRes]()
+			app.Provide(func(ownLifecycle, ownPinger) *ownUser { return &ownUser{j: j} })
+		}, "*credo_test.ownRes"},
 	} {
-		t.Run("declared, "+tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			j := &journal{}
 			r := newOwnRes(j, "pool")
-			ready := ownServe(t, func(app *credo.App) {
-				tc.register(app, r)
-				app.Provide(func(ownLifecycle) *ownUser { return &ownUser{j: j} })
-			})
-			if !slices.Equal(ready, []string{"*credo_test.ownRes"}) {
+			ready := ownServe(t, func(app *credo.App) { tc.register(app, r, j) })
+			if !slices.Equal(ready, []string{tc.ready}) {
 				t.Errorf("/ready entries = %q, want the owner's one entry", ready)
 			}
 			ownEvents(t, j, "start:pool", "start:user", "stop:user", "stop:pool")
 		})
 	}
-	t.Run("undeclared, pointer first", func(t *testing.T) {
-		app := mustNew(t)
-		r := newOwnRes(&journal{}, "pool")
-		app.ProvideValue(r)
-		registerWant(t, mustPanicMessage(t, func() { app.ProvideValue[ownLifecycle](r) }),
-			"credo: App.ProvideValue[credo_test.ownLifecycle]: credo_test.ownLifecycle holds the resource that "+
-				"the ProvideValue binding of *credo_test.ownRes owns, and a resource has one owner; declare "+
-				"credo_test.ownLifecycle a view: bind it with app.Alias[credo_test.ownLifecycle, "+
-				"*credo_test.ownRes](), or give credo.View() to its registration")
-	})
-	t.Run("undeclared, interface first", func(t *testing.T) {
-		app := mustNew(t)
-		r := newOwnRes(&journal{}, "pool")
-		app.ProvideValue[ownLifecycle](r)
-		registerWant(t, mustPanicMessage(t, func() { app.ProvideValue(r) }),
-			"credo: App.ProvideValue[*credo_test.ownRes]: *credo_test.ownRes holds the resource that the "+
-				"ProvideValue binding of credo_test.ownLifecycle owns, and a resource has one owner; declare "+
-				"*credo_test.ownRes a view: give credo.View() to its registration")
-	})
+	for _, tc := range []struct {
+		name          string
+		first, second func(app *credo.App, r *ownRes)
+		want          string
+	}{
+		{"an interface after the pointer", func(app *credo.App, r *ownRes) { app.ProvideValue(r) },
+			func(app *credo.App, r *ownRes) { app.ProvideValue[ownLifecycle](r) },
+			"credo: App.ProvideValue[credo_test.ownLifecycle]: credo_test.ownLifecycle holds the resource that " +
+				"the ProvideValue binding of *credo_test.ownRes owns, and a resource has one owner; bind it with " +
+				"app.Alias[credo_test.ownLifecycle, *credo_test.ownRes]() in place of ProvideValue"},
+		{"the pointer after an interface", func(app *credo.App, r *ownRes) { app.ProvideValue[ownLifecycle](r) },
+			func(app *credo.App, r *ownRes) { app.ProvideValue(r) },
+			"credo: App.ProvideValue[*credo_test.ownRes]: *credo_test.ownRes holds the resource that the " +
+				"ProvideValue binding of credo_test.ownLifecycle owns, and a resource has one owner; bind " +
+				"credo_test.ownLifecycle with app.Alias[credo_test.ownLifecycle, *credo_test.ownRes]() in place of " +
+				"the ProvideValue binding of credo_test.ownLifecycle"},
+		{"a second interface the first contains", func(app *credo.App, r *ownRes) {
+			app.ProvideValue[ownLifecycle](r)
+		}, func(app *credo.App, r *ownRes) { app.ProvideValue[ownComponent](r) },
+			"credo: App.ProvideValue[credo_test.ownComponent]: credo_test.ownComponent holds the resource that " +
+				"the ProvideValue binding of credo_test.ownLifecycle owns, and a resource has one owner; bind it with " +
+				"app.Alias[credo_test.ownComponent, credo_test.ownLifecycle]() in place of ProvideValue"},
+		{"a second interface the first does not contain", func(app *credo.App, r *ownRes) {
+			app.ProvideValue[ownLifecycle](r)
+		}, func(app *credo.App, r *ownRes) { app.ProvideValue[ownPinger](r) },
+			"credo: App.ProvideValue[credo_test.ownPinger]: credo_test.ownPinger holds the resource that the " +
+				"ProvideValue binding of credo_test.ownLifecycle owns, and a resource has one owner; bind the " +
+				"concrete type, *credo_test.ownRes, in place of the ProvideValue binding of credo_test.ownLifecycle, " +
+				"and each interface with app.Alias: app.Alias[credo_test.ownLifecycle, *credo_test.ownRes]() and " +
+				"app.Alias[credo_test.ownPinger, *credo_test.ownRes]()"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := mustNew(t)
+			r := newOwnRes(&journal{}, "pool")
+			tc.first(app, r)
+			registerWant(t, mustPanicMessage(t, func() { tc.second(app, r) }), tc.want)
+		})
+	}
 }
 
-// TestOwnership_AdapterConstructorView: an interface view returned by an
-// adapter's constructor, declared with credo.View() before the owner or
-// after it, is started with its owner: a consumer of the view starts after
-// the resource and stops before it. Undeclared, nothing plans the adapter,
-// so it is refused when it is built — at its first Resolve, or in the start
-// walk when a component consumes it.
-func TestOwnership_AdapterConstructorView(t *testing.T) {
-	adapter := func(app *credo.App, opts ...credo.RegistrationOption) {
-		app.Provide(func(r *ownRes) ownQuerier { return r }, opts...)
-	}
-	for _, order := range ownOrders {
-		t.Run("declared, "+order, func(t *testing.T) {
-			j := &journal{}
-			r := newOwnRes(j, "pool")
-			ready := ownServe(t, func(app *credo.App) {
-				if order == "owner first" {
-					app.ProvideValue(r)
-					adapter(app, credo.View())
-				} else {
-					adapter(app, credo.View())
-					app.ProvideValue(r)
-				}
-				app.Provide(func(ownQuerier) *ownUser { return &ownUser{j: j} })
-			})
-			if !slices.Equal(ready, []string{"*credo_test.ownRes"}) {
-				t.Errorf("/ready entries = %q, want the owner's one entry", ready)
-			}
-			ownEvents(t, j, "start:pool", "start:user", "stop:user", "stop:pool")
+// TestOwnership_AdapterConstructor: an adapter's interface over the resource
+// is an app.Alias of the resource's type, started with its owner: a consumer
+// of the adapter starts after the resource and stops before it. A
+// constructor that returns the resource as the adapter's interface claims
+// the resource; nothing plans it, so it is refused when it is built — at its
+// first Resolve, or in the start walk when a component consumes it — naming
+// the Alias, whichever was registered first.
+func TestOwnership_AdapterConstructor(t *testing.T) {
+	t.Run("an Alias", func(t *testing.T) {
+		j := &journal{}
+		ready := ownServe(t, func(app *credo.App) {
+			app.ProvideValue(newOwnRes(j, "pool"))
+			app.Alias[ownQuerier, *ownRes]()
+			app.Provide(func(ownQuerier) *ownUser { return &ownUser{j: j} })
 		})
+		if !slices.Equal(ready, []string{"*credo_test.ownRes"}) {
+			t.Errorf("/ready entries = %q, want the owner's one entry", ready)
+		}
+		ownEvents(t, j, "start:pool", "start:user", "stop:user", "stop:pool")
+	})
+	adapter := func(app *credo.App) {
+		app.Provide(func(r *ownRes) ownQuerier { return r })
 	}
 	const want = "credo_test.ownQuerier holds the resource that the ProvideValue binding of *credo_test.ownRes " +
-		"owns, and a resource has one owner; declare credo_test.ownQuerier a view: bind it with " +
-		"app.Alias[credo_test.ownQuerier, *credo_test.ownRes](), or give credo.View() to its registration"
-	for _, order := range ownOrders {
-		t.Run("undeclared, "+order+", refused at Resolve", func(t *testing.T) {
+		"owns, and a resource has one owner; bind it with app.Alias[credo_test.ownQuerier, *credo_test.ownRes]() " +
+		"in place of its constructor"
+	for _, order := range []string{"owner first", "adapter first"} {
+		t.Run("a constructor, "+order+", refused at Resolve", func(t *testing.T) {
 			j := &journal{}
 			app := mustNew(t)
 			if order == "owner first" {
@@ -287,8 +393,8 @@ func TestOwnership_AdapterConstructorView(t *testing.T) {
 				app.ProvideValue(newOwnRes(j, "pool"))
 			}
 			startComponents(t, app)
-			if _, err := app.Resolve[ownQuerier](); err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("Resolve() = %v\nwant it to contain %q", err, want)
+			if _, err := app.Resolve[ownQuerier](); err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("Resolve() = %v\nwant it to end with %q", err, want)
 			}
 			if err := shutdownApp(t, app, 2*time.Second); err != nil {
 				t.Fatalf("Shutdown() = %v", err)
@@ -296,7 +402,7 @@ func TestOwnership_AdapterConstructorView(t *testing.T) {
 			ownEvents(t, j, "start:pool", "stop:pool")
 		})
 	}
-	t.Run("undeclared, consumed by a component", func(t *testing.T) {
+	t.Run("a constructor consumed by a component", func(t *testing.T) {
 		app := mustNew(t)
 		app.ProvideValue(newOwnRes(&journal{}, "pool"))
 		adapter(app)
@@ -330,13 +436,16 @@ func (w *ownHolder) Run(ctx context.Context) error {
 }
 
 // TestOwnership_WorkerConstructorValue: the value a worker's constructor or
-// a Manage constructor builds is not a binding and cannot be a view. One
-// that embeds a bound resource fails the start, registered before the
-// binding or after it, naming the named field; one that returns the
-// binding's own value under another result type names the remedy that drops
-// the second registration (declared to return the binding's type, it fails
-// Finalize: TestManage_ConstructorBoundResultTypeFailsFinalize).
-// A worker that holds the resource in a named field leaves it its owner's.
+// a Manage constructor builds is not a binding. One that embeds a bound
+// resource fails the start, registered before the binding or after it,
+// naming the named field and the constructor that orders it; one that
+// returns the binding's own value under another result type names the
+// remedy that drops the second registration (declared to return the
+// binding's type, it fails Finalize:
+// TestManage_ConstructorBoundResultTypeFailsFinalize). A worker that holds
+// the resource in a named field leaves it its owner's. A binding of the
+// value a worker's constructor builds, built after it, is refused, naming
+// the run function that lets the binding own the value.
 func TestOwnership_WorkerConstructorValue(t *testing.T) {
 	for _, order := range []string{"binding first", "constructor first"} {
 		register := func(app *credo.App, r *ownRes, second func()) {
@@ -356,7 +465,9 @@ func TestOwnership_WorkerConstructorValue(t *testing.T) {
 			ownStartFailure(t, app.Start(t.Context()), "worker-value:relay", `the value `+
 				`Workers.Continuous("relay") builds, a *credo_test.ownEmbedder, holds the resource that the `+
 				"ProvideValue binding of *credo_test.ownRes owns, and a resource has one owner; hold the "+
-				"*credo_test.ownRes in a named field of *credo_test.ownEmbedder, so that it is a resource of its own")
+				"*credo_test.ownRes in a named field of *credo_test.ownEmbedder, and order the "+
+				"*credo_test.ownEmbedder after the *credo_test.ownRes: make it a resource of its own, built by its "+
+				"constructor, which takes the *credo_test.ownRes")
 		})
 		t.Run("a worker that holds the resource in a named field, "+order, func(t *testing.T) {
 			j := &journal{}
@@ -382,7 +493,8 @@ func TestOwnership_WorkerConstructorValue(t *testing.T) {
 			ownStartFailure(t, app.Start(t.Context()), "wrap", "the value the constructor handed to "+
 				"Manage(wrap) builds, a credo_test.ownWrap, holds the resource that the ProvideValue binding of "+
 				"*credo_test.ownRes owns, and a resource has one owner; hold the *credo_test.ownRes in a named "+
-				"field of credo_test.ownWrap, so that it is a resource of its own")
+				"field of credo_test.ownWrap, and order the credo_test.ownWrap after the *credo_test.ownRes: make "+
+				"it a resource of its own, built by its constructor, which takes the *credo_test.ownRes")
 		})
 		t.Run("a Manage constructor that returns the binding's value, "+order, func(t *testing.T) {
 			app := mustNew(t)
@@ -395,6 +507,17 @@ func TestOwnership_WorkerConstructorValue(t *testing.T) {
 				"already owns the value")
 		})
 	}
+	t.Run("a binding of the worker's value, built after it", func(t *testing.T) {
+		app := mustNew(t)
+		e := &ownEmbedder{newOwnRes(&journal{}, "pool")}
+		app.Workers().Continuous("relay", func() *ownEmbedder { return e })
+		app.Provide(func() ownLifecycle { return e })
+		ownStartFailure(t, app.Start(t.Context()), "credo_test.ownLifecycle", `credo_test.ownLifecycle holds the `+
+			`resource that the value the constructor of Workers.Continuous("relay") builds owns, and a resource has `+
+			`one owner; `+
+			`register Workers.Continuous("relay") by a run function that takes the credo_test.ownLifecycle, in `+
+			"place of its constructor, so that the binding owns the value")
+	})
 }
 
 // TestOwnership_ParentManagesChild: a child App handed to its parent's
@@ -449,8 +572,8 @@ func TestOwnership_ParentManagesChild(t *testing.T) {
 		parent.Manage(child)
 		registerWant(t, mustPanicMessage(t, func() { parent.ProvideValue(child) }),
 			"credo: App.ProvideValue[*credo.App]: *credo.App holds the resource that the value handed to Manage "+
-				"as *credo.App owns, and a resource has one owner; declare *credo.App a view: give credo.View() to "+
-				"its registration")
+				"as *credo.App owns, and a resource has one owner; drop the Manage call, so that the binding owns "+
+				"the value")
 	})
 }
 
@@ -520,80 +643,26 @@ func TestOwnership_NoLifecycleManyBindings(t *testing.T) {
 // TestOwnership_CloseOwnerAndSecondBinding: one pointer with Close under two
 // bindings, one of which carries credo.CloseOnShutdown(), in either order:
 // the other claims nothing, so it is a plain holder and needs no
-// declaration, though credo.View() is accepted on it; the connection is
-// closed once, after a consumer of either binding.
+// declaration; the connection is closed once, after a consumer of either
+// binding.
 func TestOwnership_CloseOwnerAndSecondBinding(t *testing.T) {
 	for _, order := range []string{"owner first", "owner second"} {
-		for _, declared := range []bool{false, true} {
-			name := order + ", undeclared"
-			var opts []credo.RegistrationOption
-			if declared {
-				name = order + ", declared"
-				opts = append(opts, credo.View())
-			}
-			t.Run(name, func(t *testing.T) {
-				j := &journal{}
-				conn := &ownConn{j: j}
-				ownServe(t, func(app *credo.App) {
-					if order == "owner first" {
-						app.ProvideValue(conn, credo.CloseOnShutdown())
-						app.ProvideValue[ownExecer](conn, opts...)
-					} else {
-						app.ProvideValue[ownExecer](conn, opts...)
-						app.ProvideValue(conn, credo.CloseOnShutdown())
-					}
-					app.Provide(func(ownExecer) *ownExecUser { return &ownExecUser{j: j} })
-				}, func(app *credo.App) { app.MustResolve[*ownExecUser]() })
-				ownEvents(t, j, "stop:exec-user", "close:conn")
-			})
-		}
-	}
-}
-
-// TestOwnership_ViewTakesNoOwnerOption: credo.View() with an option that
-// belongs to a resource's owner panics at the call, on Provide and on
-// ProvideValue, naming the option and both remedies.
-func TestOwnership_ViewTakesNoOwnerOption(t *testing.T) {
-	for _, tc := range []struct {
-		option credo.RegistrationOption
-		name   string
-		value  bool // accepted by ProvideValue alone
-	}{
-		{credo.Ingress(), "credo.Ingress()", false},
-		{credo.ComponentName("pool"), "credo.ComponentName", false},
-		{credo.OptionalReadiness(), "credo.OptionalReadiness()", false},
-		{credo.CloseOnShutdown(), "credo.CloseOnShutdown()", false},
-		{credo.Borrowed(), "credo.Borrowed()", true},
-	} {
-		const rest = "credo.View() declares credo_test.ownWrap a view of a resource another registration owns, " +
-			"and the tier, the name, the readiness entry and the teardown of a resource are its owner's alone; " +
-			"give %s to the owner's registration, or drop credo.View()"
-		t.Run(tc.name+", ProvideValue", func(t *testing.T) {
-			app := mustNew(t)
-			r := newOwnRes(&journal{}, "pool")
-			registerWant(t, mustPanicMessage(t, func() { app.ProvideValue(ownWrap{r}, credo.View(), tc.option) }),
-				"credo: App.ProvideValue[credo_test.ownWrap]: "+strings.Replace(rest, "%s", tc.name, 1))
-		})
-		if tc.value {
-			continue
-		}
-		t.Run(tc.name+", Provide", func(t *testing.T) {
-			app := mustNew(t)
-			registerWant(t, mustPanicMessage(t, func() {
-				app.Provide(func(r *ownRes) ownWrap { return ownWrap{r} }, credo.View(), tc.option)
-			}), "credo: App.Provide[credo_test.ownWrap]: "+strings.Replace(rest, "%s", tc.name, 1))
+		t.Run(order, func(t *testing.T) {
+			j := &journal{}
+			conn := &ownConn{j: j}
+			ownServe(t, func(app *credo.App) {
+				if order == "owner first" {
+					app.ProvideValue(conn, credo.CloseOnShutdown())
+					app.ProvideValue[ownExecer](conn)
+				} else {
+					app.ProvideValue[ownExecer](conn)
+					app.ProvideValue(conn, credo.CloseOnShutdown())
+				}
+				app.Provide(func(ownExecer) *ownExecUser { return &ownExecUser{j: j} })
+			}, func(app *credo.App) { app.MustResolve[*ownExecUser]() })
+			ownEvents(t, j, "stop:exec-user", "close:conn")
 		})
 	}
-	t.Run("two options", func(t *testing.T) {
-		app := mustNew(t)
-		registerWant(t, mustPanicMessage(t, func() {
-			app.ProvideValue(ownWrap{newOwnRes(&journal{}, "pool")}, credo.View(), credo.OptionalReadiness(),
-				credo.ComponentName("pool"))
-		}), "credo: App.ProvideValue[credo_test.ownWrap]: credo.View() declares credo_test.ownWrap a view of a "+
-			"resource another registration owns, and the tier, the name, the readiness entry and the teardown of "+
-			"a resource are its owner's alone; give credo.ComponentName and credo.OptionalReadiness() to the "+
-			"owner's registration, or drop credo.View()")
-	})
 }
 
 // ownIndex holds the resource without its lifecycle: it names the resource
@@ -601,206 +670,6 @@ func TestOwnership_ViewTakesNoOwnerOption(t *testing.T) {
 type ownIndex struct{ r *ownRes }
 
 func (i ownIndex) ResourceIdentity() any { return i.r }
-
-// ownMissing is never registered.
-type ownMissing struct{}
-
-// TestOwnership_ProvideValueViewNeedsAValueOwner: a view's owner exists
-// before the view's value, and a view bound with ProvideValue exists before
-// anything is built, so Finalize refuses one whose value has Shutdown and
-// whose resource no value handed in owns — with no owner, or with a Provide
-// owner registered before it or after it — in registration order among the
-// other graph errors, naming the remedies; nothing is started. One whose
-// owner an override replaced names the override.
-func TestOwnership_ProvideValueViewNeedsAValueOwner(t *testing.T) {
-	const want = "di: credo.View() declares credo_test.ownWrap a view of a resource another registration owns, " +
-		"but no value handed in owns it, and its value, a credo_test.ownWrap, has Shutdown: a view's owner exists " +
-		"before the view's value, and a value bound with ProvideValue exists before anything is built, so only a " +
-		"value handed in can own its resource; give the owner as a value, with ProvideValue or Manage, or build " +
-		"credo_test.ownWrap with a constructor that takes the owner's binding, with credo.View(), in place of " +
-		"ProvideValue, so that the owner exists first, or drop credo.View() from credo_test.ownWrap, so that it " +
-		"owns the resource"
-	for _, owner := range []string{"no owner", "a Provide owner first", "a Provide owner after"} {
-		t.Run(owner, func(t *testing.T) {
-			j := &journal{}
-			r := newOwnRes(j, "pool")
-			app := mustNew(t)
-			if owner == "a Provide owner first" {
-				app.Provide(func() *ownRes { return r })
-			}
-			app.Provide(func(*ownMissing) *ownHolder { return nil })
-			app.ProvideValue(ownWrap{r}, credo.View())
-			app.Provide(func(*ownMissing) *ownUser { return nil })
-			if owner == "a Provide owner after" {
-				app.Provide(func() *ownRes { return r })
-			}
-			err := app.Finalize()
-			joined, ok := err.(interface{ Unwrap() []error })
-			if !ok {
-				t.Fatalf("Finalize() = %v, want the joined graph errors", err)
-			}
-			got := joined.Unwrap()
-			if len(got) != 3 || !strings.Contains(got[0].Error(), "*credo_test.ownHolder") ||
-				got[1].Error() != want || !strings.Contains(got[2].Error(), "*credo_test.ownUser") {
-				t.Fatalf("Finalize() = %v\nwant the view's refusal between the two missing dependencies: %q", err, want)
-			}
-			if err := app.Start(t.Context()); err == nil {
-				t.Fatal("Start() = nil, want the Finalize error")
-			}
-			ownEvents(t, j)
-		})
-	}
-	t.Run("owner replaced", func(t *testing.T) {
-		r := newOwnRes(&journal{}, "pool")
-		app := mustNew(t)
-		app.ProvideValue(r)
-		app.ProvideValue(ownWrap{r}, credo.View())
-		app.ProvideValue(newOwnRes(&journal{}, "other"), credo.Override())
-		const want = "di: credo.View() declares credo_test.ownWrap a view of a resource another registration " +
-			"owns, but its owner, the ProvideValue binding of *credo_test.ownRes, was replaced with " +
-			"credo.Override(), and a replaced value is not the App's; override credo_test.ownWrap too, so that it " +
-			"holds the replacing value, or build credo_test.ownWrap with a constructor that takes the " +
-			"*credo_test.ownRes, with credo.View(), in place of ProvideValue, so that it follows the override"
-		if err := app.Finalize(); err == nil || err.Error() != want {
-			t.Fatalf("Finalize() = %v\nwant %q", err, want)
-		}
-	})
-	t.Run("an interface over the resource is told of Alias", func(t *testing.T) {
-		app := mustNew(t)
-		app.ProvideValue[ownLifecycle](newOwnRes(&journal{}, "pool"), credo.View())
-		const want = "or bind credo_test.ownLifecycle with app.Alias[credo_test.ownLifecycle, *credo_test.ownRes]() " +
-			"in place of ProvideValue, so that the owner exists first"
-		if err := app.Finalize(); err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("Finalize() = %v\nwant it to contain %q", err, want)
-		}
-	})
-	t.Run("a view without Shutdown needs no owner", func(t *testing.T) {
-		app := mustNew(t)
-		app.ProvideValue[ownA](&ownPlain{}, credo.View())
-		startComponents(t, app)
-		if err := shutdownApp(t, app, 2*time.Second); err != nil {
-			t.Fatalf("Shutdown() = %v", err)
-		}
-	})
-}
-
-// TestOwnership_ProvideViewNeedsItsOwnerFirst: a view a constructor builds
-// whose value has Shutdown fails its build when no registration owns its
-// resource at that moment — in the start walk, for a component that
-// consumes it, or at a Resolve after the start — naming the remedies;
-// nothing is started. One whose owner an override replaced names the
-// override.
-func TestOwnership_ProvideViewNeedsItsOwnerFirst(t *testing.T) {
-	const want = "di: constructing credo_test.ownWrap: credo.View() declares credo_test.ownWrap a view of a " +
-		"resource another registration owns, but no registration owns it when credo_test.ownWrap is built, and " +
-		"its value, a credo_test.ownWrap, has Shutdown: a view's owner exists before the view's value; give the " +
-		"owner as a value, with ProvideValue or Manage, or have the constructor of credo_test.ownWrap take the " +
-		"owner's binding, so that the owner exists first, or drop credo.View() from credo_test.ownWrap, so that " +
-		"it owns the resource"
-	t.Run("in the start walk", func(t *testing.T) {
-		for _, owner := range []string{"no owner", "a Provide owner built after it"} {
-			t.Run(owner, func(t *testing.T) {
-				j := &journal{}
-				r := newOwnRes(j, "pool")
-				app := mustNew(t)
-				app.Provide(func(ownWrap) *ownUser { return &ownUser{j: j} })
-				app.Provide(func() ownWrap { return ownWrap{r} }, credo.View())
-				if owner != "no owner" {
-					app.Provide(func() *ownRes { return r })
-				}
-				ownStartFailure(t, app.Start(t.Context()), "*credo_test.ownUser", want)
-				ownEvents(t, j)
-			})
-		}
-	})
-	t.Run("at a Resolve after the start", func(t *testing.T) {
-		j := &journal{}
-		r := newOwnRes(j, "pool")
-		app := testutil.NewApp(t, testutil.WithWiring(func(app *credo.App) {
-			app.Provide(func() ownWrap { return ownWrap{r} }, credo.View())
-		}))
-		testutil.Start(t, app)
-		if _, err := app.Resolve[ownWrap](); err == nil || err.Error() != want {
-			t.Fatalf("Resolve() = %v\nwant %q", err, want)
-		}
-		ownEvents(t, j)
-	})
-	t.Run("owner replaced", func(t *testing.T) {
-		r := newOwnRes(&journal{}, "pool")
-		app := testutil.NewApp(t,
-			testutil.WithWiring(func(app *credo.App) {
-				app.ProvideValue(r)
-				app.Provide(func() ownWrap { return ownWrap{r} }, credo.View())
-			}),
-			testutil.WithOverride[*ownRes](newOwnRes(&journal{}, "fake")),
-		)
-		testutil.Start(t, app)
-		const want = "di: constructing credo_test.ownWrap: credo.View() declares credo_test.ownWrap a view of a " +
-			"resource another registration owns, but its owner, the ProvideValue binding of *credo_test.ownRes, " +
-			"was replaced with credo.Override(), and a replaced value is not the App's; override " +
-			"credo_test.ownWrap too, so that it holds the replacing value, or have the constructor of " +
-			"credo_test.ownWrap take the *credo_test.ownRes, so that it follows the override"
-		if _, err := app.Resolve[ownWrap](); err == nil || err.Error() != want {
-			t.Fatalf("Resolve() = %v\nwant %q", err, want)
-		}
-	})
-}
-
-// TestOwnership_OwnerAfterItsView: a value a constructor builds that claims
-// a resource a view already holds, while no registration owns it, fails its
-// build — a Provide binding, a worker constructor's value, a Manage
-// constructor's value — whichever was registered first, since the view
-// bound with ProvideValue exists before anything is built; each names the
-// remedies that fit it. Nothing is started, and the drain releases the
-// refused value, which no other registration owns.
-func TestOwnership_OwnerAfterItsView(t *testing.T) {
-	const view = "the ProvideValue binding of credo_test.ownIndex, a view, already holds, and a view's owner " +
-		"exists before the view's value; "
-	for _, tc := range []struct {
-		name     string
-		register func(app *credo.App, r *ownRes)
-		entry    string
-		want     string
-	}{
-		{"a Provide owner", func(app *credo.App, r *ownRes) {
-			app.Provide(func() *ownRes { return r })
-		}, "*credo_test.ownRes", "the Provide binding of *credo_test.ownRes claims the resource that " + view +
-			"bind the *credo_test.ownRes with ProvideValue, or build credo_test.ownIndex with a constructor that " +
-			"takes the *credo_test.ownRes, with credo.View(), in place of ProvideValue, so that the owner exists " +
-			"first"},
-		{"a worker constructor's value", func(app *credo.App, r *ownRes) {
-			app.Workers().Continuous("relay", func() *ownEmbedder { return &ownEmbedder{r} })
-		}, "worker-value:relay", `the value Workers.Continuous("relay") builds, a *credo_test.ownEmbedder, claims ` +
-			"the resource that " + view + "bind the *credo_test.ownEmbedder in place of the worker's constructor " +
-			"— with ProvideValue, or with Provide and build credo_test.ownIndex with a constructor that takes the " +
-			"*credo_test.ownEmbedder, with credo.View(), in place of ProvideValue — and register the worker by its " +
-			"run function, the method expression (*credo_test.ownEmbedder).Run, so that the owner exists first"},
-		{"a Manage constructor's value", func(app *credo.App, r *ownRes) {
-			app.Manage(func() *ownRes { return r }, credo.ComponentName("pool"))
-		}, "pool", "the value the constructor handed to Manage(pool) builds, a *credo_test.ownRes, claims the " +
-			"resource that " + view + "hand the *credo_test.ownRes to Manage as a value, or bind it in place of the " +
-			"Manage call — with ProvideValue, or with Provide and build credo_test.ownIndex with a constructor that " +
-			"takes the *credo_test.ownRes, with credo.View(), in place of ProvideValue — so that the owner exists " +
-			"first"},
-	} {
-		for _, order := range []string{"view first", "owner first"} {
-			t.Run(tc.name+", "+order, func(t *testing.T) {
-				j := &journal{}
-				r := newOwnRes(j, "pool")
-				app := mustNew(t)
-				if order == "owner first" {
-					tc.register(app, r)
-				}
-				app.ProvideValue(ownIndex{r}, credo.View())
-				if order == "view first" {
-					tc.register(app, r)
-				}
-				ownStartFailure(t, app.Start(t.Context()), tc.entry, tc.want)
-				ownEvents(t, j, "stop:pool")
-			})
-		}
-	}
-}
 
 // TestOwnership_OwnerAfterAHolder: a value a constructor builds that claims
 // a resource a plain holder already holds, while no registration owns it,
@@ -884,55 +753,13 @@ func TestOwnership_OwnerAfterAHolder(t *testing.T) {
 	})
 }
 
-// TestOwnership_ViewStartsAfterItsOwner: a consumer of a view registered
-// before both — a view bound with ProvideValue before its owner handed in,
-// or a view a constructor builds from the owner's binding, before the owner
-// or after it — starts after the owner and stops before it, and /ready
-// shows the owner's one entry.
-func TestOwnership_ViewStartsAfterItsOwner(t *testing.T) {
-	t.Run("a ProvideValue view before its owner handed in", func(t *testing.T) {
-		j := &journal{}
-		r := newOwnRes(j, "pool")
-		ready := ownServe(t, func(app *credo.App) {
-			app.Provide(func(ownWrap) *ownUser { return &ownUser{j: j} })
-			app.ProvideValue(ownWrap{r}, credo.View())
-			app.ProvideValue(r, credo.ComponentName("pool"))
-		})
-		if !slices.Equal(ready, []string{"pool"}) {
-			t.Errorf("/ready entries = %q, want the owner's one entry", ready)
-		}
-		ownEvents(t, j, "start:pool", "start:user", "stop:user", "stop:pool")
-	})
-	for _, order := range ownOrders {
-		t.Run("a Provide view built from a Provide owner, "+order, func(t *testing.T) {
-			j := &journal{}
-			r := newOwnRes(j, "pool")
-			ready := ownServe(t, func(app *credo.App) {
-				app.Provide(func(ownWrap) *ownUser { return &ownUser{j: j} })
-				view := func() { app.Provide(func(r *ownRes) ownWrap { return ownWrap{r} }, credo.View()) }
-				if order == "view first" {
-					view()
-				}
-				app.Provide(func() *ownRes { return r }, credo.ComponentName("pool"))
-				if order == "owner first" {
-					view()
-				}
-			})
-			if !slices.Equal(ready, []string{"pool"}) {
-				t.Errorf("/ready entries = %q, want the owner's one entry", ready)
-			}
-			ownEvents(t, j, "start:pool", "start:user", "stop:user", "stop:pool")
-		})
-	}
-}
-
 // TestOwnership_HolderStartsAfterItsOwner: a plain holder — ownIndex, which
 // forwards the resource's identity, has no Shutdown and carries no option —
 // depends on the owner of its resource. A consumer of the holder that has
 // Start, registered before both, starts after the owner and stops before it,
 // with the holder and its owner both handed in, in either order, or the
 // holder built from the owner's binding while a constructor builds the owner
-// too; /ready shows the owner's one entry.
+// too, in either order; /ready shows the owner's one entry.
 func TestOwnership_HolderStartsAfterItsOwner(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -946,9 +773,13 @@ func TestOwnership_HolderStartsAfterItsOwner(t *testing.T) {
 			app.ProvideValue(r, credo.ComponentName("pool"))
 			app.ProvideValue(ownIndex{r})
 		}},
-		{"built from its owner's binding, both constructors", func(app *credo.App, r *ownRes) {
+		{"built from its owner's binding, both constructors, holder first", func(app *credo.App, r *ownRes) {
 			app.Provide(func(r *ownRes) ownIndex { return ownIndex{r} })
 			app.Provide(func() *ownRes { return r }, credo.ComponentName("pool"))
+		}},
+		{"built from its owner's binding, both constructors, owner first", func(app *credo.App, r *ownRes) {
+			app.Provide(func() *ownRes { return r }, credo.ComponentName("pool"))
+			app.Provide(func(r *ownRes) ownIndex { return ownIndex{r} })
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
