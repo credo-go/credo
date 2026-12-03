@@ -534,14 +534,23 @@ Gating is the default for a reason, and it has a cost under load; the [deploymen
 
 ### One database, several bindings
 
-A database's teardown follows the component rule of the [Dependency Injection Guide](dependency-injection.md#wrappers-and-resource-identity): values that share a resource identity are one resource. `*sqldb.DB` implements `credo.ResourceIdentifier` — `ResourceIdentity()` returns the `*DB` itself — and a wrapper that embeds it inherits that identity:
+A database's teardown follows the component rule of the [Dependency Injection Guide](dependency-injection.md#wrappers-and-resource-identity): values that share a resource identity are one resource. `*sqldb.DB` implements `credo.ResourceIdentifier` — `ResourceIdentity()` returns the `*DB` itself — and a wrapper that embeds it inherits that identity and its `Shutdown`:
 
-- A `*sqldb.DB` bound raw and a wrapper that embeds it are one database with one owner, the handle's binding; the wrapper is bound as a view, `app.ProvideValue(OrdersDB{db}, credo.View())` before the handle or after it, or `app.Provide(NewOrdersDB, credo.View())` with a `NewOrdersDB` that takes the `*sqldb.DB`, since a view's owner exists before the view. The database gets one ping, one readiness entry and one teardown, the handle's, after the consumers of both.
-- `credo.OptionalReadiness()` and the `credo.ComponentName` name belong on the handle's binding, and the entry and the teardown carry that name. A view with either panics at the call, and a wrapper bound beside the handle without `credo.View()` is refused — at the second `ProvideValue`, or at the start when a `Provide` constructor builds the wrapper — naming the owner and the remedies: declare the wrapper a view, or hold the handle in a named field.
-- Only a wrapper without state of its own to release, and without readiness of its own, may share the identity. A wrapper that releases state of its own, or overrides the `Ready` it embeds, holds the `*DB` in a named field and does not forward `ResourceIdentity`; it is then a resource of its own ([A wrapper with a lifecycle of its own](#a-wrapper-with-a-lifecycle-of-its-own)).
-- A named-field wrapper without such state forwards the identity with one method, `ResourceIdentity() any`. Credo never scans wrapper fields.
+- A wrapper that embeds the `*sqldb.DB`, bound alone, owns the database. Bound beside the handle, it claims the database a second time and is refused — at the second `ProvideValue`, or at the start when a `Provide` constructor builds the wrapper — naming the owner and the remedies: bind one of the two, or hold the handle in a named field.
+- A wrapper beside the handle without state of its own to release holds the `*DB` in a named field and forwards the identity with one method, `ResourceIdentity() any`, as `OrdersDB` below does. It is a plain holder: the database gets one ping, one readiness entry and one teardown, the handle's, after the consumers of both. It is handed in beside a handle handed in, or built by a constructor that takes the `*sqldb.DB`, since the owner exists before its holders. Credo never scans wrapper fields.
+- `credo.OptionalReadiness()` and the `credo.ComponentName` name belong on the handle's binding, and the entry and the teardown carry that name; a plain holder is not a component, and either option on it panics at the call.
+- A wrapper that releases state of its own, or has readiness of its own, holds the `*DB` in a named field and does not forward `ResourceIdentity`; it is then a resource of its own ([A wrapper with a lifecycle of its own](#a-wrapper-with-a-lifecycle-of-its-own)).
 
-Another interface view of the same database is an alias, never a second binding:
+```go
+type OrdersDB struct{ db *sqldb.DB }
+
+func (o *OrdersDB) ResourceIdentity() any { return o.db.ResourceIdentity() }
+
+app.ProvideValue(db, credo.ComponentName("orders")) // owns the database
+app.ProvideValue(&OrdersDB{db: db})                 // holds it: one ping, one entry, one teardown
+```
+
+An interface over the same database is an alias, never a second binding:
 
 ```go
 type StoreHealth interface {
@@ -640,7 +649,7 @@ The type is the qualifier: the constructor's signature names the database, the c
 
 The rest of the rule:
 
-- **An interface view is an alias.** `app.Alias[ReportingStore, AnalyticsDB]()` gives consumers an interface without a second binding to ping, report or shut down.
+- **An interface is an alias.** `app.Alias[ReportingStore, AnalyticsDB]()` gives consumers an interface without a second binding to ping, report or shut down.
 - **A constructor that needs the raw handle unwraps it** rather than binding it again: `&AuditRepo{db: db.DB}` inside `NewAuditRepo(db AnalyticsDB)`, or `db.Client()` for Bun.
 - **A generic repository is instantiated per wrapper.** Each instantiation is its own binding, with no name between them:
 
@@ -1004,7 +1013,7 @@ For multiple databases:
 
 1. create wrapper types such as `PrimaryDB` and `AnalyticsDB`
 2. bind each wrapper once, named with `credo.ComponentName`
-3. inject wrappers explicitly in constructors; reach other views through `Alias`, not a second binding
+3. inject wrappers explicitly in constructors; reach interfaces through `Alias`, not a second binding
 4. keep transaction boundaries local to a single database unless you have a very deliberate explicit strategy
 
 ---
