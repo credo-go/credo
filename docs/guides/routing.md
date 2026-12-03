@@ -276,7 +276,7 @@ The prefix may carry parameters. The mounted handler gets the path below the mat
 app.Mount("/t/{tenant}", tenantApp) // /t/acme/reports reaches tenantApp as /reports
 
 // in a mounted stdlib handler
-tenant := r.PathValue("tenant") // or credo.URLParam(r, "tenant")
+tenant := r.PathValue("tenant")
 
 // in a mounted Credo app
 tenant := c.Request().PathValue("tenant")

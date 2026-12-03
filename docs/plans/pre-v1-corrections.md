@@ -178,7 +178,7 @@ Progress is tracked by the boxes below.
   - **Check first:** where a key's name is printed or compared, so that the change of `accept` to `content_type` is listed as a break wherever it is seen.
   - **Tests:** the existing contract tests under the new name.
   - **Docs:** ADR-007, ADR-010, the middleware, router and Context specs, the middleware and routing guides, and the godoc in `errors.go`.
-- [ ] **B5. `credo.URLParam` is removed.**
+- [x] **B5. `credo.URLParam` is removed.**
   - **Problem:** `URLParam(r, name)` reads the request's route context, else `r.PathValue(name)`. No request an application's code receives carries a route context: the mount installs one for its own wrapper and both child-request builders replace it with nil before the mounted handler runs. In a mounted handler it is `r.PathValue(name)` under a second name, and in a stdlib handler inside an ordinary route it returns `""`.
   - **Fix:** the function is deleted. A mounted stdlib handler reads `r.PathValue(name)`.
   - **Break:** the identifier.

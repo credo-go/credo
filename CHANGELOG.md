@@ -33,6 +33,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 - `Context.Render` reports a `RenderMeta` value it drops because no `SuccessRenderer` is installed: one Warn record per route, in debug mode and outside it, naming the route and the remedies, `app.UseSuccessRenderer` or `Response.JSON`. The response is unchanged.
 - **store/sqldb:** `DB.Ready` pings and returns the errors it returned, without building a `store.Health` on every `/ready` request. `DB.Health` is unchanged.
+- **BREAKING: `credo.URLParam` is removed.** A mounted stdlib handler reads a parameter of the mount prefix with `r.PathValue(name)`, which is what the function returned there.
 - **BREAKING: `middleware.MetaAccept` is renamed `MetaContentType`.** The key restricts the request's `Content-Type`; `Accept` is the header that negotiates the response. The name the key prints is `content_type`, where it was `accept`. No alias stays.
 - **BREAKING (behavior): the default page size is 20 and the maximum 100.** `pagination.DefaultPerPage` and `MaxPerPage` were both 50: a request without `per_page` gets 20 records where it got 50, and a `per_page` between 51 and 100 is kept where it was cut to 50.
 - **BREAKING: a `pagination.Page[T]` has a JSON shape.** Its members are written and read as `records`, `total_count`, `page`, `per_page` and `total_pages`, where they were the Go field names. `Response.JSON(200, page)` writes a paginated body for an application without an envelope; `ToDataMeta` with `Render` stays the path of one with a `SuccessRenderer`.
