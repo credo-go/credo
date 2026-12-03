@@ -2,6 +2,7 @@ package di
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 )
 
@@ -19,8 +20,10 @@ func (c *Container) CallsStart(u *Unit) bool {
 // asks for readiness or runs a start step on, and every constructor handed to
 // Manage, which the walk builds. A dependency reached through bindings that
 // are not components counts as a direct one. The plan is taken from the
-// registry as it stands; callers take it after Finalize.
-func (c *Container) StartPlan(tier Tier) []*Unit {
+// registry as it stands; callers take it after Finalize. When some units
+// cannot be placed, because each depends on another of them, it returns them
+// as an [*UnplacedError] and the start fails, rather than skip their Start.
+func (c *Container) StartPlan(tier Tier) ([]*Unit, *UnplacedError) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -64,8 +67,11 @@ func (c *Container) StartPlan(tier Tier) []*Unit {
 		}
 	}
 
-	// Kahn, the earliest registered ready unit first. Validation rejects
-	// cycles, so every planned unit is placed.
+	// Kahn, the earliest registered ready unit first. Validation refuses a
+	// cycle of constructor parameters, and an owner a constructor builds after
+	// a holder of its resource is refused (ownerOrderErrorLocked), so no
+	// registration is known to leave a unit unplaced; a unit still waiting
+	// fails the start.
 	var ready, order []*Unit
 	for _, u := range plan {
 		if waiting[u] == 0 {
@@ -84,5 +90,28 @@ func (c *Container) StartPlan(tier Tier) []*Unit {
 			}
 		}
 	}
-	return order
+	if len(order) < len(plan) {
+		unplaced := slices.DeleteFunc(plan, func(u *Unit) bool { return waiting[u] == 0 })
+		return nil, &UnplacedError{Units: unplaced}
+	}
+	return order, nil
+}
+
+// UnplacedError reports the units a start plan cannot place: each depends on
+// another of them — through a constructor parameter, an edge a registration
+// added (AddEdge) or the owner of a resource it holds — so no order starts
+// any of them first.
+type UnplacedError struct {
+	// Units are the units the plan cannot place, in registration order.
+	Units []*Unit
+}
+
+// Error names the units and the remedy.
+func (e *UnplacedError) Error() string {
+	names := make([]string, len(e.Units))
+	for i, u := range e.Units {
+		names[i] = u.label()
+	}
+	return fmt.Sprintf("di: the start plan cannot place %s: each depends on another of them, so none of them "+
+		"can start first; remove one of the dependencies between them", joinAnd(names))
 }

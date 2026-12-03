@@ -82,6 +82,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Fixed
 
+- A start whose plan cannot place a component, because each of several depends on another of them, fails before the tier's first build with one entry that names them all. It skipped their `Start` and returned no error.
 - A field promoted from an unexported embedded struct is bound from a query or form and named in its violation, as `encoding/json` promotes it; a field promoted through an embedded pointer is named as well, where its violation had an empty field.
 - `App.Routes` on an App with host routes may be called while another goroutine prepares the App; it read the host list that preparation sorts.
 
