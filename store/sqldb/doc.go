@@ -77,13 +77,13 @@
 // # Resource Identity
 //
 // DB is a credo.ResourceIdentifier: ResourceIdentity returns the *DB pointer.
-// A wrapper type that embeds *DB inherits it, so the *DB and its wrappers are
-// one database with one owner: a wrapper bound beside the handle is bound with
-// credo.View(), and the App starts, asks and closes the database once,
-// through its owner, after the consumers of every binding. Only a wrapper
-// without state of its own to release may share the identity; one that
-// releases state of its own holds the *DB in a named field and does not
-// forward ResourceIdentity.
+// A wrapper type that embeds *DB inherits it and DB's Shutdown, so it claims
+// the database: bound alone it owns it, and bound beside the handle it is
+// refused. Beside the handle, a wrapper holds the *DB in a named field. One
+// without state of its own to release forwards ResourceIdentity, so the *DB
+// and the wrapper are one database with one owner, which the App starts,
+// asks and closes once, after the consumers of every binding; one that
+// releases state of its own does not forward it.
 //
 // # Query Builder Proxies
 //

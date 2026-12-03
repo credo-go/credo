@@ -12,7 +12,7 @@ The delivery plan is [docs/plans/pre-v1-corrections.md](docs/plans/pre-v1-correc
 
 - [x] Part A: additions, fixes and records that break nothing — `Request.QueryValues`; `validation.SliceLength` and `MapLength`; `sqldb.DB.Ready` pings directly; `examples/saas` on typed sections and modules; a refused preflight names `app.PreRouting`; a dropped `RenderMeta` is reported; decisions, design inputs and open design questions recorded; a testing guide; a test that every route declares who may call it; instructions for an application's coding agent (2026-12-03)
 - [x] Part B: breaking changes — `Page[T]` has a JSON shape; the default page size is 20 and the maximum 100; a worker constructor that returns a bound type fails `Finalize`; `MetaAccept` becomes `MetaContentType`; `credo.URLParam` removed; an `ApplyFilter` callback is one group and no proxy has `WhereOr` (2026-12-04)
-- [ ] Part C: resource ownership without views — a holder depends on its owner; an owner built after a holder exists is refused; `credo.View()` removed; the documents restated
+- [x] Part C: resource ownership without views — a holder depends on its owner; an owner built after a holder exists is refused; `credo.View()` removed; the documents restated (2026-12-04)
 
 ## Pre-v1 Surface Corrections
 
@@ -22,7 +22,7 @@ The delivery plan for this work was folded into [ADR-004](docs/adr/004-dependenc
 - [x] Part B: additions — `T` and `TPlural` warn in debug mode on a missing key; `New` records what the automatic load read; the framework `log` section; XML binding's written contract (2026-11-11)
 - [x] Part C: the root package — `*Route` the registration handle and `RouteInfo` the one read view; `BuildURL` returns a network-path reference; health checks in any order, as functions, with plain bools; `credo.State`; `ConfigExists` takes a section; `credo.PanicError`; `T` takes a `MessageKey`; `HTTPError` without JSON tags (2026-11-11)
 - [x] Part D: packages — a zero config field selects its default and the `Default*Config` functions are deleted; `validation.Violation`; `auth.Middleware(a, cfg...)` with a context-first `ErrorHandler`; `store` uses `fault.Kind` (2026-11-10)
-- [x] Part E: resource ownership — one registration owns a resource and the others are views (`credo.View()`); debug mode names a binding whose `Close` the App leaves open (2026-11-11)
+- [x] Part E: resource ownership — one registration owns a resource; debug mode names a binding whose `Close` the App leaves open (2026-11-11)
 - [x] The removal rule in [CONTRIBUTING](CONTRIBUTING.md#removing-an-api); why `Infra`, one registration option type, `WithRedirectTrailingSlash(bool)` and static serving in the root stay, in ADR-004, ADR-007 and ADR-017; a second call of a `Use*` feature names the remedy (2026-11-12)
 
 ## Pre-v1 Reshaping
@@ -785,7 +785,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [x] `Has[T]()` probe API — registration check without singleton construction (2026-09-05, DI minor)
 - [ ] `cache/` contracts (in-memory + Redis) — consider together with Redis store contracts (Phase 3.3c); demand-driven, no commitment yet
 - [ ] Fluent validation builder — the language prerequisite is met (generic methods, [golang/go#77273](https://github.com/golang/go/issues/77273), landed with the repo's Go 1.27 floor, 2026-06); still deferred by choice; the programmatic `Rule[T]` API remains the substrate
-- [x] A `WithDebug` warning naming a binding whose `Close` the App leaves open — its type shows a `Close` shape, it claims nothing, is not a view and no registration owns its resource — logged when shutdown begins (2026-11-11) — [Container Spec](docs/specs/container.md)
+- [x] A `WithDebug` warning naming a binding whose `Close` the App leaves open — its type shows a `Close` shape, it claims nothing and no registration owns its resource — logged when shutdown begins (2026-11-11) — [Container Spec](docs/specs/container.md)
 - [ ] A per-module tracer or meter override, should the observability release add such fields to `credo.Infra` — [ADR-004](docs/adr/004-dependency-injection-and-infra.md)
 - [ ] `connection_id` in an access record written to a dedicated access logger: `AccessLogConfig.Attrs` can add it, and what is missing is a way for a connection's identifier to reach the `Exchange`; `request_id` links the access record and the WebSocket connection logs meanwhile — [ADR-019](docs/adr/019-websocket-integration-and-drain.md)
 - [ ] A live section that may be absent, so that a reload can remove or add the framework `log` section; today a removal aborts the reload and an addition is reported as needing a restart — [ADR-005](docs/adr/005-configuration-architecture.md#the-default-logger-is-configured-the-log-section)

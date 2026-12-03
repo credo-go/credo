@@ -183,16 +183,16 @@ The binding may also be a constructor (`app.Provide(openDB)`), which the start w
 
 #### One resource, one entry
 
-`*sqldb.DB` implements `credo.ResourceIdentifier`; its `ResourceIdentity` returns the `*DB`. A wrapper that embeds `*sqldb.DB` inherits it, so the wrapper and the handle are one resource, and two wrappers over one handle are one resource too ([container spec](container.md#resource-identity-and-teardown)). The resource has one owner, the first registration that claims it ([container spec](container.md#one-owner-per-resource)), and a raw handle and a wrapper bound together give one ping (the start-once-per-resource rule), one readiness entry and one teardown, the owner's, after the consumers of both. The wrapper is bound as a view, with `credo.View()`: a `ProvideValue` wrapper before a handle handed in or after it, and a wrapper a constructor builds from the handle's binding, since a view's owner exists before the view ([container spec](container.md#one-owner-per-resource)).
+`*sqldb.DB` implements `credo.ResourceIdentifier`; its `ResourceIdentity` returns the `*DB`. A wrapper that embeds `*sqldb.DB` inherits it, so the wrapper and the handle are one resource, and two wrappers over one handle are one resource too ([container spec](container.md#resource-identity-and-teardown)). The resource has one owner, the first registration that claims it ([container spec](container.md#one-owner-per-resource)), and the registrations that hold it give one ping (the start-once-per-resource rule), one readiness entry and one teardown, the owner's, after the consumers of all of them. A wrapper that embeds the handle is bound alone, and owns the database. Beside the handle's binding, a wrapper holds the `*sqldb.DB` in a named field: a resource of its own, built by a constructor that takes the handle and ordered after it; or, when it releases no state of its own, a plain holder of the handle's resource that forwards the handle's identity with a `ResourceIdentity` method and has no `Shutdown`, handed in beside a handle handed in or built from the handle's binding, since the owner exists before its holders ([container spec](container.md#one-owner-per-resource)).
 
 - The one readiness entry is the owner's, whose `Ready` is asked; `credo.OptionalReadiness()` and `credo.ComponentName` on the owner shape it, and the entry and the teardown carry the owner's name, else its type name.
-- A view takes neither option and panics at the call with one. A wrapper bound beside the handle without `credo.View()` claims the resource and is refused — at the registration for a value handed in (`ProvideValue`, `Manage`), at the start for a value a constructor builds — naming the owner and the remedies: declare it a view, or hold the handle in a named field.
+- A plain holder is not a component, so it takes neither option and panics at the call with one. A wrapper that embeds the handle, bound beside it, claims the resource and is refused — at the registration for a value handed in (`ProvideValue`, `Manage`), at the start for a value a constructor builds — naming the owner and the remedies: bind one of the two, or hold the handle in a named field.
 - A wrapper with readiness of its own, one that overrides the `Ready` it embeds, holds the handle in a named field, so that it is a resource of its own.
 - A value a constructor builds that is not a binding — a worker's, or one from a constructor handed to `Manage` — and that embeds the handle fails the start; such a value holds the handle in a named field ([container spec](container.md#one-owner-per-resource)).
 
 #### Naming and several databases
 
-`credo.ComponentName(name)` on `Provide` or `ProvideValue` names the binding's component in `/ready`, in a `*credo.LifecycleError` and in the lifecycle's records; a duplicate name panics at the call, and a view takes none, since the name is the owner's. The default name is the binding's type, such as `*sqldb.DB`. Each database beyond a default `*sqldb.DB` is a wrapper type, bound once:
+`credo.ComponentName(name)` on `Provide` or `ProvideValue` names the binding's component in `/ready`, in a `*credo.LifecycleError` and in the lifecycle's records; a duplicate name panics at the call, and a plain holder takes none, since the name is the owner's. The default name is the binding's type, such as `*sqldb.DB`. Each database beyond a default `*sqldb.DB` is a wrapper type, bound once:
 
 ```go
 type PrimaryDB struct{ *sqldb.DB }
@@ -205,7 +205,7 @@ func NewReportRepo(db AnalyticsDB) *ReportRepo { return &ReportRepo{db: db.DB} }
 ```
 
 - The constructor's signature names the database; the compiler and `Finalize` check the choice, and the graph orders each database's start and stop by its consumers. Each `*sqldb.DB` owns its transaction scope, so the transactions of two databases never meet.
-- An interface view is `app.Alias[I, T]()`, never a second binding.
+- An interface over a database is `app.Alias[I, T]()`, never a second binding.
 - A constructor that needs the raw handle unwraps it (`db.DB`, or `db.Client()` for Bun) instead of binding it again.
 - A generic repository is instantiated per wrapper: `NewOutboxRepo[PrimaryDB]` and `NewOutboxRepo[AnalyticsDB]` are two bindings.
 - A wrapper may also be bound through a constructor that returns it (`func NewPrimaryDB(cfg PrimaryConfig) (PrimaryDB, error)`); the start walk builds it.

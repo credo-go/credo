@@ -259,7 +259,7 @@ What is given up is one shape: the methods of a handle that has a lifecycle, pro
     - *The remedies of a second claim are complete in themselves.* A wrapper beside the handle: bind one of the two, or hold the handle in a named field and build the wrapper with a constructor that takes the handle. An interface the owner's type implements: `app.Alias`. An interface beside an interface that owns the value and does not contain it: bind the concrete type, and each interface with `app.Alias`. Every message that gives the named-field remedy says how the wrapper is then ordered: by the constructor's parameter, or by an identity it forwards.
     - *The `Close` record's remedies* are `credo.CloseOnShutdown()` and `credo.Borrowed()`; whether it also names giving two registrations one identity is settled with the message texts.
   - **Tests:** each test of a view is rewritten into the shape that replaces it, from the table above; each refusal asserts its remedy — a wrapper beside its handle, the handle derived from a wrapper that owns it, a second interface over one value, an adapter constructor that returns the handle as an interface; the `sqldb` component tests, in their own module.
-- [ ] **C4. The documents describe the rule without views.**
+- [x] **C4. The documents describe the rule without views.**
   - **Fix:**
     - ADR-024: the section restated; the view marker added to the rejected alternatives with the shape it gave up; the alternatives that argued about views reworded; the consequence.
     - ADR-004, the container, lifecycle and store specs, the dependency-injection and data-access guides, and the godoc of `store`, `store/sqldb` and `sqldb.DB`.
