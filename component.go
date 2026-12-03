@@ -82,11 +82,14 @@ type IngressComponent interface {
 // claims the same resource panics, or fails its build when a constructor
 // makes it, unless it is a view ([View], or an [App.Alias]); one that claims
 // nothing, such as a second binding of a value with Close beside the one
-// that carries [CloseOnShutdown], is a plain holder. Without the method a
-// comparable value — a pointer, or a struct over one — is its own identity.
-// A value that releases state of its own must not share an identity: a
-// wrapper that does holds the handle in a named field instead of embedding
-// it.
+// that carries [CloseOnShutdown], is a plain holder. A view and a plain
+// holder depend on the owner: a consumer of either starts after the owner
+// and stops before it, and one in the internal tier depends on the ingress
+// tier when an ingress registration owns the resource, as if it used the
+// owner. Without the method a comparable value — a pointer, or a struct over
+// one — is its own identity. A value that releases state of its own must not
+// share an identity: a wrapper that does holds the handle in a named field
+// instead of embedding it.
 type ResourceIdentifier interface {
 	ResourceIdentity() any
 }
