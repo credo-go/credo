@@ -15,8 +15,8 @@ type ReadinessEntry struct {
 
 // ReadinessEntries returns one entry per built unit whose type shows Ready
 // and on whose value the App calls it (RunsCapabilities), in registration
-// order. Those are owners alone: a view and a holder that claims nothing
-// beside an owner plan no entry, so a resource that several registrations
+// order. Those are owners alone: a holder that claims nothing beside an
+// owner plans no entry, so a resource that several registrations
 // hold has the one entry of its owner.
 func (c *Container) ReadinessEntries() []ReadinessEntry {
 	c.mu.RLock()

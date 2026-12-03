@@ -3,7 +3,7 @@ package di
 // UnclosedBinding is a binding whose value has a Close the App does not
 // call: its type shows one of the three Close shapes, it claims nothing — no
 // Shutdown on its value, no credo.CloseOnShutdown(), no credo.Borrowed() —
-// it is not a view, and no registration owns its resource.
+// and no registration owns its resource.
 type UnclosedBinding struct {
 	// Name is the binding's unit name: its type as the lifecycle prints it.
 	Name string
@@ -30,7 +30,7 @@ func (c *Container) UnclosedBindings() []UnclosedBinding {
 	defer c.mu.RUnlock()
 	var unclosed []UnclosedBinding
 	for _, u := range c.units {
-		if u.managed || u.view {
+		if u.managed {
 			continue
 		}
 		shape := closeShape(u.t)

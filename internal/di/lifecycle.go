@@ -33,11 +33,7 @@ type shutdowner interface {
 //   - a worker's constructor, or a constructor handed to Manage, whose
 //     result type is the type of a binding or of an alias: the constructor
 //     never becomes a binding, so it would build a second value of that type
-//     beside the binding's;
-//   - a view bound with ProvideValue whose value has Shutdown and whose
-//     resource no value handed in owns: a view's owner exists before the
-//     view's value, and only a value handed in exists before anything is
-//     built.
+//     beside the binding's.
 //
 // Aliases and BindMany collections are not checked again here: Alias and
 // BindMany reject a binding whose types do not fit when it is made, and no
@@ -196,19 +192,6 @@ func (c *Container) validate() error {
 				"depends on", p[0].head(), dep, formatPath(p), p[0].head(), remedy, dep)})
 	}
 
-	// A view's owner exists before the view's value.
-	for _, u := range c.units {
-		if !u.view || !u.valueBinding || u.key == nil || c.owners[u.key] != nil {
-			continue
-		}
-		if v := c.valueOf(u); v != nil {
-			if _, ok := v.(shutdowner); ok {
-				findings = append(findings, finding{u.index, fmt.Errorf("di: %w", c.unownedViewError(u, v, u.key,
-					false))})
-			}
-		}
-	}
-
 	slices.SortStableFunc(findings, func(a, b finding) int { return cmp.Compare(a.at, b.at) })
 	// A constructor that takes one type twice finds its problem twice.
 	errs := make([]error, 0, len(findings))
@@ -271,8 +254,8 @@ func (c *Container) depUnitsLocked(u *Unit) []*Unit {
 // heldResourceOwnerLocked returns the owner of the resource u holds when u
 // holds a resource it does not own: a holder that claims nothing — no
 // Shutdown on its value, neither credo.CloseOnShutdown() nor
-// credo.Borrowed() — or a view, beside the registration that claims the
-// resource. It returns nil when u's value is not known yet or carries no
+// credo.Borrowed() — beside the registration that claims the resource. It
+// returns nil when u's value is not known yet or carries no
 // resource identity, when no registration owns the resource yet, and when u
 // is the owner. A unit that holds a resource it does not own depends on the
 // owner, as an alias resolves to its target: a consumer of it starts after

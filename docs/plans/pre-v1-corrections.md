@@ -245,7 +245,7 @@ What is given up is one shape: the methods of a handle that has a lifecycle, pro
   - **Decided:** *refused, not documented.* ADR-024 refuses wherever an order would otherwise be lost without a word. Rejected: accepting it without the edge and documenting when the edge exists.
   - **Break:** a holder handed in beside a constructor that builds its owner — a wrapper around a client handed in while a constructor with `credo.CloseOnShutdown()` builds the client — fails the start.
   - **Tests:** the refusal and its text; a holder and an owner both handed in, in either order; a holder built from the owner's binding; a worker constructor's value.
-- [ ] **C3. `credo.View()` is removed.**
+- [x] **C3. `credo.View()` is removed.**
   - **Fix:** what goes:
     - the option, and its mention in the godoc of `Borrowed`, `ComponentName` and `ResourceIdentifier` and in the panic that lists the options a call accepts;
     - the rule that a view takes none of `Ingress`, `ComponentName`, `OptionalReadiness`, `CloseOnShutdown` and `Borrowed`, with its panic and the clause of the second-claim message that names it;
