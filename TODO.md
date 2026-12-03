@@ -6,6 +6,14 @@
 
 ---
 
+## Pre-v1 Corrections
+
+The delivery plan is [docs/plans/pre-v1-corrections.md](docs/plans/pre-v1-corrections.md), whose boxes track each item; everything lands on `main` under `[Unreleased]` and cuts no release. These boxes track the parts.
+
+- [ ] Part A: additions, fixes and records that break nothing — `Request.QueryValues`; `validation.SliceLength` and `MapLength`; `sqldb.DB.Ready` pings directly; `examples/saas` on typed sections and modules; a refused preflight names `app.PreRouting`; a dropped `RenderMeta` is reported; decisions, design inputs and open design questions recorded; a testing guide; a test that every route declares who may call it; instructions for an application's coding agent
+- [ ] Part B: breaking changes — `Page[T]` has a JSON shape; the default page size is 20 and the maximum 100; a worker constructor that returns a bound type fails `Finalize`; `MetaAccept` becomes `MetaContentType`; `credo.URLParam` removed; an `ApplyFilter` callback is one group and no proxy has `WhereOr`
+- [ ] Part C: resource ownership without views — a holder depends on its owner; an owner built after a holder exists is refused; `credo.View()` removed; the documents restated
+
 ## Pre-v1 Surface Corrections
 
 The delivery plan for this work was folded into [ADR-004](docs/adr/004-dependency-injection-and-infra.md), [ADR-005](docs/adr/005-configuration-architecture.md), [ADR-007](docs/adr/007-router-and-routing.md), [ADR-008](docs/adr/008-context-design.md), [ADR-009](docs/adr/009-handler-and-error-handling.md), [ADR-010](docs/adr/010-middleware-architecture.md), [ADR-011](docs/adr/011-validation-strategy.md), [ADR-012](docs/adr/012-authentication-and-authorization.md), [ADR-013](docs/adr/013-internationalization.md), [ADR-014](docs/adr/014-observability.md), [ADR-015](docs/adr/015-data-access.md), [ADR-016](docs/adr/016-health-checks.md), [ADR-017](docs/adr/017-static-file-serving.md), [ADR-022](docs/adr/022-bootstrap-and-di-ownership.md), [ADR-023](docs/adr/023-worker-system.md) and [ADR-024](docs/adr/024-lifecycle-components.md), their specs, [CONTRIBUTING](CONTRIBUTING.md#removing-an-api) and the [migration guide](docs/guides/pre-v1-migration.md) and deleted on 2026-11-12; on `main` under `[Unreleased]`. These boxes are the only progress tracker.
