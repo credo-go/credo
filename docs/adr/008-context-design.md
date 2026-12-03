@@ -73,6 +73,8 @@ Unknown members are **ignored by default** and **rejected under an app-wide opt-
 
 `c.Logger()` returns a request-scoped `*slog.Logger`. The request ID feature (`app.UseRequestID`) and `c.AddLogAttrs` enrich it. Fallback chain: request logger → app logger (from `WithLogger`, else the `log` section) → the framework default logger (a text handler on stderr).
 
+`Context.HasRequestLogger` is exported. It is the signal of the `request_id` sourcing rule that the access log and recovery share ([observability contract](../specs/http-features.md#observability-contract)): an emitter adds `request_id` itself only when the logger it writes to does not carry it already. An emitter outside the framework — an observer that writes its own record, an application's audit log — can follow the rule only if it can read the signal. Rejected: unexporting it because one framework file calls it. The callers inside the framework do not count the emitters outside it, and without the method such an emitter writes the attribute twice or not at all.
+
 ### Request Context Access
 
 `credo.Context` deliberately does **not** implement `context.Context`. Its head moves as scopes open and return ([below](#one-context-head-and-typed-keys)), so a `*Context` held as a `context.Context` — handed to a goroutine or stored — would not be one fixed context, and a `*Context` is not safe for concurrent use. `c.Context()` returns the head as it stands: a fixed node, whose values do not change after it is handed out.

@@ -313,6 +313,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [x] Form URL-encoded decoder
 - [x] Multipart form decoder (including `*multipart.FileHeader` and `[]*multipart.FileHeader` binding)
 - [x] Tests
+- [ ] **Absent and `null` body members** (design question): a body member that is absent and one that is `null` decode to the same zero value or nil pointer, so a partial update cannot tell "leave it" from "clear it". Decide whether Credo offers a type that keeps the difference.
 
 **App Lifecycle State Machine** — [`docs/specs/lifecycle.md`](docs/specs/lifecycle.md)
 
@@ -454,6 +455,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
   - [x] Multi-replica production contract: one-shot pre-deploy job first, `OnStart` for dev/single-replica convenience, expand-contract and replay-safe/idempotent retry guidance
   - [x] `.tx.up.sql` commit-error → unapplied-marker correctness: fixed upstream in Bun v1.3.0 ([Bun #1389](https://github.com/uptrace/bun/issues/1389)), pinned by a conformance test on SQLite and PostgreSQL
 - [x] Tests (`migrate_test.go` + `InTx` cases in `integration_test.go`)
+- [ ] **A retrying transaction** (design question): `ErrDeadlock` and `ErrSerialization` tell a caller that a transaction may be run again, and nothing runs it again. Decide whether `sqldb` offers a retrying form of `InTx`, with its attempt limit and a delay between attempts, for the outermost transaction only.
 
 ### 3.4 Health Checks (root package)
 
@@ -486,12 +488,15 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 > ⚠️ **v0.1.0 reframe.** Logging (slog) is real and featured; tracing (OTel) ships as _experimental_; a stable Prometheus metrics adapter is optional. Do **not** rush the full OTel wrapper before v1. **2026-06-11:** the speculative root-package `MeterProvider`/`TracerProvider` interfaces and `Infra.Metrics`/`Infra.Tracer` fields were removed (see §2.2 note). This phase starts from a clean slate: design the metrics/tracing carriers from real OTel/Prometheus adapters, aligned with the v1 / Go 1.27 window.
 >
 > **Design inputs from the GoFr v1.56–v1.59 review (2026-08-24):** (1) when tracing is _not configured_, install a `NeverSample()` TracerProvider so the unconfigured hot path costs ~nothing — GoFr retrofitted this for a 528 B → 144 B/req win; design it in from the start. (2) Offer OTLP _push_ metrics export alongside the Prometheus pull endpoint (serverless/scale-to-zero misses scrape intervals; one MeterProvider with two readers, no double counting, pull stays the default). (3) Choose histogram bucket boundaries per metric's native unit — GoFr's µs-scale datasource latencies all landed in `+Inf` under default buckets. (4) One span per request, named `<METHOD> <route-template>` per OTel HTTP semconv.
+>
+> **Design inputs recorded 2026-12-03**, each an input to this release's design and not a decision: (1) a span records an error's type and its classified code, never its message — a message can quote client input, and a trace is exported where a log record is not; the log record keeps the whole error. (2) The statement text of a database span carries no literal value; each is written as a placeholder. (3) A test plants marker values in every traced path — a route parameter, a query value, a bound body, a statement argument, an outbound URL's query — and fails when an exported span contains one; it is the first user of the planned `NewTraceExporter`. (4) No span for a health probe; a scheduled worker gets a span per run, and a continuous worker gets none for its lifetime, since a span that ends at shutdown is exported once, too late to be read. (5) The exporter is a component: an unreachable collector is logged and never delays a request, and the last flush is bounded by the shutdown deadline.
 
 - [ ] Structured logging setup (slog handlers)
 - [ ] OpenTelemetry trace provider wiring
 - [ ] Prometheus metrics registry
 - [ ] `middleware/metrics.go` — request latency histograms
 - [ ] `middleware/tracer.go` — trace ID injection/propagation
+- [ ] **`Exchange` against OpenTelemetry's HTTP server conventions** (design question): the conventions read the scheme, the host, the protocol version, and request and response headers, and `Exchange` carries none of them. Decide what the record gains before v1 freezes it.
 - [ ] Auto-wired on `app.New()` with zero-config defaults
 - [ ] No-op defaults, sampling config, and cost guardrails from day one
 - [ ] Tests
@@ -539,6 +544,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [x] `LogBuffer` — injectable slog capture: `Handler()`, `Entries()`, `Reset()`, `AssertHas(tb, LogEntry)` (string levels, subset attribute matching, JSON-normalized numbers)
 - [x] Tests + testable examples (`app_test.go`, `internal_test.go`, `example_test.go`; 95.5% coverage)
 - [ ] `NewTraceExporter` — trace span capture and assertion (depends on Phase 3.5)
+- [ ] **A test database** (design question): a pool of one connection inside a transaction that never commits, so requests served in the test's process see the test's rows and nothing outlives the test.
 
 ---
 
@@ -551,6 +557,8 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 > A typed in-process event API is pubsub's channel backend plus generics sugar, not a second eventing system.
 >
 > **Design inputs from the GoFr v1.56–v1.59 review (2026-08-24):** (1) a panicking subscriber handler must leave the message _uncommitted_ so it is redelivered — GoFr's recovery path swallowed the panic and acked, silently losing messages (v1.56.6). (2) A failing handler must engage backoff, not tight-loop on consecutive failures (v1.58.0). (3) Consumer spans must be _children_ of the producer's trace (context propagated through message headers), with a span link kept for fan-out semantics (v1.56.2). (4) Backend adapters need explicit answers for: buffer-full backoff (no busy-spin), cancellable subscription goroutines that `Close` actually waits for, and reconnect/resubscribe that preserves consumer identity (GoFr's Redis Streams shipped all three bugs, v1.56.1).
+>
+> **Design inputs recorded 2026-12-03**, each an input to this release's design and not a decision: (1) the message envelope carries the trace context and the request values the application declares, so a consumer's records and spans join the producer's. (2) A message's type name is given explicitly and never derived from a Go type's package path, where moving the type would leave the queued messages unreadable. (3) A publish held in memory until the transaction commits is lost when the process exits between the commit and the publish; where such a helper is offered it is named as not durable, and the outbox stays the durable form. (4) A message of an unknown type, or one whose payload does not decode, fails for good and is not redelivered.
 
 - [ ] Copy Publisher/Subscriber interfaces, Message type
 - [ ] Go channel in-process implementation
@@ -656,6 +664,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [ ] Request/response metrics — duration histogram, status counter (depends on Phase 3.5)
 - [ ] Circuit breaker — deferred (keep the core lean; revisit on demand)
 - [x] Tests _(33 tests + 32 subtests across 4 files: retry/backoff/replay, level mapping + redaction, W3C parse/derive table, chain-order integration)_
+- [ ] **A test transport** (design question): a transport that answers the requests a test declares and fails any other, so a test cannot reach a real host by accident.
 
 ### 4.9 Admin Server & Debug Endpoints (root package)
 
@@ -688,6 +697,8 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 ### 5.1 CLI Tool (`cmd/credo/`)
 
 > `credo new` is the priority — it delivers the "Clean Architecture as default via CLI scaffolding" promise (philosophy #2). `make:*` generators are secondary.
+>
+> **Design input recorded 2026-12-03**, an input to the CLI's design and not a decision: a listing command takes `--json`, writes its data to stdout and its messages to stderr, and writes `[]` for an empty listing.
 
 - [ ] `credo new <project>` — scaffold Clean Architecture project (priority)
 - [ ] `credo make:controller <name>` (secondary; generates a `credo.Module` whose `Handlers` registers the controller's routes on a group)

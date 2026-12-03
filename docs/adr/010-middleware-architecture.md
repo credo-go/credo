@@ -100,6 +100,8 @@ Why not middleware: these features need to see the final response, the original 
 
 Timeout, CORS, CSRF, Secure, Rewrite, ContractGuard and rate limiting (`ratelimit.Middleware`) are user middleware because their route/group scope and their order relative to application policy are useful.
 
+`ContractGuard` stays among them. Rejected: deleting it and leaving each contract to a check inside its handler. Its contracts are declared on the route as meta, where route introspection (`app.Routes()`) and the routed tier read them; a check inside a handler is visible to neither.
+
 ### Built-in HTTP Feature Configuration Criterion
 
 The default activation policy determines the public configuration path for selectable built-in HTTP features:
@@ -122,6 +124,8 @@ Custom renderer installation is optional even though core error rendering always
 Access logging is explicit (`app.UseAccessLog(cfg...)`) and observes the final response outside recovery and centralized error rendering, so it is the one authoritative access record. `AccessLogConfig.Logger` selects a dedicated sink without giving up that boundary; the logger is not derived from `c.Logger()`, so arbitrary request-scoped enrichment is not inherited, while `request_id` is restored explicitly and exactly once.
 
 Filtering is split by observation phase, because each phase knows different things. The `Skipper` runs before routing and sees request data only, which suits blanket path/header skips (metrics scrape, static assets). The `MetaAccessLog` route meta is read once the route is known, so a route or a whole group is silenced declaratively, and a route-level value overrides its group's. `MinLevel` and `ResultFilter` run after the final response; the filter reads the `*Exchange` ([Observers of the final response](#observers-of-the-final-response)), with its status, duration and bytes, its route and request metadata, and the request's values.
+
+`AccessLogConfig.Skipper` stays beside the later filters. Rejected: deleting it. Each feature that chooses its requests — the access log, compression, decompression — has a `Skipper` that decides on the request before routing, and a panic in one becoming a 500 is the executor's contract for every feature selector ([callback and finalization failures](../specs/http-features.md#callback-and-finalization-failures)). `ResultFilter` is a different seam: it runs after the response, and its panic skips one record.
 
 Status drives the record's level (`1xx/2xx/3xx → Info`, `4xx → Warn`, `5xx+ → Error`); `MinLevel` controls admission and never rewrites that level, and `ResultFilter` cannot restore a record the threshold rejected. The default is Info, so an installed access log preserves every status class and keeps the traffic/latency denominator while request metrics remain deferred; high-volume applications opt into Warn or Error. The [observability contract](../specs/http-features.md#observability-contract) defines the exact order, the record and its measurements.
 
