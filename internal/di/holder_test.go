@@ -46,7 +46,7 @@ func failedTeardowns(t *testing.T, err error) []string {
 func buildAll(t *testing.T, c *di.Container) error {
 	t.Helper()
 	for _, tier := range []di.Tier{di.TierInternal, di.TierIngress} {
-		for _, u := range c.StartPlan(tier) {
+		for _, u := range startPlan(t, c, tier) {
 			if _, err := c.BuildUnit(u); err != nil {
 				return err
 			}
@@ -496,7 +496,7 @@ func TestOwner_ViewDependsOnItsOwner(t *testing.T) {
 	}
 	c.MustProvideValue[*holderRes](res)
 	seal(t, c)
-	plan := c.StartPlan(di.TierInternal)
+	plan := startPlan(t, c, di.TierInternal)
 	if len(plan) != 2 || plan[0].Name() != "*di_test.holderRes" || plan[1].Name() != "user" {
 		names := make([]string, len(plan))
 		for i, u := range plan {
@@ -564,7 +564,7 @@ func TestOwner_HolderDependsOnItsOwner(t *testing.T) {
 				holder()
 			}
 			seal(t, c)
-			got, want := unitNames(c.StartPlan(di.TierInternal)), []string{"*di_test.holderRes", "user"}
+			got, want := unitNames(startPlan(t, c, di.TierInternal)), []string{"*di_test.holderRes", "user"}
 			if !slices.Equal(got, want) {
 				t.Fatalf("StartPlan = %q, want %q: the owner before the holder's consumer", got, want)
 			}
@@ -737,7 +737,7 @@ func TestAddEdge_OrdersStartAndDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	seal(t, c)
-	plan := c.StartPlan(di.TierInternal)
+	plan := startPlan(t, c, di.TierInternal)
 	if len(plan) != 2 || plan[0] != value || plan[1] != loop {
 		t.Fatalf("StartPlan = %v, want value before loop", plan)
 	}
@@ -750,6 +750,62 @@ func TestAddEdge_OrdersStartAndDrain(t *testing.T) {
 	// Without the edge the later registered stops first; the edge reverses it.
 	if got, want := ev.list(), []string{"shutdown loop", "shutdown value"}; !slices.Equal(got, want) {
 		t.Fatalf("events = %v, want %v", got, want)
+	}
+}
+
+// TestStartPlan_UnplacedUnits: a start plan that cannot place a unit — each
+// of a set depends on another of them, which validation does not see —
+// returns no order and names the units it cannot place, in registration
+// order, a dependant of one of them included and a unit outside them left
+// out. No registration made through the App reaches it; edges added between
+// units that are not bindings close the cycle here, directly or through the
+// owner of a resource a holder holds.
+func TestStartPlan_UnplacedUnits(t *testing.T) {
+	manage := func(t *testing.T, c *di.Container, v any, name string) *di.Unit {
+		t.Helper()
+		u, err := c.Manage(v, di.Options{Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	edge := func(t *testing.T, c *di.Container, from, to *di.Unit) {
+		t.Helper()
+		if err := c.AddEdge(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool := func() *unitPool { return &unitPool{ev: &events{}} }
+	for _, tc := range []struct {
+		name     string
+		register func(t *testing.T, c *di.Container)
+		want     string
+	}{
+		{"two units that depend on each other", func(t *testing.T, c *di.Container) {
+			a, b := manage(t, c, pool, "a"), manage(t, c, pool, "b")
+			edge(t, c, a, b)
+			edge(t, c, b, a)
+			edge(t, c, manage(t, c, pool, "after"), a)
+			manage(t, c, pool, "outside")
+		}, "di: the start plan cannot place Manage(a), Manage(b) and Manage(after): each depends on another of " +
+			"them, so none of them can start first; remove one of the dependencies between them"},
+		{"a cycle through the owner of a held resource", func(t *testing.T, c *di.Container) {
+			res := &holderRes{ev: &events{}}
+			owner := manage(t, c, res, "res")
+			c.MustProvideValue[holderIndex](holderIndex{res})
+			edge(t, c, owner, manage(t, c, func(holderIndex) *viewUser { return &viewUser{} }, "user"))
+		}, "di: the start plan cannot place Manage(res) and Manage(user): each depends on another of them, so " +
+			"none of them can start first; remove one of the dependencies between them"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := di.New()
+			tc.register(t, c)
+			seal(t, c)
+			plan, unplaced := c.StartPlan(di.TierInternal)
+			if plan != nil || unplaced == nil || unplaced.Error() != tc.want {
+				t.Fatalf("StartPlan = %v, %v\nwant no plan and %q", plan, unplaced, tc.want)
+			}
+		})
 	}
 }
 

@@ -408,7 +408,7 @@ func TestManage_ConstructorIsBuiltByTheStartWalk(t *testing.T) {
 		t.Fatal("a managed constructor is start work")
 	}
 	seal(t, c)
-	plan := c.StartPlan(di.TierInternal)
+	plan := startPlan(t, c, di.TierInternal)
 	if len(plan) != 1 || plan[0].Name() != "managed" {
 		t.Fatalf("plan = %v", plan)
 	}
@@ -545,7 +545,7 @@ func TestStartPlan_DependencyOrder(t *testing.T) {
 	c.MustProvide(func(e *events) startable { return startable{&unitPool{ev: e}} })
 	seal(t, c)
 	var names []string
-	for _, u := range c.StartPlan(di.TierInternal) {
+	for _, u := range startPlan(t, c, di.TierInternal) {
 		names = append(names, u.Name())
 	}
 	want := []string{"di_test.startable", "di_test.startableB"}
