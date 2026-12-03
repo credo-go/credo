@@ -448,15 +448,24 @@ func workerValueIngressError(u *Unit, dep, built reflect.Type, path []pathStep) 
 		"not use %s", u.worker, dep, formatPath(path), dep)
 }
 
-// boundWorkerResultErrorLocked reports u, the value a worker's constructor
-// builds, when the constructor's result type is the type of a binding or of
-// an alias. The constructor never becomes a binding, so it would build a
-// second value of that type, which the worker runs while the code that
-// resolves the binding uses the binding's own. The remedy is the run
-// function over the binding, which runs the binding's value, or a type of
-// its own for a deliberate second value. It returns nil when nothing binds
-// the type. c.mu must be held.
-func (c *Container) boundWorkerResultErrorLocked(u *Unit) error {
+// boundResultErrorLocked reports u, the value a constructor that is not a
+// binding builds — a worker's, or one handed to Manage — when the
+// constructor's result type is the type of a binding or of an alias. The
+// constructor never becomes a binding, so it would build a second value of
+// that type beside the one the code that resolves the binding uses.
+//
+// A worker's remedy is the run function over the binding, which runs the
+// binding's value. A Manage call's remedy keeps one of the two
+// registrations, and which one depends on the application: the start walk
+// builds a bound component only when its type shows Start or Ready, so the
+// binding is the one to keep when other code resolves the type, and the
+// Manage call when nothing does. Either way a deliberate second value takes
+// a type of its own. It returns nil for every other unit, and when nothing
+// binds the type. c.mu must be held.
+func (c *Container) boundResultErrorLocked(u *Unit) error {
+	if !u.managed || u.handedIn || (u.worker == "" && u.call != "") {
+		return nil
+	}
 	_, bound, ok := c.findRegistrationLocked(u.t)
 	if !ok {
 		return nil
@@ -466,8 +475,16 @@ func (c *Container) boundWorkerResultErrorLocked(u *Unit) error {
 		return nil
 	}
 	what, _ := binding.registrationPhrase()
+	noun := "binding"
 	if bound != u.t {
 		what = fmt.Sprintf("app.Alias[%s, %s](), an alias of %s", u.t, bound, what)
+		noun = "alias"
+	}
+	if u.worker == "" {
+		return fmt.Errorf("the constructor handed to %s returns %s, the type of %s, and a constructor handed to "+
+			"Manage never becomes a binding, so the App would build a second %s beside the binding's; keep one of "+
+			"the two: drop the Manage call when other code resolves %s, or drop the %s when nothing does; for a "+
+			"second value, have the constructor return a type of its own", u.label(), u.t, what, u.t, u.t, noun)
 	}
 	run := fmt.Sprintf("the worker's run function, the method expression (%s).Run,", u.t)
 	if !u.t.Implements(runnerType) {

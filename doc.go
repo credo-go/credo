@@ -198,8 +198,9 @@
 //     and the calls that led there.
 //   - Finalizing returns what only the whole dependency graph reveals —
 //     every missing dependency with its whole path from the registration that
-//     needs it, every cycle, a worker constructor whose result type is bound
-//     — joined in registration order, with the same
+//     needs it, every cycle, a constructor of a worker or one handed to
+//     [App.Manage] whose result type is bound — joined in registration
+//     order, with the same
 //     text on every run: [App.Finalize] returns it, and so does the first
 //     resolving call when it is the one that finalizes.
 //   - Starting and serving return errors for what touches the outside world.

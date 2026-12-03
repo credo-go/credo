@@ -11,7 +11,7 @@
 The delivery plan is [docs/plans/pre-v1-corrections.md](docs/plans/pre-v1-corrections.md), whose boxes track each item; everything lands on `main` under `[Unreleased]` and cuts no release. These boxes track the parts.
 
 - [x] Part A: additions, fixes and records that break nothing — `Request.QueryValues`; `validation.SliceLength` and `MapLength`; `sqldb.DB.Ready` pings directly; `examples/saas` on typed sections and modules; a refused preflight names `app.PreRouting`; a dropped `RenderMeta` is reported; decisions, design inputs and open design questions recorded; a testing guide; a test that every route declares who may call it; instructions for an application's coding agent (2026-12-03)
-- [ ] Part B: breaking changes — `Page[T]` has a JSON shape; the default page size is 20 and the maximum 100; a worker constructor that returns a bound type fails `Finalize`; `MetaAccept` becomes `MetaContentType`; `credo.URLParam` removed; an `ApplyFilter` callback is one group and no proxy has `WhereOr`
+- [x] Part B: breaking changes — `Page[T]` has a JSON shape; the default page size is 20 and the maximum 100; a worker constructor that returns a bound type fails `Finalize`; `MetaAccept` becomes `MetaContentType`; `credo.URLParam` removed; an `ApplyFilter` callback is one group and no proxy has `WhereOr` (2026-12-04)
 - [ ] Part C: resource ownership without views — a holder depends on its owner; an owner built after a holder exists is refused; `credo.View()` removed; the documents restated
 
 ## Pre-v1 Surface Corrections
