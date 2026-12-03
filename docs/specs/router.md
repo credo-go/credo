@@ -64,7 +64,7 @@ func authMiddleware(next credo.Handler) credo.Handler {
 
 Runnable as `ExampleNewKey`.
 
-`SetMeta` with a value of another type than the key's does not compile. Registration order never decides membership: a value set on a group after its routes were registered reaches them ([how it is resolved](#meta-resolution)). `RemoveMeta` on a route removes the route's own value, so its group's shows through. The framework's meta keys are typed: `MetaAccept`, `MetaRequireHeaders`, `MetaRequireQuery`, `MetaAPIVersion` and `MetaScope` are `credo.Key[[]string]`, `MetaMaxBody` is a `credo.Key[int64]`, and `credo.MetaAccessLog` and `credo.MetaRawResponse` are `credo.Key[bool]` ([middleware spec](middleware.md#framework-meta-keys)).
+`SetMeta` with a value of another type than the key's does not compile. Registration order never decides membership: a value set on a group after its routes were registered reaches them ([how it is resolved](#meta-resolution)). `RemoveMeta` on a route removes the route's own value, so its group's shows through. The framework's meta keys are typed: `MetaContentType`, `MetaRequireHeaders`, `MetaRequireQuery`, `MetaAPIVersion` and `MetaScope` are `credo.Key[[]string]`, `MetaMaxBody` is a `credo.Key[int64]`, and `credo.MetaAccessLog` and `credo.MetaRawResponse` are `credo.Key[bool]` ([middleware spec](middleware.md#framework-meta-keys)).
 
 **API:** the methods are generic, and `T` is inferred from the key.
 
@@ -231,7 +231,7 @@ Every GET registration (`GET`, `Static`, `File`, on `App` or `Group`) also regis
 
 Every matched QUERY request, including one dispatched to a mounted `http.Handler`, must carry a non-blank `Content-Type`. Missing or blank values fail before the application handler with `400 content_type_required`, even when the body is empty. A present but unsupported media type follows the normal binder contract and returns 415; malformed supported content follows the bind-error contract. The guard is innermost, so the framework features and `PreRouting`, routed, group and route middleware still run first.
 
-`Accept-Query` advertisement is optional and application-owned. Set the response header directly or from application middleware when needed. Credo adds no QUERY-only registration option, metadata key, automatic OPTIONS handler, or media contract; `middleware.ContractGuard` with `MetaAccept` remains the generic opt-in request media contract.
+`Accept-Query` advertisement is optional and application-owned. Set the response header directly or from application middleware when needed. Credo adds no QUERY-only registration option, metadata key, automatic OPTIONS handler, or media contract; `middleware.ContractGuard` with `MetaContentType` remains the generic opt-in request media contract.
 
 QUERY responses are cacheable only when the cache key incorporates request content and relevant metadata. Deployments that cannot guarantee body-aware behavior across caches, CDNs, proxies, WAFs, gateways, and observability tooling should use `Cache-Control: no-store` and verify that the entire chain preserves and records QUERY.
 

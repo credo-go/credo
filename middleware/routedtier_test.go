@@ -217,8 +217,8 @@ func TestContractGuard_PreRoutingFailsClosed(t *testing.T) {
 func TestContractGuard_RoutedTierReadsEveryRoutesMeta(t *testing.T) {
 	app := mustNew(t)
 	app.Middleware(middleware.ContractGuard())
-	app.POST("/json", contractOK).SetMeta(middleware.MetaAccept, []string{"application/json"})
-	app.Group("/g").POST("/json", contractOK).SetMeta(middleware.MetaAccept, []string{"application/json"})
+	app.POST("/json", contractOK).SetMeta(middleware.MetaContentType, []string{"application/json"})
+	app.Group("/g").POST("/json", contractOK).SetMeta(middleware.MetaContentType, []string{"application/json"})
 
 	for _, target := range []string{"/json", "/g/json"} {
 		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader("x"))
