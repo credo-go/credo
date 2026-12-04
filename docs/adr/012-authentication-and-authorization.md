@@ -71,6 +71,8 @@ app.GET("/admin/users", listUsers).SetMeta(Permission, "admin.users.read")
 
 An authorization middleware registered on the group or route reads the value with `c.Route().GetMeta(Permission)`, which returns the typed value and inherits through the route, its groups and the App, and checks it against the user; the [auth spec](../specs/auth.md#pattern-4-rbac-with-route-meta) shows one.
 
+Nothing reports a route that declares no permission: one registered outside the group that carries authentication, or without the key its guard reads, is public, and a guard that reads a missing key as no requirement lets it through. A test reports it, a recipe over `app.Routes()` in the [testing guide](../guides/testing.md#every-route-declares-who-may-call-it) and the [auth spec](../specs/auth.md#pattern-4-rbac-with-route-meta): it fails for each route whose `GetMeta` finds no value for the application's key, naming the method and the pattern, and a public route declares that it is public. Rejected: a start that fails for a route that carries no declaration. Credo has no access declaration of its own, and which key declares access, what its values mean and which routes are exempt are the application's, so the rule would need a framework-owned key that every application sets, on a hello-world route as well. No `testutil` helper either: the walk is a loop of about ten lines whose exemptions differ per application, and one may be added when the recipe has shown its fixed part.
+
 ## Consequences
 
 **Positive:**

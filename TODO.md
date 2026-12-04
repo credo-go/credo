@@ -8,11 +8,11 @@
 
 ## Pre-v1 Corrections
 
-The delivery plan is [docs/plans/pre-v1-corrections.md](docs/plans/pre-v1-corrections.md), whose boxes track each item; everything lands on `main` under `[Unreleased]` and cuts no release. These boxes track the parts.
+The delivery plan for this work was folded into [ADR-003](docs/adr/003-application-architecture.md), [ADR-004](docs/adr/004-dependency-injection-and-infra.md), [ADR-007](docs/adr/007-router-and-routing.md), [ADR-008](docs/adr/008-context-design.md), [ADR-009](docs/adr/009-handler-and-error-handling.md), [ADR-010](docs/adr/010-middleware-architecture.md), [ADR-011](docs/adr/011-validation-strategy.md), [ADR-012](docs/adr/012-authentication-and-authorization.md), [ADR-013](docs/adr/013-internationalization.md), [ADR-015](docs/adr/015-data-access.md), [ADR-016](docs/adr/016-health-checks.md), [ADR-022](docs/adr/022-bootstrap-and-di-ownership.md), [ADR-023](docs/adr/023-worker-system.md) and [ADR-024](docs/adr/024-lifecycle-components.md), their specs, the [testing](docs/guides/testing.md) and [coding-agents](docs/guides/coding-agents.md) guides, the design inputs and design questions of this file and the [migration guide](docs/guides/pre-v1-migration.md) and deleted on 2026-12-04; on `main` under `[Unreleased]`. These boxes are the only progress tracker.
 
 - [x] Part A: additions, fixes and records that break nothing — `Request.QueryValues`; `validation.SliceLength` and `MapLength`; `sqldb.DB.Ready` pings directly; `examples/saas` on typed sections and modules; a refused preflight names `app.PreRouting`; a dropped `RenderMeta` is reported; decisions, design inputs and open design questions recorded; a testing guide; a test that every route declares who may call it; instructions for an application's coding agent (2026-12-03)
 - [x] Part B: breaking changes — `Page[T]` has a JSON shape; the default page size is 20 and the maximum 100; a worker constructor that returns a bound type fails `Finalize`; `MetaAccept` becomes `MetaContentType`; `credo.URLParam` removed; an `ApplyFilter` callback is one group and no proxy has `WhereOr` (2026-12-04)
-- [x] Part C: resource ownership without views — a holder depends on its owner; an owner built after a holder exists is refused; `credo.View()` removed; the documents restated (2026-12-04)
+- [x] Part C: resource ownership without views — a holder depends on its owner; an owner built after a holder exists is refused; a holder a constructor builds is built from its owner; `credo.View()` removed; a start plan that cannot place a unit fails the start; the documents restated (2026-12-04)
 
 ## Pre-v1 Surface Corrections
 
@@ -795,6 +795,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [ ] A component that reports `degraded` itself, through a typed error from `Ready` or a status method beside it — [ADR-016](docs/adr/016-health-checks.md#optional-readiness)
 - [ ] A readiness ping on a connection outside the pool, which would separate "busy" from "unreachable" — [ADR-016](docs/adr/016-health-checks.md#optional-readiness)
 - [ ] Worker additions, each until something needs it: a kind that runs once at start, a policy by which a terminal failure stops the App, a lock hook for scheduled runs, a per-run logger — [ADR-023](docs/adr/023-worker-system.md#rejected-alternatives)
+- [ ] When the start fails because a constructor built the owner of a resource a holder already holds, the rollback releases the refused value before the consumers of the holder — [ADR-024](docs/adr/024-lifecycle-components.md)
 
 ### Documentation
 
@@ -803,6 +804,8 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [x] Architecture decisions and specifications indexed: [ADR index](docs/adr/README.md), [spec index](docs/specs/README.md)
 - [x] `docs/guides/quick-start.md` — superseded by [`getting-started.md`](docs/guides/getting-started.md), which opens with a minimal "Hello, Credo" quickstart before the full walkthrough
 - [x] Write guide: Infra injection model (Model 1) — covered by [`docs/guides/dependency-injection.md`](docs/guides/dependency-injection.md)
+- [x] [`docs/guides/testing.md`](docs/guides/testing.md) — what testing an application against Credo has in common, and the requests an endpoint's tests send; the dependency-injection, routing and worker guides keep their testing sections, linked from it, so that a subject's testing stays on the page that explains the subject (2026-12-03)
+- [x] [`docs/guides/coding-agents.md`](docs/guides/coding-agents.md) — where the installed documents are, found with `go list`, which every application has, and a template for an application's agent instructions that restates only what agents get wrong; not a set of skill files, a second copy of the guides to keep in step with every break, and no `credo docs` command before the CLI (5.1) (2026-12-03)
 
 ### CI/CD
 
