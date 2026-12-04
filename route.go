@@ -82,6 +82,11 @@ type Route struct {
 	// embedded request was made for this route (see noteForeignRequest).
 	foreignRequestReported atomic.Bool
 
+	// renderMetaDroppedReported records that the report of a RenderMeta value
+	// dropped for want of a success renderer was made for this route (see
+	// noteDroppedRenderMeta).
+	renderMetaDroppedReported atomic.Bool
+
 	// autoHead marks this route as an auto-generated HEAD twin of a GET route.
 	// Surfaced via RouteInfo.AutoHead so introspection can distinguish it from
 	// an explicitly registered HEAD route (which keeps autoHead false).

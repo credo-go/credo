@@ -351,7 +351,7 @@ func (r *UserRepo) List(ctx context.Context, req *pagination.PageRequest) (*pagi
 }
 ```
 
-`BindQuery` applies the request-input policy automatically — `pagination.PageRequest` implements `Validate`, so binding it from the request query fills defaults and clamps `page`/`per_page` in place before the repository sees it. `Page` itself does not repeat that forgiving policy. It copies the request and strictly validates the snapshot without mutating the caller:
+`BindQuery` applies the request-input policy automatically — `pagination.PageRequest` implements `Validate`, so binding it from the request query fills defaults and clamps `page`/`per_page` in place before the repository sees it: a request without `per_page` gets 20 records, and one that asks for more than 100 gets 100. `Page` itself does not repeat that forgiving policy. It copies the request and strictly validates the snapshot without mutating the caller:
 
 ```go
 func (h *UserHandler) List(c *credo.Context) error {
@@ -510,7 +510,7 @@ A bound database goes through four phases:
 
 1. **Registration.** The binding performs no I/O. Misuse panics at the call: a `credo.ComponentName` name the health-name rules refuse (empty, padded, with a control character or the reserved `credo.` prefix), as `credo: App.Provide[*sqldb.DB]: credo.ComponentName(" primary"): name " primary" must not have leading or trailing whitespace`, and a name another component has, as `a component named "primary" is already registered, as <registration>; give each component its own name with credo.ComponentName`; for a `Provide` constructor, whose value is not known yet, that conflict fails the start instead. The name is not a DI key: a second `*sqldb.DB` under another name is still a duplicate binding ([Multiple Databases](#multiple-databases)).
 2. **Start.** When the start walk reaches the binding, in dependency order, it builds the value and calls its `Start`, which pings the database under `Config.PingTimeout`, derived from the start context, before the components that depend on it start. A constructor error or a failed ping — `sqldb: ping did not answer within 10s: …` when the deadline passed, else `sqldb: ping: …` — fails the start: `Run` or `app.Start` returns a `*credo.LifecycleError` that names the component, the failed `Start` has already closed the database, and the App rolls back the rest of what it built. After a successful ping, the pool warnings are logged at Warn (`credo: store configuration warning`, with `code` and `module=sqldb`, and `component=<name>` on the App's logger; `sqldb.WithLogger(l)` sends them to `l` instead).
-3. **Readiness.** With [health checks](getting-started.md#health-checks) mounted, `/ready` asks the database's `Ready`, which returns nil while its `Health` is `UP` and `sqldb: database is DOWN: <cause>` otherwise. The entry is named `*sqldb.DB` or its `credo.ComponentName` name, carries the ping's `latency`, and is built once at start; no readiness request resolves anything from the container. It gates readiness: while it fails, `/ready` answers 503. Before the App has started there is no entry.
+3. **Readiness.** With [health checks](getting-started.md#health-checks) mounted, `/ready` asks the database's `Ready`, which pings and returns nil when the database answers and `sqldb: database is DOWN: <cause>` otherwise, the status and the cause its `Health` reports. The entry is named `*sqldb.DB` or its `credo.ComponentName` name, carries the ping's `latency`, and is built once at start; no readiness request resolves anything from the container. It gates readiness: while it fails, `/ready` answers 503. Before the App has started there is no entry.
 4. **Teardown.** The App shuts the database down after its consumers, in the internal tier, unless it is borrowed. A borrowed database is never started or shut down by the App — its owner does both — and `/ready` still reports it.
 
 Because the plan comes from the binding, an override is what the App pings, reports and shuts down. A test that replaces the database with `testutil.WithOverride[*sqldb.DB](testDB)` or `credo.Override()` never pings the original value.
@@ -885,14 +885,15 @@ _, err = db.Update((*User)(nil)).Set("status = ?", "archived").
 _, err = db.Delete((*User)(nil)).ApplyFilter(scope).Exec(ctx)
 ```
 
-Conditions added through the filter land on the proxied query, so the terminal methods still apply TX injection and error mapping, and `Count` and `Page` keep their automatic total. A nil callback is a no-op.
+Conditions added through the filter land on the proxied query, so the terminal methods still apply TX injection and error mapping, and `Count` and `Page` keep their automatic total. Each `ApplyFilter` call adds its callback's conditions as one parenthesized group joined to the query with `AND`, so the scope holds whatever the callbacks beside it add. A callback that adds nothing adds no group, and a nil callback is a no-op. `WherePK`, `WhereDeleted` and `WhereAllWithDeleted` act on the whole query, not on the group.
 
-`Filter` has `Where`, `WhereOr`, `WhereGroup`, `WherePK`, `WhereDeleted` and `WhereAllWithDeleted`, and nothing else; each returns the `*Filter` for chaining, and a `Filter` is valid only during the callback. `WhereGroup`, which the curated proxy set does not surface directly, puts its callback's conditions in one parenthesized group:
+`Filter` has `Where`, `WhereOr`, `WhereGroup`, `WherePK`, `WhereDeleted` and `WhereAllWithDeleted`, and nothing else; each returns the `*Filter` for chaining, and a `Filter` is valid only during the callback. `WhereGroup`, which the curated proxy set does not surface directly, puts conditions inside a callback in one parenthesized group of their own:
 
 ```go
 err := db.Select(&users).
+    ApplyFilter(scope).
     ApplyFilter(func(f *sqldb.Filter) {
-        f.WhereGroup(" AND ", func(g *sqldb.Filter) {
+        f.Where("active = ?", true).WhereGroup(" AND ", func(g *sqldb.Filter) {
             g.Where("role = ?", "admin").WhereOr("role = ?", "owner")
         })
     }).
@@ -900,6 +901,34 @@ err := db.Select(&users).
 ```
 
 The callback's signature names only `sqldb.Filter`, so a shared predicate keeps `bun` out of repository code.
+
+### Writing an OR
+
+No query proxy has `WhereOr`. An `OR` at the root of a WHERE clause joins every condition beside it as one more alternative: with `scope := tenantScope(7)`, a root `WhereOr("status = ?", "held")` after `ApplyFilter(scope)` would read `WHERE ((tenant_id = 7)) OR (status = 'held')` and return the rows of every tenant. An `OR` is written where it cannot escape, inside one `Where` or inside an `ApplyFilter` callback:
+
+```go
+// Inside one Where: Bun parenthesizes each condition.
+page, err := db.Select().
+    ApplyFilter(scope).
+    Where("status = ? OR status = ?", "open", "held").
+    OrderExpr("id").
+    Page[Order](ctx, req)
+
+// Inside an ApplyFilter callback: its conditions form one group.
+page, err = db.Select().
+    ApplyFilter(scope).
+    ApplyFilter(func(f *sqldb.Filter) {
+        for _, s := range statuses {
+            f.WhereOr("status = ?", s)
+        }
+    }).
+    OrderExpr("id").
+    Page[Order](ctx, req)
+```
+
+Both read `WHERE ((tenant_id = 7)) AND (…)`, and both keep the automatic total. A `WhereOr` that begins a callback begins its group, so the loop needs no first `Where`.
+
+An `OR` alternates with the conditions before it in the same callback, not with conditions added outside it: `Where("tenant = ?", "a").ApplyFilter(func(f *sqldb.Filter) { f.WhereOr("grp = ?", "z") })` reads `WHERE (tenant = 'a') AND ((grp = 'z'))`. For "tenant a or group z", both conditions go into one callback, `f.Where("tenant = ?", "a").WhereOr("grp = ?", "z")`, or into one `Where`. An `OR` that must reach conditions added elsewhere in the chain goes through `Apply`; `Count` and `Page` cannot prove a query built with it, so it pages with `PageWithCount`.
 
 ---
 

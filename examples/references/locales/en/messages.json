@@ -15,6 +15,7 @@
   "in": "must be one of the allowed values",
   "not_nil": "is required",
   "not_empty": "must not be empty",
+  "count": "must have between {{.min}} and {{.max}} items",
   "date_before": "must be before {{.threshold}}",
   "date_after": "must be after {{.threshold}}",
   "bad_request": "Bad request",

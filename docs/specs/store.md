@@ -84,7 +84,7 @@ type Health struct {
 
 Status, latency, details, and the typed cause travel as one snapshot, so a caller never parses free-form `Details` for the reason: `Details["error"]` values are adapter metadata, not a trusted error contract. `Health.Clone` preserves the `Cause` identity and copies the top-level `Details` map (nested values stay shared). `Cause` is never encoded by `encoding/json`.
 
-`Health` is what an adapter's `Health` returns — `sqldb`'s among them — and what its `Ready` reads. `/ready` never sees a `Health`: it asks the component's `Ready`, whose error names the status, and logs that error, including its text only under `HealthConfig.ExposeErrors` ([health spec](health.md#readiness-aggregation)). `Details` never reaches the probe response, so pool statistics remain available to application code and future metrics without becoming a public probe-response schema.
+`Health` is what an adapter's `Health` returns, `sqldb`'s among them. `/ready` never sees a `Health`: it asks the component's `Ready` — `sqldb`'s pings and builds no `Health` — whose error names the status `Health` reports for the same failure, and logs that error, including its text only under `HealthConfig.ExposeErrors` ([health spec](health.md#readiness-aggregation)). `Details` never reaches the probe response, so pool statistics remain available to application code and future metrics without becoming a public probe-response schema.
 
 ### TX Context
 
@@ -143,7 +143,8 @@ func (db *DB) ResourceIdentity() any
 // WithOptionalStart.
 func (db *DB) Start(ctx context.Context) error
 
-// Ready returns an error naming the status when Health is not up.
+// Ready pings: nil when the database answers, else "sqldb: database is DOWN" wrapping the
+// ping's error, the status and the cause Health reports for that failure.
 func (db *DB) Ready(ctx context.Context) error
 
 func (db *DB) Ping(ctx context.Context) error
@@ -311,12 +312,14 @@ Each proxy type:
 
 Curated builder methods:
 
-- **`SelectQuery`**: `Model`, `Column`, `ColumnExpr`, `ExcludeColumn`, `TableExpr`, `Join`, `JoinOn`, `JoinOnOr`, `Where`, `WhereOr`, `WherePK`, `OrderExpr`, `Limit`, `Offset`, `Relation`, `Distinct`, `GroupExpr`, `Having`, `Clone`, `Conn`.
+- **`SelectQuery`**: `Model`, `Column`, `ColumnExpr`, `ExcludeColumn`, `TableExpr`, `Join`, `JoinOn`, `JoinOnOr`, `Where`, `WherePK`, `OrderExpr`, `Limit`, `Offset`, `Relation`, `Distinct`, `GroupExpr`, `Having`, `Clone`, `Conn`.
 - **`InsertQuery`**: `Model`, `Column`, `Value`, `On`, `Set`, `Returning`, `Conn`.
 - **`UpdateQuery`**: `Model`, `Column`, `Set`, `Where`, `WherePK`, `Returning`, `OmitZero`, `Conn`.
 - **`DeleteQuery`**: `Model`, `Where`, `WherePK`, `Returning`, `Conn`.
 
-Every proxy also has `Apply` and `Unwrap`, and `SelectQuery`, `UpdateQuery`, and `DeleteQuery` have `ApplyFilter` ([escape hatches](#escape-hatches)). A predicate the curated set lacks on a query type — `WhereOr` on an update or a delete, for example — goes through `ApplyFilter`, and any other builder method through `Apply`, whose query `Count` and `Page` cannot prove ([pagination spec](pagination.md#logical-total-and-supported-count-shapes)).
+No proxy has `WhereOr`: an `OR` at the root of a WHERE clause joins every condition beside it as one more alternative, so `ApplyFilter(scope).WhereOr("grp = ?", "z")` would read `WHERE ((tenant = 'a')) OR (grp = 'z')` and return rows of every tenant. An `OR` is written inside one `Where` — `Where("grp = ? OR grp = ?", "x", "z")`, which Bun parenthesizes — or inside an `ApplyFilter` callback with `Filter.WhereOr`, whose conditions form one group; both keep the query provable for `Count` and `Page`. An `OR` meant to reach conditions added elsewhere goes through `Apply`, whose query `Count` and `Page` cannot prove.
+
+Every proxy also has `Apply` and `Unwrap`, and `SelectQuery`, `UpdateQuery`, and `DeleteQuery` have `ApplyFilter` ([escape hatches](#escape-hatches)). A predicate the curated set lacks on a query type — `WhereGroup` or a soft-delete predicate, for example — goes through `ApplyFilter`, and any other builder method through `Apply`, whose query `Count` and `Page` cannot prove ([pagination spec](pagination.md#logical-total-and-supported-count-shapes)).
 
 The curated `Limit(int)` and `Offset(int)` methods forward every value to Bun, which takes and stores both as `int64`. Zero and negative values keep Bun's semantics: the clause is omitted. Calling raw Bun through `Apply` or `Unwrap` is an explicit escape hatch whose `Limit` and `Offset` take `int64`.
 
@@ -358,10 +361,12 @@ They are model-less like `One` and `All`; the [pagination spec](pagination.md#ad
 // cannot prove the total of a query built with it.
 func (q *SelectQuery) Apply(fns ...func(*bun.SelectQuery) *bun.SelectQuery) *SelectQuery
 
-// ApplyFilter applies fn to the query's WHERE clause through a *Filter, so
-// one predicate scopes a select, an update and a delete. Interceptors and
-// the automatic total are preserved; nil is a no-op. Available on
-// SelectQuery, UpdateQuery, DeleteQuery.
+// ApplyFilter adds the conditions fn adds through a *Filter to the query's
+// WHERE clause as one group joined with AND, so one predicate scopes a
+// select, an update and a delete, and an OR inside fn stays inside it.
+// Interceptors and the automatic total are preserved; a fn that adds
+// nothing adds no group, and nil is a no-op. Available on SelectQuery,
+// UpdateQuery, DeleteQuery.
 func (q *SelectQuery) ApplyFilter(fn func(*Filter)) *SelectQuery
 
 // Unwrap returns the underlying *bun.SelectQuery for builder-only use.
@@ -382,7 +387,7 @@ func (f *Filter) WhereDeleted() *Filter
 func (f *Filter) WhereAllWithDeleted() *Filter
 ```
 
-`Filter`'s methods are `Where`, `WhereOr`, `WhereGroup`, whose callback takes a `*Filter` and adds its conditions as one parenthesized group joined with `sep`, `WherePK`, `WhereDeleted` and `WhereAllWithDeleted`, each forwarding to the Bun method of its name on the proxied query and returning the `*Filter` for chaining. `Filter` is Credo's type, so the callback has no Bun type to assert and no builder to return, and a query built with `ApplyFilter` keeps its automatic total whatever the callback does. `Filter` forwards only the methods it names: a method a later Bun adds to its builder changes nothing here. A callback that needs more than predicates uses `Apply`, whose query `Count` and `Page` cannot prove. The rationale and the rejected builder forms are in [ADR-015](../adr/015-data-access.md#query-proxies).
+`Filter`'s methods are `Where`, `WhereOr`, `WhereGroup`, whose callback takes a `*Filter` and adds its conditions as one parenthesized group joined with `sep`, `WherePK`, `WhereDeleted` and `WhereAllWithDeleted`, each forwarding to the Bun method of its name on the proxied query and returning the `*Filter` for chaining. Each `ApplyFilter` call adds the conditions its callback adds as one parenthesized group, joined to the rest of the WHERE clause with `AND`: with a tenant scope and then a callback that adds `Where("grp = ?", "x").WhereOr("grp = ?", "z")`, the query reads `WHERE ((tenant = 'a')) AND ((grp = 'x') OR (grp = 'z'))`, and the scope holds with the two calls in the other order too, so an `OR` inside one callback never reaches a condition another call added. A callback that adds no condition adds no group, and a `WhereOr` that begins a callback begins its group. `WherePK`, `WhereDeleted` and `WhereAllWithDeleted` act on the whole query, not on the group: Bun writes their condition after every group, joined with `AND`. `Filter` is Credo's type, so the callback has no Bun type to assert and no builder to return, and a query built with `ApplyFilter` keeps its automatic total whatever the callback does. `Filter` forwards only the methods it names: a method a later Bun adds to its builder changes nothing here. A callback that needs more than predicates uses `Apply`, whose query `Count` and `Page` cannot prove. The rationale and the rejected builder forms are in [ADR-015](../adr/015-data-access.md#query-proxies).
 
 ### Proxy Guardrails
 
@@ -403,7 +408,7 @@ func (db *DB) QueryRow(ctx context.Context, dest any, query string, args ...any)
 func (db *DB) Query(ctx context.Context, dest any, query string, args ...any) error
 ```
 
-6. **ApplyFilter: predicates land on the proxied query** — the `Filter` forwards each predicate to the proxied query, so terminals keep TX injection and error mapping exactly as with `Apply`, and the query keeps its automatic total. A nil fn is a no-op.
+6. **ApplyFilter: each call is one group on the proxied query** — the `Filter` forwards each predicate to the proxied query, and the conditions one call's callback adds form one group joined to the WHERE clause with `AND`, so a scope one call adds holds against an `OR` another adds. Terminals keep TX injection and error mapping exactly as with `Apply`, and the query keeps its automatic total. A callback that adds no condition adds no group; a nil fn is a no-op.
 
 7. **Escape hatches make the total the caller's** — `Count` and `Page` fail before I/O with `ErrUnsupportedCountQuery` for a query built with `Apply`, `Unwrap` or a `Relation` callback, whose changes the wrapper cannot see; the caller pages it with `PageWithCount` ([pagination spec](pagination.md#logical-total-and-supported-count-shapes)). Executing a terminal through `Unwrap` bypasses every proxy guarantee.
 

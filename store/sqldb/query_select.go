@@ -101,15 +101,21 @@ func (q *SelectQuery) JoinOnOr(cond string, args ...any) *SelectQuery {
 	return q
 }
 
-// Where adds a WHERE condition.
+// Where adds a WHERE condition joined with AND.
+//
+// No query proxy has WhereOr: an OR written at the root of the WHERE clause
+// would join a scope added through [SelectQuery.ApplyFilter] as one more
+// alternative and return rows outside it. An OR is written inside one
+// condition, which Bun parenthesizes,
+//
+//	q.Where("status = ? OR status = ?", "open", "held")
+//
+// or inside an ApplyFilter callback with [Filter.WhereOr], whose conditions
+// form one group. Both keep the query provable for Count and Page. An OR meant
+// to reach conditions added elsewhere goes through Apply, whose query Count
+// and Page cannot prove.
 func (q *SelectQuery) Where(query string, args ...any) *SelectQuery {
 	q.raw = q.raw.Where(query, args...)
-	return q
-}
-
-// WhereOr adds an OR WHERE condition.
-func (q *SelectQuery) WhereOr(query string, args ...any) *SelectQuery {
-	q.raw = q.raw.WhereOr(query, args...)
 	return q
 }
 
@@ -225,7 +231,10 @@ func (q *SelectQuery) Apply(fns ...func(*bun.SelectQuery) *bun.SelectQuery) *Sel
 
 // ApplyFilter runs fn on a [Filter] over this query's WHERE clause, so a single
 // predicate — tenant scoping, soft-delete filters, ownership checks — scopes a
-// select, an update, and a delete alike. fn adds predicates only, so a query
+// select, an update, and a delete alike. The conditions fn adds form one
+// parenthesized group, joined to the rest of the WHERE clause with AND, so an
+// OR inside fn stays inside it and a scope added by another call holds; a fn
+// that adds no condition adds no group. fn adds predicates only, so a query
 // built with it keeps its automatic total in Count and Page. A nil fn is a
 // no-op.
 func (q *SelectQuery) ApplyFilter(fn func(*Filter)) *SelectQuery {

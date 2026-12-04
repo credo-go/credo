@@ -30,19 +30,3 @@ func getRouteContext(r *http.Request) *radix.RouteContext {
 func withRouteContext(r *http.Request, rctx *radix.RouteContext) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), routeCtxKey, rctx))
 }
-
-// URLParam returns the named URL parameter of r: the value in the request's
-// RouteContext when it carries one, else the request's path value
-// ([http.Request.PathValue]). It is intended for stdlib handlers mounted via
-// [App.Mount], which receive the parameters of the mount prefix as path
-// values: under Mount("/t/{tenant}", h), URLParam(r, "tenant") is the tenant.
-// Credo handlers use [Request.RouteParam] instead.
-// Returns empty string if the parameter doesn't exist.
-func URLParam(r *http.Request, name string) string {
-	if rctx := getRouteContext(r); rctx != nil {
-		if value := rctx.URLParam(name); value != "" {
-			return value
-		}
-	}
-	return r.PathValue(name)
-}

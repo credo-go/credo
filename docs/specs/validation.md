@@ -91,7 +91,7 @@ validation/
 ├── errors.go           Violation, Violations (JSON marshaling, Unwrap), NewViolation
 ├── string_rules.go     Required[T], Email, URL, UUID, Regex, Length
 ├── numeric_rules.go    Min, Max, Between
-├── collection_rules.go NotEmptySlice, NotEmptyMap, Each, When, NilSafe
+├── collection_rules.go NotEmptySlice, NotEmptyMap, SliceLength, MapLength, Each, When, NilSafe
 ├── date_rules.go       DateBefore, DateAfter
 ├── file_rules.go       MaxFileSize, AllowedMimeTypes, AllowedExtensions
 ├── common_rules.go     In, NotNil, By (inline custom)
@@ -111,6 +111,8 @@ v.ValidateStruct(c,
 ```
 
 **Required vs NotEmpty**: `Required[T]` accepts any comparable type and fails on its zero value. Its `comparable` constraint excludes slices and maps by language rules. `NotEmptySlice[E]()` and `NotEmptyMap[K, V]()` are their counterparts: they fail when the collection is nil or has length zero (error code `not_empty`). The check is `len`-based — no reflection, consistent with the zero-reflection rule execution policy.
+
+**Size of a collection**: `SliceLength[E](min, max)` and `MapLength[K, V](min, max)` bound the number of elements, inclusive, as `Length` bounds a string's runes. A nil or empty collection passes, so presence is `NotEmptySlice` or `NotEmptyMap` beside it. A failure has the code `count`, the message `must have between <min> and <max> items`, and `min` and `max` as its parameters. On one field with `Each`, the count is reported once under the field's name and each element's failure under its index.
 
 ### Custom Rules
 

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -364,14 +365,21 @@ type RenderOption func(*RenderInfo)
 
 // RenderMessageKey attaches a catalog key to the [RenderInfo] a
 // [SuccessRenderer] receives. With no renderer installed it has no effect —
-// the side channel only exists for an envelope to consume.
+// the side channel only exists for an envelope to consume — and nothing is
+// logged: the key is a decoration whose loss changes no data.
 func RenderMessageKey(key MessageKey) RenderOption {
 	return func(info *RenderInfo) { info.MessageKey = key }
 }
 
 // RenderMeta attaches structured metadata (pagination, request echo, …) to
-// the [RenderInfo] a [SuccessRenderer] receives. With no renderer installed
-// it has no effect — the side channel only exists for an envelope to consume.
+// the [RenderInfo] a [SuccessRenderer] receives.
+//
+// With no renderer installed the value is dropped — the side channel only
+// exists for an envelope to consume — and the drop is reported: one Warn
+// record per route, in debug mode and outside it, naming the route and the
+// remedies. Install a renderer with [App.UseSuccessRenderer], or write the
+// body that carries the metadata with [Response.JSON]. A nil value is not
+// reported.
 func RenderMeta(v any) RenderOption {
 	return func(info *RenderInfo) { info.Meta = v }
 }
@@ -380,7 +388,9 @@ func RenderMeta(v any) RenderOption {
 // one is installed via [App.UseSuccessRenderer], letting an application apply
 // a uniform response envelope at a single seam. With no renderer installed
 // (the default), it writes data as plain JSON via [Response.JSON], imposes no
-// envelope, and any [RenderOption] side channels are dropped.
+// envelope, and any [RenderOption] side channels are dropped. A dropped
+// [RenderMeta] value is reported once per route at Warn, since the response
+// loses data the handler meant to send; a dropped [RenderMessageKey] is not.
 //
 // With a renderer installed, the renderer returns the body shape and the
 // framework writes it with status and the application JSON profile; a nil
@@ -398,6 +408,9 @@ func (c *Context) Render(status int, data any, opts ...RenderOption) error {
 	c.response.exemptJSON = true
 	defer func() { c.response.exemptJSON = false }()
 	if c.app == nil || c.app.successRenderer == nil {
+		if len(opts) > 0 {
+			c.noteDroppedRenderMeta(opts)
+		}
 		return c.response.JSON(status, data)
 	}
 	info := RenderInfo{Status: status, Data: data}
@@ -414,6 +427,57 @@ func (c *Context) Render(status int, data any, opts ...RenderOption) error {
 		return c.response.JSON(info.Status, info.Data)
 	}
 	return c.response.JSON(info.Status, body)
+}
+
+// renderMetaDroppedMessage is the record of a [RenderMeta] value a
+// [Context.Render] call dropped because no [SuccessRenderer] is installed.
+const renderMetaDroppedMessage = "credo: Render dropped the value of RenderMeta: no success renderer is installed, " +
+	"so the response carries the data alone. " +
+	"Install a renderer with app.UseSuccessRenderer, or write the body that carries the metadata with c.Response().JSON"
+
+// noteDroppedRenderMeta reports a [RenderMeta] value that a [Context.Render]
+// call drops because no [SuccessRenderer] is installed: one Warn record per
+// route, and one per App for the calls no route matched (a status handler).
+// The loss is on every response of the route — a paginated response without
+// its totals — in production as in a test, so the record is not tied to debug
+// mode. A dropped [RenderMessageKey] is not reported: it is a decoration whose
+// loss changes no data. A Context built with [NewContext] has no App and
+// reports nothing.
+//
+// The flag is read before the options run, so a route that was reported pays
+// one atomic load for each later call and builds no RenderInfo.
+func (c *Context) noteDroppedRenderMeta(opts []RenderOption) {
+	if c.app == nil {
+		return
+	}
+	flag := &c.app.renderMetaDroppedReported
+	if c.route != nil {
+		flag = &c.route.renderMetaDroppedReported
+	}
+	if flag.Load() {
+		return
+	}
+	var info RenderInfo
+	for _, opt := range opts {
+		opt(&info)
+	}
+	if info.Meta == nil || !flag.CompareAndSwap(false, true) {
+		return
+	}
+	attrs := make([]slog.Attr, 0, 2)
+	if c.route != nil {
+		pattern := c.route.pattern
+		if c.route.method != "" {
+			pattern = c.route.method + " " + pattern
+		}
+		attrs = append(attrs, slog.String("route", pattern))
+		if c.route.name != "" {
+			attrs = append(attrs, slog.String("route_name", c.route.name))
+		}
+	} else {
+		attrs = append(attrs, slog.String("path", c.request.URL.Path))
+	}
+	c.Logger().LogAttrs(c.Context(), slog.LevelWarn, renderMetaDroppedMessage, attrs...)
 }
 
 // Text sends a plain text response with the given status code.

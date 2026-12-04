@@ -67,21 +67,22 @@ func buildError(t *testing.T, c *di.Container) string {
 }
 
 // TestOwner_ManageConstructorReturningTheBindingsValue: a constructor handed
-// to Manage that returns the value a binding owns fails its build, whatever
-// the registration order, naming the call, the built type, the owner and the
-// remedy; the binding keeps the one entry and the one teardown.
+// to Manage that returns the value a binding owns, under a result type
+// nothing binds, fails its build, whatever the registration order, naming
+// the call, the built type, the owner and the remedy; the binding keeps the
+// one entry and the one teardown.
 func TestOwner_ManageConstructorReturningTheBindingsValue(t *testing.T) {
 	ev := &events{}
 	res := &holderRes{ev: ev}
 	c := di.New()
-	if _, err := c.Manage(func(r *holderRes) *holderRes { return r }, di.Options{}); err != nil {
+	if _, err := c.Manage(func(r *holderRes) storage { return r }, di.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.ProvideWith(func() *holderRes { return res }, di.Options{Name: "res"}); err != nil {
 		t.Fatal(err)
 	}
 	seal(t, c)
-	const want = "the value the constructor handed to Manage(*di_test.holderRes) builds, a *di_test.holderRes, " +
+	const want = "the value the constructor handed to Manage(di_test.storage) builds, a *di_test.holderRes, " +
 		"holds the resource that the Provide binding of *di_test.holderRes owns, and a resource has one owner; " +
 		"drop the Manage call, since that binding already owns the value"
 	if got := buildError(t, c); !strings.Contains(got, want) {

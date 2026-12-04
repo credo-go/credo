@@ -14,8 +14,15 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ## [Unreleased]
 
+### Security
+
+- **store/sqldb:** an `ApplyFilter` callback no longer reaches the conditions another call adds. Each call adds its callback's conditions as one group joined with `AND`, so a scope holds beside a callback with an `OR`, where a select returned, and an update or a delete changed, rows outside it.
+
 ### Added
 
+- In debug mode the router reports a CORS preflight it refuses. The first `OPTIONS` request with `Origin` and `Access-Control-Request-Method` that reaches the router's own 404 or 405 is logged at Warn, once per App, with its path and the remedy: register CORS with `app.PreRouting`, since the routed tier does not run for a request no route serves.
+- `validation.SliceLength[E](min, max)` and `validation.MapLength[K, V](min, max)` bound the number of elements of a slice or a map, inclusive. An empty collection passes, and a failure has the code `count` with `min` and `max` as its parameters.
+- `Request.QueryValues(name)` returns every value of a query parameter given more than once, in order, from the values `QueryParam` reads; nil when the parameter is absent.
 - `SecureConfig.DisableXFrameOptions` turns `X-Frame-Options` off, for an application whose `Content-Security-Policy` sets `frame-ancestors`.
 - A framework `log` section: `log.level` (`debug`, `info`, `warn`, `error`) and `log.format` (`text`, `json`) select the App's logger when none is passed with `WithLogger`. A reload applies both to the logger and to every logger derived from it.
 - `credo.New` records what its automatic configuration load read: the files found, the `.env` file and the environment prefix, never a key or a value. The record is at Info when a file was read and at Debug otherwise, so a test that counts the records of the App's logger at Debug sees one more.
@@ -28,8 +35,16 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Changed
 
+- `Context.Render` reports a `RenderMeta` value it drops because no `SuccessRenderer` is installed: one Warn record per route, in debug mode and outside it, naming the route and the remedies, `app.UseSuccessRenderer` or `Response.JSON`. The response is unchanged.
+- **store/sqldb:** `DB.Ready` pings and returns the errors it returned, without building a `store.Health` on every `/ready` request. `DB.Health` is unchanged.
+- **BREAKING (behavior): a constructor of a worker, or one handed to `Manage`, whose result type is bound fails `Finalize`.** A constructor registered with `Workers().Continuous` or `Scheduled`, or handed to `App.Manage`, whose result type is the type of a binding or of an alias built a second value beside the binding's: the worker ran one value while the code that resolves the binding used another. For a worker, register the run function, the method expression `(*T).Run`, in place of the constructor. For `Manage`, keep one of the two registrations: the binding when other code resolves the type, the `Manage` call when nothing does. A deliberate second value comes from a constructor that returns a type of its own.
+- **BREAKING: `SelectQuery.WhereOr` is removed, and each `ApplyFilter` call is one group of the WHERE clause.** Write an `OR` inside one `Where` (`Where("a = ? OR b = ?", x, y)`) or inside an `ApplyFilter` callback with `Filter.WhereOr`, together with the conditions it alternates with; the statement text of every filtered query gains a pair of parentheses.
+- **BREAKING: `credo.URLParam` is removed.** A mounted stdlib handler reads a parameter of the mount prefix with `r.PathValue(name)`, which is what the function returned there.
+- **BREAKING: `middleware.MetaAccept` is renamed `MetaContentType`.** The key restricts the request's `Content-Type`; `Accept` is the header that negotiates the response. The name the key prints is `content_type`, where it was `accept`. No alias stays.
+- **BREAKING (behavior): the default page size is 20 and the maximum 100.** `pagination.DefaultPerPage` and `MaxPerPage` were both 50: a request without `per_page` gets 20 records where it got 50, and a `per_page` between 51 and 100 is kept where it was cut to 50.
+- **BREAKING: a `pagination.Page[T]` has a JSON shape.** Its members are written and read as `records`, `total_count`, `page`, `per_page` and `total_pages`, where they were the Go field names. `Response.JSON(200, page)` writes a paginated body for an application without an envelope; `ToDataMeta` with `Render` stays the path of one with a `SuccessRenderer`.
 - **BREAKING (behavior): text after a catch-all panics at registration.** A pattern such as `/a/{p...}/x` can never match; it now panics with the message `middleware.Rewrite` gives such a pattern, and so does a catch-all in a `Mount` or `Static` prefix.
-- **BREAKING: `ContractGuard` requires a Content-Type on a body by default.** A body-carrying request without one fails a `MetaAccept` contract with 415; `ContractConfig.AllowMissingContentType` lets it pass, and `RequireContentType` is removed.
+- **BREAKING: `ContractGuard` requires a Content-Type on a body by default.** A body-carrying request without one fails a `MetaContentType` contract with 415; `ContractConfig.AllowMissingContentType` lets it pass, and `RequireContentType` is removed.
 - **BREAKING (behavior): a `UseHealth` that mounts no endpoint is the App's `UseHealth` call.** A second `UseHealth` after it panics, where it was accepted.
 - **BREAKING (behavior): `middleware.Secure` fills the zero fields of a config it is given.** A `SecureConfig` that sets some fields still sends `X-Content-Type-Options: nosniff` and `X-Frame-Options: SAMEORIGIN`, where it sent neither. `DisableContentTypeNosniff` and `DisableXFrameOptions` turn them off, and the `ContentTypeNosniff` string is removed.
 - **BREAKING (behavior): `middleware.Secure` sends no `X-XSS-Protection` by default.** Set `SecureConfig.XSSProtection` to send it.
@@ -67,6 +82,12 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 - A field promoted from an unexported embedded struct is bound from a query or form and named in its violation, as `encoding/json` promotes it; a field promoted through an embedded pointer is named as well, where its violation had an empty field.
 - `App.Routes` on an App with host routes may be called while another goroutine prepares the App; it read the host list that preparation sorts.
+
+### Documentation
+
+- A guide for applications whose code a coding agent writes, `docs/guides/coding-agents.md`: `go list -mod=readonly -m -f "{{.Dir}}" github.com/credo-go/credo` prints the directory of the Credo version an application builds against, whose `docs/` holds that version's guides, specs and ADRs, and a template for the application's agent instructions file sends the agent there.
+- A testing guide, `docs/guides/testing.md`: a handler through the App, the requests an endpoint's tests cover, configuration, log records, time, a database in a test and message keys. It holds a test over `app.Routes()` that fails for each route that does not declare who may call it. The code of the guide is compiled as tests of the root package and of `store/sqldb`.
+- `examples/saas` follows the documented configuration and module path: `credo.New()` loads the configuration, each section is named once with a `config.Section` descriptor, `app.Provide(AppSection.Decode)` binds the `app` section, and its features are modules registered with one `app.UseModules` call.
 
 ## [0.26.0] - 2026-11-09
 

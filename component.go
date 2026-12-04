@@ -353,6 +353,14 @@ func containsKind(kinds []optionKind, k optionKind) bool {
 // constructor returns that registration's own value, or hold the handle in a
 // named field so that the value is a resource of its own.
 //
+// A constructor whose result type is the type of a binding or of an alias
+// would build a second value beside the binding's, and fails [App.Finalize].
+// One of the two registrations stays: the binding when other code resolves
+// the type, the Manage call when nothing does, since a bound component whose
+// type shows Shutdown alone is built when something resolves it. A
+// deliberate second value comes from a constructor that returns a type of
+// its own.
+//
 // Manage panics on a value without Shutdown, on a duplicate name, on a
 // resource another registration owns, and after Finalize or shutdown.
 func (app *App) Manage(v any, opts ...RegistrationOption) {

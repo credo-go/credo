@@ -149,7 +149,10 @@
 // [RestartPolicy]; [Workers.Scheduled] registers one that runs on a
 // [Schedule]. Each takes a worker — a [Worker] or a func(context.Context)
 // error — a run function whose other parameters the container supplies, or
-// a constructor of a worker that the start walk builds. Each worker is a
+// a constructor of a worker that the start walk builds and that never
+// becomes a binding, so a constructor whose result type is bound fails
+// [App.Finalize]: a worker that other code uses is bound and registered by
+// the method expression of its Run. Each worker is a
 // component named "worker:<name>", started and stopped in its tier;
 // [Workers.Snapshot] and [Workers.Lookup] report every worker's
 // [WorkerInfo].
@@ -195,7 +198,9 @@
 //     and the calls that led there.
 //   - Finalizing returns what only the whole dependency graph reveals —
 //     every missing dependency with its whole path from the registration that
-//     needs it, every cycle — joined in registration order, with the same
+//     needs it, every cycle, a constructor of a worker or one handed to
+//     [App.Manage] whose result type is bound — joined in registration
+//     order, with the same
 //     text on every run: [App.Finalize] returns it, and so does the first
 //     resolving call when it is the one that finalizes.
 //   - Starting and serving return errors for what touches the outside world.

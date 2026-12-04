@@ -68,12 +68,16 @@ func formsAwait(t *testing.T, dep *formsDep) {
 // TestWorkersForms_EachFormRegistersAndRuns: a worker value, a bare
 // func(context.Context) error, a named function type of that signature, a
 // run function with its context first, last and between its parameters, a
-// method expression, and a constructor of each shape register and run.
+// method expression over a bound worker, and a constructor of each shape
+// register and run.
 func TestWorkersForms_EachFormRegistersAndRuns(t *testing.T) {
 	type form struct {
 		name string
 		w    func(dep *formsDep) any
 	}
+	// The method expression runs a bound *formsRunner; a constructor of the
+	// bound type would fail Finalize.
+	const methodExpression = "method expression"
 	block := func(ctx context.Context, d *formsDep) error {
 		d.hit()
 		<-ctx.Done()
@@ -101,7 +105,7 @@ func TestWorkersForms_EachFormRegistersAndRuns(t *testing.T) {
 				return block(ctx, d)
 			}
 		}},
-		{"method expression", func(*formsDep) any { return (*formsRunner).Run }},
+		{methodExpression, func(*formsDep) any { return (*formsRunner).Run }},
 		{"constructor of a Worker", func(*formsDep) any {
 			return func(d *formsDep) *formsRunner { return &formsRunner{dep: d} }
 		}},
@@ -129,7 +133,9 @@ func TestWorkersForms_EachFormRegistersAndRuns(t *testing.T) {
 				dep := newFormsDep()
 				app.ProvideValue(dep)
 				app.ProvideValue(&formsName{s: "name"})
-				app.ProvideValue(&formsRunner{dep: dep})
+				if f.name == methodExpression {
+					app.ProvideValue(&formsRunner{dep: dep})
+				}
 				s := app.Workers()
 				if kind == credo.WorkerKindScheduled {
 					s.Scheduled("w", "@every 1h", f.w(dep), credo.ScheduledConfig{RunOnStart: true})
