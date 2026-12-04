@@ -37,7 +37,7 @@ A public surface frozen at v1 should carry no contract that nothing needs: a res
 
 Input and output live on separate objects reached through `c.Request()` and `c.Response()`; Context itself stays a thin carrier of the matched route, the logger, the request's context head and the original client path. `Request` embeds `*http.Request` and adds route and query parameters, binding, and proxy-derived client metadata. `Response` wraps `http.ResponseWriter` with framework-owned commit tracking and the body helpers. A new response format or binding method lands on the side it belongs to without touching Context. The [Context spec](../specs/context.md#api-surface) holds both method sets.
 
-`RouteParam(name)` is the preferred single-value accessor, named for symmetry with `QueryParam` and `RouteParams` rather than Echo's bare `Param`. Parameters are stored as parallel key/value slices, so `RouteParam` is an allocation-free scan; the slices are not exposed (no Echo-style `ParamNames`/`ParamValues`), and `RouteParams` materializes a read-only map only when it is called.
+`RouteParam(name)` is the preferred single-value accessor, named for symmetry with `QueryParam` and `RouteParams` rather than Echo's bare `Param`. Parameters are stored as parallel key/value slices, so `RouteParam` is an allocation-free scan; the slices are not exposed (no Echo-style `ParamNames`/`ParamValues`), and `RouteParams` materializes a read-only map only when it is called. A query parameter given more than once is read with `QueryValues(name)`, which returns the slice the request parsed, as `http.Header.Values` does, and must not be modified; `QueryParam` is its first element. A `QueryParams() url.Values` beside `RouteParams()` is rejected: it would hand out the parsed map itself, where a caller's write changes what `QueryParam` and `BindQuery` read, or copy the map on every call.
 
 The plain-text helper is `Text`, not `String`, because `Response` implements `fmt.Stringer` for debugging. The original client path lives on Context, not Request: it is dispatch state, recorded before any rewrite, and keeping it on Context avoids mutating the wrapped `*http.Request`.
 
@@ -72,6 +72,8 @@ Unknown members are **ignored by default** and **rejected under an app-wide opt-
 ### Logger
 
 `c.Logger()` returns a request-scoped `*slog.Logger`. The request ID feature (`app.UseRequestID`) and `c.AddLogAttrs` enrich it. Fallback chain: request logger → app logger (from `WithLogger`, else the `log` section) → the framework default logger (a text handler on stderr).
+
+`Context.HasRequestLogger` is exported. It is the signal of the `request_id` sourcing rule that the access log and recovery share ([observability contract](../specs/http-features.md#observability-contract)): an emitter adds `request_id` itself only when the logger it writes to does not carry it already. An emitter outside the framework — an observer that writes its own record, an application's audit log — can follow the rule only if it can read the signal. Rejected: unexporting it because one framework file calls it. The callers inside the framework do not count the emitters outside it, and without the method such an emitter writes the attribute twice or not at all.
 
 ### Request Context Access
 

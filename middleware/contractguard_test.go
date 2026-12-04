@@ -45,7 +45,7 @@ func TestContractGuard_Accept(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			app, g := contractGroup(t)
-			g.POST("/x", contractOK).SetMeta(middleware.MetaAccept, tt.accept)
+			g.POST("/x", contractOK).SetMeta(middleware.MetaContentType, tt.accept)
 
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPost, "/g/x", strings.NewReader("{}"))
@@ -270,7 +270,7 @@ func TestContractGuard_CustomCheck(t *testing.T) {
 
 func TestContractGuard_GroupMetaInheritance(t *testing.T) {
 	app, g := contractGroup(t)
-	g.SetMeta(middleware.MetaAccept, []string{"application/json"}) // group-wide contract
+	g.SetMeta(middleware.MetaContentType, []string{"application/json"}) // group-wide contract
 	g.POST("/users", contractOK)
 
 	t.Run("inherited contract enforced", func(t *testing.T) {
@@ -309,7 +309,7 @@ func TestContractGuard_Skipper(t *testing.T) {
 	app, g := contractGroup(t, middleware.ContractConfig{
 		Skipper: func(_ *credo.Context) bool { return true },
 	})
-	g.POST("/x", contractOK).SetMeta(middleware.MetaAccept, []string{"application/json"})
+	g.POST("/x", contractOK).SetMeta(middleware.MetaContentType, []string{"application/json"})
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/g/x", strings.NewReader("{}"))
@@ -321,9 +321,9 @@ func TestContractGuard_Skipper(t *testing.T) {
 }
 
 // TestContractGuard_MissingContentType covers the body-present signal for the
-// Content-Type a MetaAccept contract requires by default: Content-Length > 0
+// Content-Type a MetaContentType contract requires by default: Content-Length > 0
 // or unknown (-1, chunked / HTTP/2) means "has body"; 0 or no body passes; a
-// present-but-empty header counts as absent; only a declared MetaAccept
+// present-but-empty header counts as absent; only a declared MetaContentType
 // contract requires it; AllowMissingContentType lets such a body pass.
 func TestContractGuard_MissingContentType(t *testing.T) {
 	type tc struct {
@@ -333,7 +333,7 @@ func TestContractGuard_MissingContentType(t *testing.T) {
 		body    io.Reader
 		chunked bool
 		header  *string // nil = no header; "" = present but empty
-		accept  bool    // route declares MetaAccept
+		accept  bool    // route declares MetaContentType
 		want    int
 	}
 	empty := ""
@@ -343,7 +343,7 @@ func TestContractGuard_MissingContentType(t *testing.T) {
 		{"GET no header", false, http.MethodGet, nil, false, nil, true, http.StatusOK},
 		{"chunked POST no header", false, http.MethodPost, strings.NewReader("{}"), true, nil, true, http.StatusUnsupportedMediaType},
 		{"POST body empty header", false, http.MethodPost, strings.NewReader("{}"), false, &empty, true, http.StatusUnsupportedMediaType},
-		{"no MetaAccept contract", false, http.MethodPost, strings.NewReader("{}"), false, nil, false, http.StatusOK},
+		{"no MetaContentType contract", false, http.MethodPost, strings.NewReader("{}"), false, nil, false, http.StatusOK},
 		{"allowed: POST body no header", true, http.MethodPost, strings.NewReader("{}"), false, nil, true, http.StatusOK},
 		{"allowed: chunked no header", true, http.MethodPost, strings.NewReader("{}"), true, nil, true, http.StatusOK},
 	}
@@ -357,7 +357,7 @@ func TestContractGuard_MissingContentType(t *testing.T) {
 				route = g.POST("/x", contractOK)
 			}
 			if tt.accept {
-				route.SetMeta(middleware.MetaAccept, []string{"application/json"})
+				route.SetMeta(middleware.MetaContentType, []string{"application/json"})
 			}
 
 			w := httptest.NewRecorder()

@@ -84,7 +84,7 @@ type Health struct {
 
 Status, latency, details, and the typed cause travel as one snapshot, so a caller never parses free-form `Details` for the reason: `Details["error"]` values are adapter metadata, not a trusted error contract. `Health.Clone` preserves the `Cause` identity and copies the top-level `Details` map (nested values stay shared). `Cause` is never encoded by `encoding/json`.
 
-`Health` is what an adapter's `Health` returns — `sqldb`'s among them — and what its `Ready` reads. `/ready` never sees a `Health`: it asks the component's `Ready`, whose error names the status, and logs that error, including its text only under `HealthConfig.ExposeErrors` ([health spec](health.md#readiness-aggregation)). `Details` never reaches the probe response, so pool statistics remain available to application code and future metrics without becoming a public probe-response schema.
+`Health` is what an adapter's `Health` returns, `sqldb`'s among them. `/ready` never sees a `Health`: it asks the component's `Ready` — `sqldb`'s pings and builds no `Health` — whose error names the status `Health` reports for the same failure, and logs that error, including its text only under `HealthConfig.ExposeErrors` ([health spec](health.md#readiness-aggregation)). `Details` never reaches the probe response, so pool statistics remain available to application code and future metrics without becoming a public probe-response schema.
 
 ### TX Context
 
@@ -143,7 +143,8 @@ func (db *DB) ResourceIdentity() any
 // WithOptionalStart.
 func (db *DB) Start(ctx context.Context) error
 
-// Ready returns an error naming the status when Health is not up.
+// Ready pings: nil when the database answers, else "sqldb: database is DOWN" wrapping the
+// ping's error, the status and the cause Health reports for that failure.
 func (db *DB) Ready(ctx context.Context) error
 
 func (db *DB) Ping(ctx context.Context) error
@@ -182,16 +183,16 @@ The binding may also be a constructor (`app.Provide(openDB)`), which the start w
 
 #### One resource, one entry
 
-`*sqldb.DB` implements `credo.ResourceIdentifier`; its `ResourceIdentity` returns the `*DB`. A wrapper that embeds `*sqldb.DB` inherits it, so the wrapper and the handle are one resource, and two wrappers over one handle are one resource too ([container spec](container.md#resource-identity-and-teardown)). The resource has one owner, the first registration that claims it ([container spec](container.md#one-owner-per-resource)), and a raw handle and a wrapper bound together give one ping (the start-once-per-resource rule), one readiness entry and one teardown, the owner's, after the consumers of both. The wrapper is bound as a view, with `credo.View()`: a `ProvideValue` wrapper before a handle handed in or after it, and a wrapper a constructor builds from the handle's binding, since a view's owner exists before the view ([container spec](container.md#one-owner-per-resource)).
+`*sqldb.DB` implements `credo.ResourceIdentifier`; its `ResourceIdentity` returns the `*DB`. A wrapper that embeds `*sqldb.DB` inherits it, so the wrapper and the handle are one resource, and two wrappers over one handle are one resource too ([container spec](container.md#resource-identity-and-teardown)). The resource has one owner, the first registration that claims it ([container spec](container.md#one-owner-per-resource)), and the registrations that hold it give one ping (the start-once-per-resource rule), one readiness entry and one teardown, the owner's, after the consumers of all of them. A wrapper that embeds the handle is bound alone, and owns the database. Beside the handle's binding, a wrapper holds the `*sqldb.DB` in a named field: a resource of its own, built by a constructor that takes the handle and ordered after it; or, when it releases no state of its own, a plain holder of the handle's resource that forwards the handle's identity with a `ResourceIdentity` method and has no `Shutdown`, handed in beside a handle handed in or built from the handle's binding, since the owner exists before its holders ([container spec](container.md#one-owner-per-resource)).
 
 - The one readiness entry is the owner's, whose `Ready` is asked; `credo.OptionalReadiness()` and `credo.ComponentName` on the owner shape it, and the entry and the teardown carry the owner's name, else its type name.
-- A view takes neither option and panics at the call with one. A wrapper bound beside the handle without `credo.View()` claims the resource and is refused — at the registration for a value handed in (`ProvideValue`, `Manage`), at the start for a value a constructor builds — naming the owner and the remedies: declare it a view, or hold the handle in a named field.
+- A plain holder is not a component, so it takes neither option and panics at the call with one. A wrapper that embeds the handle, bound beside it, claims the resource and is refused — at the registration for a value handed in (`ProvideValue`, `Manage`), at the start for a value a constructor builds — naming the owner and the remedies: bind one of the two, or hold the handle in a named field.
 - A wrapper with readiness of its own, one that overrides the `Ready` it embeds, holds the handle in a named field, so that it is a resource of its own.
 - A value a constructor builds that is not a binding — a worker's, or one from a constructor handed to `Manage` — and that embeds the handle fails the start; such a value holds the handle in a named field ([container spec](container.md#one-owner-per-resource)).
 
 #### Naming and several databases
 
-`credo.ComponentName(name)` on `Provide` or `ProvideValue` names the binding's component in `/ready`, in a `*credo.LifecycleError` and in the lifecycle's records; a duplicate name panics at the call, and a view takes none, since the name is the owner's. The default name is the binding's type, such as `*sqldb.DB`. Each database beyond a default `*sqldb.DB` is a wrapper type, bound once:
+`credo.ComponentName(name)` on `Provide` or `ProvideValue` names the binding's component in `/ready`, in a `*credo.LifecycleError` and in the lifecycle's records; a duplicate name panics at the call, and a plain holder takes none, since the name is the owner's. The default name is the binding's type, such as `*sqldb.DB`. Each database beyond a default `*sqldb.DB` is a wrapper type, bound once:
 
 ```go
 type PrimaryDB struct{ *sqldb.DB }
@@ -204,7 +205,7 @@ func NewReportRepo(db AnalyticsDB) *ReportRepo { return &ReportRepo{db: db.DB} }
 ```
 
 - The constructor's signature names the database; the compiler and `Finalize` check the choice, and the graph orders each database's start and stop by its consumers. Each `*sqldb.DB` owns its transaction scope, so the transactions of two databases never meet.
-- An interface view is `app.Alias[I, T]()`, never a second binding.
+- An interface over a database is `app.Alias[I, T]()`, never a second binding.
 - A constructor that needs the raw handle unwraps it (`db.DB`, or `db.Client()` for Bun) instead of binding it again.
 - A generic repository is instantiated per wrapper: `NewOutboxRepo[PrimaryDB]` and `NewOutboxRepo[AnalyticsDB]` are two bindings.
 - A wrapper may also be bound through a constructor that returns it (`func NewPrimaryDB(cfg PrimaryConfig) (PrimaryDB, error)`); the start walk builds it.
@@ -311,12 +312,14 @@ Each proxy type:
 
 Curated builder methods:
 
-- **`SelectQuery`**: `Model`, `Column`, `ColumnExpr`, `ExcludeColumn`, `TableExpr`, `Join`, `JoinOn`, `JoinOnOr`, `Where`, `WhereOr`, `WherePK`, `OrderExpr`, `Limit`, `Offset`, `Relation`, `Distinct`, `GroupExpr`, `Having`, `Clone`, `Conn`.
+- **`SelectQuery`**: `Model`, `Column`, `ColumnExpr`, `ExcludeColumn`, `TableExpr`, `Join`, `JoinOn`, `JoinOnOr`, `Where`, `WherePK`, `OrderExpr`, `Limit`, `Offset`, `Relation`, `Distinct`, `GroupExpr`, `Having`, `Clone`, `Conn`.
 - **`InsertQuery`**: `Model`, `Column`, `Value`, `On`, `Set`, `Returning`, `Conn`.
 - **`UpdateQuery`**: `Model`, `Column`, `Set`, `Where`, `WherePK`, `Returning`, `OmitZero`, `Conn`.
 - **`DeleteQuery`**: `Model`, `Where`, `WherePK`, `Returning`, `Conn`.
 
-Every proxy also has `Apply` and `Unwrap`, and `SelectQuery`, `UpdateQuery`, and `DeleteQuery` have `ApplyFilter` ([escape hatches](#escape-hatches)). A predicate the curated set lacks on a query type — `WhereOr` on an update or a delete, for example — goes through `ApplyFilter`, and any other builder method through `Apply`, whose query `Count` and `Page` cannot prove ([pagination spec](pagination.md#logical-total-and-supported-count-shapes)).
+No proxy has `WhereOr`: an `OR` at the root of a WHERE clause joins every condition beside it as one more alternative, so `ApplyFilter(scope).WhereOr("grp = ?", "z")` would read `WHERE ((tenant = 'a')) OR (grp = 'z')` and return rows of every tenant. An `OR` is written inside one `Where` — `Where("grp = ? OR grp = ?", "x", "z")`, which Bun parenthesizes — or inside an `ApplyFilter` callback with `Filter.WhereOr`, whose conditions form one group; both keep the query provable for `Count` and `Page`. An `OR` meant to reach conditions added elsewhere goes through `Apply`, whose query `Count` and `Page` cannot prove.
+
+Every proxy also has `Apply` and `Unwrap`, and `SelectQuery`, `UpdateQuery`, and `DeleteQuery` have `ApplyFilter` ([escape hatches](#escape-hatches)). A predicate the curated set lacks on a query type — `WhereGroup` or a soft-delete predicate, for example — goes through `ApplyFilter`, and any other builder method through `Apply`, whose query `Count` and `Page` cannot prove ([pagination spec](pagination.md#logical-total-and-supported-count-shapes)).
 
 The curated `Limit(int)` and `Offset(int)` methods forward every value to Bun, which takes and stores both as `int64`. Zero and negative values keep Bun's semantics: the clause is omitted. Calling raw Bun through `Apply` or `Unwrap` is an explicit escape hatch whose `Limit` and `Offset` take `int64`.
 
@@ -358,10 +361,12 @@ They are model-less like `One` and `All`; the [pagination spec](pagination.md#ad
 // cannot prove the total of a query built with it.
 func (q *SelectQuery) Apply(fns ...func(*bun.SelectQuery) *bun.SelectQuery) *SelectQuery
 
-// ApplyFilter applies fn to the query's WHERE clause through a *Filter, so
-// one predicate scopes a select, an update and a delete. Interceptors and
-// the automatic total are preserved; nil is a no-op. Available on
-// SelectQuery, UpdateQuery, DeleteQuery.
+// ApplyFilter adds the conditions fn adds through a *Filter to the query's
+// WHERE clause as one group joined with AND, so one predicate scopes a
+// select, an update and a delete, and an OR inside fn stays inside it.
+// Interceptors and the automatic total are preserved; a fn that adds
+// nothing adds no group, and nil is a no-op. Available on SelectQuery,
+// UpdateQuery, DeleteQuery.
 func (q *SelectQuery) ApplyFilter(fn func(*Filter)) *SelectQuery
 
 // Unwrap returns the underlying *bun.SelectQuery for builder-only use.
@@ -382,7 +387,7 @@ func (f *Filter) WhereDeleted() *Filter
 func (f *Filter) WhereAllWithDeleted() *Filter
 ```
 
-`Filter`'s methods are `Where`, `WhereOr`, `WhereGroup`, whose callback takes a `*Filter` and adds its conditions as one parenthesized group joined with `sep`, `WherePK`, `WhereDeleted` and `WhereAllWithDeleted`, each forwarding to the Bun method of its name on the proxied query and returning the `*Filter` for chaining. `Filter` is Credo's type, so the callback has no Bun type to assert and no builder to return, and a query built with `ApplyFilter` keeps its automatic total whatever the callback does. `Filter` forwards only the methods it names: a method a later Bun adds to its builder changes nothing here. A callback that needs more than predicates uses `Apply`, whose query `Count` and `Page` cannot prove. The rationale and the rejected builder forms are in [ADR-015](../adr/015-data-access.md#query-proxies).
+`Filter`'s methods are `Where`, `WhereOr`, `WhereGroup`, whose callback takes a `*Filter` and adds its conditions as one parenthesized group joined with `sep`, `WherePK`, `WhereDeleted` and `WhereAllWithDeleted`, each forwarding to the Bun method of its name on the proxied query and returning the `*Filter` for chaining. Each `ApplyFilter` call adds the conditions its callback adds as one parenthesized group, joined to the rest of the WHERE clause with `AND`: with a tenant scope and then a callback that adds `Where("grp = ?", "x").WhereOr("grp = ?", "z")`, the query reads `WHERE ((tenant = 'a')) AND ((grp = 'x') OR (grp = 'z'))`, and the scope holds with the two calls in the other order too, so an `OR` inside one callback never reaches a condition another call added. A callback that adds no condition adds no group, and a `WhereOr` that begins a callback begins its group. `WherePK`, `WhereDeleted` and `WhereAllWithDeleted` act on the whole query, not on the group: Bun writes their condition after every group, joined with `AND`. `Filter` is Credo's type, so the callback has no Bun type to assert and no builder to return, and a query built with `ApplyFilter` keeps its automatic total whatever the callback does. `Filter` forwards only the methods it names: a method a later Bun adds to its builder changes nothing here. A callback that needs more than predicates uses `Apply`, whose query `Count` and `Page` cannot prove. The rationale and the rejected builder forms are in [ADR-015](../adr/015-data-access.md#query-proxies).
 
 ### Proxy Guardrails
 
@@ -403,7 +408,7 @@ func (db *DB) QueryRow(ctx context.Context, dest any, query string, args ...any)
 func (db *DB) Query(ctx context.Context, dest any, query string, args ...any) error
 ```
 
-6. **ApplyFilter: predicates land on the proxied query** — the `Filter` forwards each predicate to the proxied query, so terminals keep TX injection and error mapping exactly as with `Apply`, and the query keeps its automatic total. A nil fn is a no-op.
+6. **ApplyFilter: each call is one group on the proxied query** — the `Filter` forwards each predicate to the proxied query, and the conditions one call's callback adds form one group joined to the WHERE clause with `AND`, so a scope one call adds holds against an `OR` another adds. Terminals keep TX injection and error mapping exactly as with `Apply`, and the query keeps its automatic total. A callback that adds no condition adds no group; a nil fn is a no-op.
 
 7. **Escape hatches make the total the caller's** — `Count` and `Page` fail before I/O with `ErrUnsupportedCountQuery` for a query built with `Apply`, `Unwrap` or a `Relation` callback, whose changes the wrapper cannot see; the caller pages it with `PageWithCount` ([pagination spec](pagination.md#logical-total-and-supported-count-shapes)). Executing a terminal through `Unwrap` bypasses every proxy guarantee.
 

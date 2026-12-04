@@ -20,6 +20,7 @@ import (
 	"github.com/uptrace/bun/dialect/sqlitedialect"
 
 	"github.com/credo-go/credo"
+	"github.com/credo-go/credo/store"
 	"github.com/credo-go/credo/store/sqldb"
 )
 
@@ -337,10 +338,16 @@ func TestStart_LogsThePoolWarning(t *testing.T) {
 	}
 }
 
-// ordersDB is a semantic wrapper: it embeds the handle and keeps no state
-// of its own, so it shares the handle's resource identity and is bound as a
-// view of it.
-type ordersDB struct{ *sqldb.DB }
+// ordersDB is a semantic wrapper: it holds the handle in a named field,
+// keeps no state of its own and forwards the handle's resource identity, so
+// it is a holder of the handle's resource.
+type ordersDB struct{ db *sqldb.DB }
+
+func (o *ordersDB) ResourceIdentity() any { return o.db.ResourceIdentity() }
+
+// ordersEmbed embeds the handle, so it shows the handle's lifecycle and
+// shares its identity: beside the handle, a second owner.
+type ordersEmbed struct{ *sqldb.DB }
 
 // ordersConsumer depends on the wrapper.
 type ordersConsumer struct {
@@ -349,15 +356,16 @@ type ordersConsumer struct {
 }
 
 func (c *ordersConsumer) Shutdown(ctx context.Context) error {
-	c.openAtShutdown = c.db.Ping(ctx) == nil
+	c.openAtShutdown = c.db.db.Ping(ctx) == nil
 	return nil
 }
 
 // TestComponent_RawAndWrapperAreOneDatabase: a raw handle and a wrapper that
-// embeds it, declared a view, give one ping, one readiness entry and one
-// teardown, the handle's, after the consumers of both, in either
-// registration order; the entry carries the name the handle's registration
-// gives.
+// holds it in a named field and forwards its identity give one ping, one
+// readiness entry and one teardown, the handle's, after the consumers of
+// both, in either registration order, the wrapper handed in or built by a
+// constructor that takes the handle; the entry carries the name the
+// handle's registration gives.
 func TestComponent_RawAndWrapperAreOneDatabase(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -366,15 +374,15 @@ func TestComponent_RawAndWrapperAreOneDatabase(t *testing.T) {
 	}{
 		{"raw first", func(app *credo.App, db *sqldb.DB) {
 			app.ProvideValue(db, credo.ComponentName("primary"))
-			app.ProvideValue(&ordersDB{DB: db}, credo.View())
+			app.ProvideValue(&ordersDB{db: db})
 		}, "primary"},
 		{"wrapper first", func(app *credo.App, db *sqldb.DB) {
-			app.ProvideValue(&ordersDB{DB: db}, credo.View())
+			app.ProvideValue(&ordersDB{db: db})
 			app.ProvideValue(db, credo.ComponentName("primary"))
 		}, "primary"},
 		{"wrapper built by a constructor", func(app *credo.App, db *sqldb.DB) {
 			app.ProvideValue(db)
-			app.Provide(func(d *sqldb.DB) *ordersDB { return &ordersDB{DB: d} }, credo.View())
+			app.Provide(func(d *sqldb.DB) *ordersDB { return &ordersDB{db: d} })
 		}, "*sqldb.DB"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -411,59 +419,63 @@ func TestComponent_RawAndWrapperAreOneDatabase(t *testing.T) {
 	}
 }
 
-// TestComponent_TheEntryIsTheOwners: the readiness entry is the handle's,
-// so a wrapper that embeds the handle and carries credo.OptionalReadiness()
-// or a name of its own is refused — beside the handle, as a second owner;
-// declared a view, as an option only the owner takes — at the call for
-// ProvideValue and at the start when a Provide constructor builds it.
+// TestComponent_TheEntryIsTheOwners: the readiness entry is the handle's, so
+// a wrapper that embeds the handle and carries credo.OptionalReadiness() or
+// a name of its own is refused beside the handle as a second owner — at the
+// call for ProvideValue and at the start when a Provide constructor builds
+// it — naming the remedies, and a wrapper that holds the handle, which is
+// not a component, cannot carry either option.
 func TestComponent_TheEntryIsTheOwners(t *testing.T) {
-	const prefix = "credo: App.ProvideValue[*sqldb_test.ordersDB]: "
-	const viewMsg = prefix + "credo.View() declares *sqldb_test.ordersDB a view of a resource another " +
-		"registration owns, and the tier, the name, the readiness entry and the teardown of a resource are its " +
-		"owner's alone; give %s to the owner's registration, or drop credo.View()"
-	const ownerMsg = prefix + "*sqldb_test.ordersDB holds the resource that the ProvideValue binding of " +
-		"*sqldb.DB owns, and a resource has one owner; declare *sqldb_test.ordersDB a view: give credo.View() " +
-		"to its registration in place of %s, which only the owner takes, or, when *sqldb_test.ordersDB releases " +
-		"state of its own, hold the *sqldb.DB in a named field of *sqldb_test.ordersDB, so that it is a " +
-		"resource of its own"
+	const prefix = "credo: App.ProvideValue[*sqldb_test.ordersEmbed]: "
+	const ownerMsg = "*sqldb_test.ordersEmbed holds the resource that the ProvideValue binding of *sqldb.DB owns, " +
+		"and a resource has one owner; bind one of the two, or hold the *sqldb.DB in a named field of " +
+		"*sqldb_test.ordersEmbed, and order the *sqldb_test.ordersEmbed after the *sqldb.DB: make it a resource " +
+		"of its own, built by "
 	for _, tc := range []struct {
-		name   string
-		option credo.RegistrationOption
-		given  string
+		name       string
+		option     credo.RegistrationOption
+		holderWant string
 	}{
-		{"OptionalReadiness", credo.OptionalReadiness(), "credo.OptionalReadiness()"},
-		{"ComponentName", credo.ComponentName("orders"), "credo.ComponentName"},
+		{"OptionalReadiness", credo.OptionalReadiness(), "credo.OptionalReadiness() on *sqldb_test.ordersDB, " +
+			"which plans no readiness entry: its type shows no Ready method; give the option to a registration " +
+			"whose type shows Ready"},
+		{"ComponentName", credo.ComponentName("orders"), `credo.ComponentName("orders") on *sqldb_test.ordersDB, ` +
+			"which is not a component: it shows no Shutdown method and has no credo.CloseOnShutdown(), and the " +
+			"name is planned before the value exists; give *sqldb_test.ordersDB a Shutdown method, or provide the " +
+			"concrete type that has one"},
 	} {
-		t.Run(tc.name+" on a view", func(t *testing.T) {
+		t.Run(tc.name+" on a holder", func(t *testing.T) {
 			db := openGateDB(t, newGateConnector(t, gateAccept), sqldb.Config{})
 			app := newComponentApp(t, nil)
-			want := fmt.Sprintf(viewMsg, tc.given)
+			app.ProvideValue(db)
+			want := "credo: App.ProvideValue[*sqldb_test.ordersDB]: " + tc.holderWant
 			defer func() {
 				if r := recover(); fmt.Sprint(r) != want {
 					t.Fatalf("panic = %v\nwant  %s", r, want)
 				}
 			}()
-			app.ProvideValue(&ordersDB{DB: db}, credo.View(), tc.option)
+			app.ProvideValue(&ordersDB{db: db}, tc.option)
 		})
 		t.Run(tc.name+" on a second owner, ProvideValue", func(t *testing.T) {
 			db := openGateDB(t, newGateConnector(t, gateAccept), sqldb.Config{})
 			app := newComponentApp(t, nil)
 			app.ProvideValue(db)
-			want := fmt.Sprintf(ownerMsg, tc.given)
+			want := prefix + ownerMsg + "a constructor that takes the *sqldb.DB, or, when it releases no state of " +
+				"its own, a holder that forwards the identity of the *sqldb.DB with a ResourceIdentity method"
 			defer func() {
 				if r := recover(); fmt.Sprint(r) != want {
 					t.Fatalf("panic = %v\nwant  %s", r, want)
 				}
 			}()
-			app.ProvideValue(&ordersDB{DB: db}, tc.option)
+			app.ProvideValue(&ordersEmbed{DB: db}, tc.option)
 		})
 		t.Run(tc.name+" on a second owner, Provide", func(t *testing.T) {
 			db := openGateDB(t, newGateConnector(t, gateAccept), sqldb.Config{})
 			app := newComponentApp(t, nil)
 			app.ProvideValue(db)
-			app.Provide(func(d *sqldb.DB) *ordersDB { return &ordersDB{DB: d} }, tc.option)
+			app.Provide(func(d *sqldb.DB) *ordersEmbed { return &ordersEmbed{DB: d} }, tc.option)
 			err := app.Start(t.Context())
-			want := strings.TrimPrefix(fmt.Sprintf(ownerMsg, tc.given), prefix)
+			want := ownerMsg + "its constructor, which takes the *sqldb.DB"
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("Start() = %v\nwant it to contain %s", err, want)
 			}
@@ -547,6 +559,91 @@ func TestComponent_DownDatabaseInReady(t *testing.T) {
 	}
 	if err := db.Ready(t.Context()); !errors.Is(err, errRefused) {
 		t.Errorf("Ready() = %v, want it to wrap the ping's cause", err)
+	}
+}
+
+// TestComponent_ReadyAgreesWithHealth: on every path by which Health reports
+// a status other than up, Ready's error names that status and wraps that
+// cause; when Health is up, Ready is nil. Ready pings once and reads nothing
+// else.
+func TestComponent_ReadyAgreesWithHealth(t *testing.T) {
+	tests := []struct {
+		name string
+		// fail puts the database into the failing state and returns the
+		// context the two calls take.
+		fail func(t *testing.T, g *gateConnector, db *sqldb.DB) context.Context
+		want error
+	}{
+		{
+			name: "connection refused",
+			fail: func(t *testing.T, g *gateConnector, db *sqldb.DB) context.Context {
+				g.mode.Store(gateRefuse)
+				db.Client().DB.SetMaxIdleConns(0) // the pooled connection goes; the next ping dials
+				return t.Context()
+			},
+			want: errRefused,
+		},
+		{
+			name: "closed database",
+			fail: func(t *testing.T, _ *gateConnector, db *sqldb.DB) context.Context {
+				if err := db.Shutdown(t.Context()); err != nil {
+					t.Fatalf("Shutdown() = %v", err)
+				}
+				return t.Context()
+			},
+		},
+		{
+			name: "deadline while dialing",
+			fail: func(t *testing.T, g *gateConnector, db *sqldb.DB) context.Context {
+				g.mode.Store(gateHang)
+				db.Client().DB.SetMaxIdleConns(0)
+				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+				t.Cleanup(cancel)
+				return ctx
+			},
+			want: context.DeadlineExceeded,
+		},
+		{
+			name: "canceled context",
+			fail: func(t *testing.T, _ *gateConnector, _ *sqldb.DB) context.Context {
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				return ctx
+			},
+			want: context.Canceled,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := newGateConnector(t, gateAccept)
+			db := openGateDB(t, g, sqldb.Config{MaxOpen: 2})
+			if err := db.Ready(t.Context()); err != nil {
+				t.Fatalf("Ready() on a database that answers = %v, want nil", err)
+			}
+			if h := db.Health(t.Context()); h.Status != store.StatusUp {
+				t.Fatalf("Health() on a database that answers = %v, want up", h.Status)
+			}
+
+			ctx := tt.fail(t, g, db)
+			h := db.Health(ctx)
+			if h.Status != store.StatusDown || h.Cause == nil {
+				t.Fatalf("Health() = %v with cause %v, want down with a cause", h.Status, h.Cause)
+			}
+			pings := g.pings.Load()
+			err := db.Ready(ctx)
+			if err == nil {
+				t.Fatal("Ready() = nil, want an error where Health is down")
+			}
+			if want := fmt.Sprintf("sqldb: database is %s: %s", h.Status, h.Cause); err.Error() != want {
+				t.Errorf("Ready() = %q, want %q", err, want)
+			}
+			if tt.want != nil && !errors.Is(err, tt.want) {
+				t.Errorf("Ready() = %v, want it to wrap %v", err, tt.want)
+			}
+			if got := g.pings.Load() - pings; got > 1 {
+				t.Errorf("Ready() sent %d pings, want at most one", got)
+			}
+		})
 	}
 }
 

@@ -211,9 +211,9 @@ func (lm *lifecycleManager) build(r *startRun, u *di.Unit) (value any, ok bool, 
 
 // startWalk runs the start walk: per tier, internal then ingress, it builds
 // each planned component in dependency order and calls its Start, then runs
-// the tier's start hooks FIFO, then refuses a view whose resource no
-// registration owns. It stops at the first failure or at an interrupt; on
-// success it stores running, unless an interrupt came first.
+// the tier's start hooks FIFO. A tier whose plan cannot place a unit fails
+// before its first build. It stops at the first failure or at an interrupt;
+// on success it stores running, unless an interrupt came first.
 func (lm *lifecycleManager) startWalk(r *startRun) startOutcome {
 	c := lm.deps.container
 	for _, s := range lm.frameworkSteps {
@@ -226,7 +226,15 @@ func (lm *lifecycleManager) startWalk(r *startRun) startOutcome {
 		}
 	}
 	for _, tier := range []Tier{TierInternal, TierIngress} {
-		for _, u := range c.StartPlan(di.Tier(tier)) {
+		plan, unplaced := c.StartPlan(di.Tier(tier))
+		if unplaced != nil {
+			// No order starts them, so the tier starts nothing; the entry
+			// is the earliest registered, and its error names them all.
+			r.report.add(LifecycleEntry{Name: unplaced.Units[0].Name(), Tier: tier, Phase: PhaseStart,
+				Outcome: OutcomeFailed, Err: unplaced})
+			return startFailed
+		}
+		for _, u := range plan {
 			if r.isInterrupted() {
 				return startInterrupted
 			}

@@ -3,6 +3,7 @@ package credo
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -265,6 +266,9 @@ func (app *App) redirectTrailingSlash301or308(c *Context, r *http.Request, altPa
 // resolveStatusHandler looks for a custom app-level status handler,
 // falling back to sentinel errors.
 func (app *App) resolveStatusHandler(c *Context, code int) error {
+	if app.debug {
+		app.notePreflightRefused(c, code)
+	}
 	if app.statusHandlers != nil {
 		if h, ok := app.statusHandlers[code]; ok {
 			return h(c)
@@ -278,6 +282,37 @@ func (app *App) resolveStatusHandler(c *Context, code int) error {
 	default:
 		return NewHTTPError(code)
 	}
+}
+
+// preflightRefusedMessage is the debug-mode record of a CORS preflight the
+// router itself refused.
+const preflightRefusedMessage = "credo: the router refused a CORS preflight that no middleware answered. " +
+	"The routed tier (app.Middleware, a group's or a route's middleware) does not run for the router's own 404 and 405, " +
+	"so CORS registered there never sees a preflight no route serves. " +
+	"Register it before routing: app.PreRouting(middleware.CORS(...))"
+
+// notePreflightRefused reports, in debug mode and once per App, a CORS
+// preflight that reached the router's own 404 or 405: an OPTIONS request with
+// Origin and Access-Control-Request-Method that no route serves and no
+// pre-routing middleware answered. The usual cause is CORS registered on the
+// routed tier, which adds its headers to a matched GET and never runs for a
+// preflight, while the browser reports only that the preflight failed.
+//
+// The router cannot tell that App from one that has no CORS on purpose, and
+// any outside client can send a preflight, so the record is a debug-mode one.
+// It is written before a custom status handler runs: a handler does not
+// suppress it.
+func (app *App) notePreflightRefused(c *Context, code int) {
+	r := c.request.Request
+	if r.Method != http.MethodOptions || r.Header.Get("Origin") == "" ||
+		r.Header.Get("Access-Control-Request-Method") == "" {
+		return
+	}
+	if !app.preflightRefusedReported.CompareAndSwap(false, true) {
+		return
+	}
+	c.baseLogger().LogAttrs(c.head, slog.LevelWarn, preflightRefusedMessage,
+		slog.String("path", r.URL.Path), slog.Int("status", code))
 }
 
 // addRoute creates a Route owned by group g and inserts a routeHandler
@@ -407,7 +442,7 @@ func (w *discardBodyWriter) Unwrap() http.ResponseWriter {
 // The pattern may carry parameters ("/t/{tenant}", "/v/{major}.{minor}",
 // "/y/{year:[0-9]{4}}"). The handler then receives the path below the matched
 // prefix, and each parameter of the prefix as a path value: a stdlib handler
-// reads it with r.PathValue("tenant") or [URLParam], a mounted Credo app with
+// reads it with r.PathValue("tenant"), a mounted Credo app with
 // c.Request().PathValue("tenant") — [Request.RouteParam] returns that app's
 // own route parameters only. Path values the request already carried are
 // kept; a name used again holds the value of the prefix closest to the

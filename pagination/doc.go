@@ -40,10 +40,21 @@
 //
 // # JSON Response
 //
-// [Page.ToDataMeta] splits the page into a data slice and a [Meta] struct
-// suitable for JSON serialization:
+// A [Page] is a JSON body by itself: its tags name the members records,
+// total_count, page, per_page and total_pages. An application without a
+// response envelope writes the page:
+//
+//	return c.Response().JSON(http.StatusOK, page)
+//
+// An application whose responses go through a success renderer splits the
+// page with [Page.ToDataMeta] and hands the two parts to Render, so the
+// envelope carries the records as its data and the [Meta] as its metadata:
 //
 //	data, meta := page.ToDataMeta()
+//	return c.Render(http.StatusOK, data, credo.RenderMeta(meta))
+//
+// Without a renderer, Render writes the data alone and reports the dropped
+// metadata, so that path is for an application with an envelope.
 //
 // # Sort Safety
 //

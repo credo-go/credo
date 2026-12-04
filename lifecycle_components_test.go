@@ -225,16 +225,19 @@ type ctxStarter struct{ fn func(context.Context) }
 func (s *ctxStarter) Start(ctx context.Context) error { s.fn(ctx); return nil }
 func (s *ctxStarter) Shutdown(context.Context) error  { return nil }
 
-// TestComponents_StartIsCalledOnce: a component bound under two types — a
-// pointer and an interface view over it — starts and stops once, through
-// its owner.
+// TestComponents_StartIsCalledOnce: a component resolved under two types — a
+// pointer and an interface over it, an alias of the pointer — starts and
+// stops once, through its owner.
 func TestComponents_StartIsCalledOnce(t *testing.T) {
 	j := &journal{}
 	app := mustNew(t)
 	p := &partA{&part{name: "shared", j: j}}
 	app.ProvideValue[*partA](p)
-	app.ProvideValue[fullComponent](p, credo.View())
+	app.Alias[fullComponent, *partA]()
 	startComponents(t, app)
+	if got := app.MustResolve[fullComponent](); got != fullComponent(p) {
+		t.Errorf("Resolve[fullComponent]() = %v, want the pointer's value", got)
+	}
 	if err := shutdownApp(t, app, 2*time.Second); err != nil {
 		t.Fatalf("Shutdown() = %v", err)
 	}

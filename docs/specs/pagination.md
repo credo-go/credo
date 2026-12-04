@@ -15,7 +15,7 @@ Key design properties:
 - **ORM-agnostic core** — `Page[T]`, `Meta`, `PageRequest`, `SortRequest` and `SortConfig` import only the standard library: types, normalization, and sort validation.
 - **Exact totals or an error** — `Page.Total` is the number of rows the data query returns without its LIMIT and OFFSET, from Bun's count on a query the wrapper can prove; any other query fails before I/O and pages with the caller's count through `PageWithCount` ([logical total](#logical-total-and-supported-count-shapes)). Unknown totals are not encoded in `Page`.
 - **Metadata computed once, carried across mapping** — a `Page[T]`'s pagination metadata (`Total`, `Page`, `PerPage`, `TotalPages`) is computed once, by `Page[T]` or `NewPage`, and never recomputed or hand-copied. When the response carries the queried type, `Page[T]` returns it directly; for a model→DTO response, build `Page[Model]` and `Map` it to `Page[DTO]` — `Page.Map` carries the metadata over.
-- **Forgiving input policy, strict execution** — `Normalize()` converts zero/negative values to defaults and caps `PerPage` at `MaxPerPage` (50); `NormalizeWithMax(n)` applies a custom cap per endpoint. Both mutate the request. `Offset()` and adapter terminals are strict, non-mutating execution boundaries: invalid values return `ErrInvalidPageRequest` rather than being silently normalized into a different query, and a valid custom `PerPage` above 50 is kept.
+- **Forgiving input policy, strict execution** — `Normalize()` converts zero/negative values to defaults and caps `PerPage` at `MaxPerPage` (100); an absent `PerPage` becomes `DefaultPerPage` (20), below the maximum, so a request's `per_page` raises the page size as well as lowers it. `NormalizeWithMax(n)` applies a custom cap per endpoint. Both mutate the request. `Offset()` and adapter terminals are strict, non-mutating execution boundaries: invalid values return `ErrInvalidPageRequest` rather than being silently normalized into a different query, and a valid custom `PerPage` above 100 is kept.
 - **Request binding** — `PageRequest` and `SortRequest` are embeddable structs that work with `ctx.Request().BindQuery(&filter)` via `query:"..."` tags.
 - **SQL injection prevention** — `SortRequest.ValidateSort` validates sort fields against a whitelist. Only pre-approved DB columns can appear in ORDER BY; unknown fields fall back to the configured default silently.
 - **Cursor API not exported yet** — the forward-only contract is designed below, but its consumer, Bun-hook, and real-database gates remain open.
@@ -31,7 +31,7 @@ Key design properties:
 │  Controller: ctx.Request().BindQuery(&filter)            │
 │  Repository: query.Page[Model](ctx, &filter.PageRequest) │
 │  Service:    modelPage.Map(toResponseDTO)                │
-│  Controller: page.ToDataMeta() → JSON response           │
+│  Controller: Response.JSON(200, page)                    │
 └────────────────────────────┬─────────────────────────────┘
                              │ uses types
 ┌────────────────────────────▼─────────────────────────────┐
@@ -66,15 +66,16 @@ type SortRequest struct {
 
 // Page is a generic paginated result. Its metadata is computed once and
 // carried over by Map, so model→DTO is Page[Model] → Map → Page[DTO].
+// It is a JSON body by itself: the tags use the names Meta uses.
 type Page[T any] struct {
-    Records    []T
-    Total      int64
-    Page       int
-    PerPage    int
-    TotalPages int64
+    Records    []T   `json:"records"`
+    Total      int64 `json:"total_count"`
+    Page       int   `json:"page"`
+    PerPage    int   `json:"per_page"`
+    TotalPages int64 `json:"total_pages"`
 }
 
-// Meta is pagination metadata for JSON serialization.
+// Meta is the pagination metadata an envelope carries beside the records.
 type Meta struct {
     Total      int64 `json:"total_count"`
     Page       int   `json:"page"`
@@ -137,8 +138,8 @@ func (p *Page[T]) HasNext() bool
 // HasPrev reports whether there is a page before the current one.
 func (p *Page[T]) HasPrev() bool
 
-// ToDataMeta splits Page into records slice + Meta for JSON response.
-// Meta includes HasNext and HasPrev fields.
+// ToDataMeta splits Page into the records slice and a Meta, the two parts
+// a response envelope carries apart. Meta includes HasNext and HasPrev.
 func (p *Page[T]) ToDataMeta() ([]T, *Meta)
 
 // Map returns a new Page[U] with each record transformed by fn, carrying
@@ -151,9 +152,9 @@ func (p *Page[T]) Map[U any](fn func(T) U) *Page[U]
 
 ```go
 DefaultPage    = 1
-DefaultPerPage = 50
+DefaultPerPage = 20
 MinPerPage     = 1
-MaxPerPage     = 50
+MaxPerPage     = 100
 ```
 
 ## Adapter: `SelectQuery.Page[T]`
@@ -361,13 +362,34 @@ func (h *ProductHandler) List(ctx *credo.Context) error {
         return err // framework classifies, logs, and renders the response
     }
 
-    data, meta := page.ToDataMeta()
-    return ctx.Response().JSON(http.StatusOK, map[string]any{
-        "data": data,
-        "meta": meta,
-    })
+    return ctx.Response().JSON(http.StatusOK, page)
 }
 ```
+
+### The response body
+
+A `Page[T]` is a JSON body by itself. Its tags name the members as `Meta` names them, and the application's JSON profile reaches the records as it reaches any struct:
+
+```json
+{
+  "records": [{ "id": 1, "name": "Widget" }],
+  "total_count": 41,
+  "page": 2,
+  "per_page": 20,
+  "total_pages": 3
+}
+```
+
+The body does not carry `has_next` and `has_prev`: a client derives them from `page` and `total_pages`. Nil records are written as `[]`.
+
+Which call writes a page depends on whether the application has a response envelope:
+
+| The application | The handler writes |
+| --- | --- |
+| Has no `SuccessRenderer` | `ctx.Response().JSON(http.StatusOK, page)` |
+| Has a `SuccessRenderer` | `data, meta := page.ToDataMeta()` and `ctx.Render(http.StatusOK, data, credo.RenderMeta(meta))`: the envelope carries the records as its data and the `Meta`, with `has_next` and `has_prev`, as its metadata |
+
+`Render` without a renderer writes the data alone and reports the dropped `RenderMeta` ([Context spec](context.md)), so the second row is for an application with an envelope.
 
 ## Cursor/Keyset Design Gate
 
@@ -397,7 +419,7 @@ The planned core names are `CursorRequest`, `CursorPage[T]`, and `CursorMeta`; t
 
 ### Terminal-owned keyset
 
-The terminal owns ordering through an immutable adapter-level keyset spec. The first delivery accepts only a model-less default full-model SELECT plus curated `Where` or `ApplyFilter` predicates whose top-level separator is AND. `WherePK` is excluded because Bun resolves it when the model-less builder is composed, before the typed terminal supplies `T`, and records an unrecoverable builder error. A top-level `WhereOr` is also rejected: appending the cursor ladder could otherwise produce `A OR (B AND cursor)` instead of `(A OR B) AND cursor`. An OR filter must first be enclosed in one `Filter.WhereGroup` through `ApplyFilter`; the resulting group itself joins the root with AND. The terminal validates this final WHERE tree before I/O. It also rejects custom `Column`/`ColumnExpr`/`ExcludeColumn`/`TableExpr`/`Apply`, joins, root ORDER/LIMIT/OFFSET/lock, and distinct, aggregate, grouped, compound, or otherwise non-row-shaped sources. Full-model projection ensures every cursor key was actually scanned into `T`. A join can multiply one model row, so a root-table unique id is not necessarily unique in the SQL result. Supporting joins or projections requires a later logical-row uniqueness/projection proof. This fail-loud boundary prevents the token's order and the executed SQL order from diverging.
+The terminal owns ordering through an immutable adapter-level keyset spec. The first delivery accepts only a model-less default full-model SELECT plus curated `Where` and `ApplyFilter` predicates. Each of them joins the root of the WHERE clause with AND: `Where` adds one condition, which Bun parenthesizes, each `ApplyFilter` call adds its callback's conditions as one group, and no proxy has `WhereOr` ([store spec](store.md#query-builders)). An `OR` therefore sits inside one condition or one group, and appending the cursor ladder yields `(A OR B) AND cursor`, never `A OR (B AND cursor)`; an `OR` at the root is reachable only through `Apply`, which the terminal rejects. `WherePK` is excluded, through `ApplyFilter` as well, because Bun resolves it when the model-less builder is composed, before the typed terminal supplies `T`, and records an unrecoverable builder error. It also rejects custom `Column`/`ColumnExpr`/`ExcludeColumn`/`TableExpr`/`Apply`, joins, root ORDER/LIMIT/OFFSET/lock, and distinct, aggregate, grouped, compound, or otherwise non-row-shaped sources. Full-model projection ensures every cursor key was actually scanned into `T`. A join can multiply one model row, so a root-table unique id is not necessarily unique in the SQL result. Supporting joins or projections requires a later logical-row uniqueness/projection proof. This fail-loud boundary prevents the token's order and the executed SQL order from diverging.
 
 The first delivery also rejects model types that implement Bun SELECT, append-model, or row/result scan hooks. A pre-query hook can replace the model or alter query shape/order/window; `AfterScanRow` or `AfterSelect` can mutate a cursor key after SQL ordering but before token generation. Bun v1.3.0 exposes no public seam that lets Credo apply and verify terminal-owned state after all of those hooks, so accepting hook-capable models would make fail-loud behavior unprovable.
 

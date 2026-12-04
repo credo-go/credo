@@ -1,6 +1,7 @@
 package sqldb_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/uptrace/bun"
@@ -66,13 +67,32 @@ func TestQueryProxyBuilders(t *testing.T) {
 		q := db.Select(&users).
 			Column("id", "name").
 			Distinct().
-			WhereOr("id = ?", 1).
+			Where("id = ? OR id = ?", 1, 2).
 			GroupExpr("name").
 			Having("COUNT(*) > ?", 0).
-			ApplyFilter(func(f *sqldb.Filter) { f.WhereOr("id = ?", 2) }).
+			ApplyFilter(func(f *sqldb.Filter) { f.Where("id = ?", 1).WhereOr("id = ?", 2) }).
 			Apply(func(sq *bun.SelectQuery) *bun.SelectQuery { return sq })
 		if q.Unwrap() == nil {
 			t.Fatal("Select Unwrap returned nil")
+		}
+	})
+
+	t.Run("no proxy has WhereOr", func(t *testing.T) {
+		// An OR at the root of a WHERE clause would join a scope added with
+		// ApplyFilter as one more alternative; an OR is written inside one
+		// Where or inside an ApplyFilter callback.
+		for _, typ := range []reflect.Type{
+			reflect.TypeFor[*sqldb.SelectQuery](),
+			reflect.TypeFor[*sqldb.UpdateQuery](),
+			reflect.TypeFor[*sqldb.DeleteQuery](),
+			reflect.TypeFor[*sqldb.InsertQuery](),
+		} {
+			if _, ok := typ.MethodByName("WhereOr"); ok {
+				t.Errorf("%v has WhereOr; write the OR inside one Where or inside an ApplyFilter callback", typ)
+			}
+		}
+		if _, ok := reflect.TypeFor[*sqldb.Filter]().MethodByName("WhereOr"); !ok {
+			t.Error("Filter lacks WhereOr; an OR inside one callback is an ordinary predicate")
 		}
 	})
 

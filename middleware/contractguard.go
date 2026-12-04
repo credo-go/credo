@@ -18,14 +18,14 @@ import (
 // compile time:
 //
 //	api := app.Group("/api")
-//	api.SetMeta(middleware.MetaAccept, []string{"application/json"}) // group-wide
+//	api.SetMeta(middleware.MetaContentType, []string{"application/json"}) // group-wide
 //	api.POST("/users", createUser).
 //	    SetMeta(middleware.MetaMaxBody, 1<<20). // 1 MiB
 //	    SetMeta(middleware.MetaRequireHeaders, []string{"X-Request-Id"})
 //
 // The rejections:
 //
-//	MetaAccept          -> 415 Unsupported Media Type
+//	MetaContentType          -> 415 Unsupported Media Type
 //	MetaMaxBody         -> 413 Payload Too Large
 //	MetaRequireHeaders  -> 400 Bad Request
 //	MetaRequireQuery    -> 400 Bad Request
@@ -35,18 +35,18 @@ import (
 // A route overrides a contract inherited from its group by setting the key
 // itself, and lifts an inherited requirement with the value that requires
 // nothing: an empty list for MetaRequireHeaders, MetaRequireQuery and
-// MetaScope, []string{"*/*"} for MetaAccept (every media type; a body still
+// MetaScope, []string{"*/*"} for MetaContentType (every media type; a body still
 // needs a Content-Type unless ContractConfig.AllowMissingContentType is
 // set), a negative value for
 // MetaMaxBody. An empty MetaAPIVersion list accepts no version, so that
 // contract can be replaced but not lifted.
 var (
-	// MetaAccept restricts the request Content-Type to the listed media types.
+	// MetaContentType restricts the request Content-Type to the listed media types.
 	// Values may use a "type/*" or "*/*" wildcard. A request that carries a
 	// body without a Content-Type header (or with an empty one) is rejected
 	// with 415 unless ContractConfig.AllowMissingContentType is set; a
 	// bodiless request passes.
-	MetaAccept = credo.NewKey[[]string]("accept")
+	MetaContentType = credo.NewKey[[]string]("content_type")
 
 	// MetaMaxBody caps the request body size in bytes for the route. It is
 	// enforced both eagerly (Content-Length) and while streaming (a tighter
@@ -94,12 +94,12 @@ type ContractConfig struct {
 	APIVersionHeader string
 
 	// AllowMissingContentType lets a request that carries a body but no (or
-	// an empty) Content-Type header pass the MetaAccept contract. By default
+	// an empty) Content-Type header pass the MetaContentType contract. By default
 	// such a request is rejected with 415: a declared contract polices every
 	// body, and a body that does not say what it is cannot meet it. A body is
 	// assumed when Content-Length is positive or unknown (chunked, HTTP/2
 	// streams); requests with Content-Length 0 and bodiless requests always
-	// pass, and routes without a MetaAccept contract are unaffected.
+	// pass, and routes without a MetaContentType contract are unaffected.
 	AllowMissingContentType bool
 
 	// CustomChecks run after all built-in contracts have passed, in order.
@@ -122,7 +122,7 @@ var errContractNoRoute = errors.New("contractguard: no route is matched, so no c
 //
 //	app.Middleware(middleware.ContractGuard()) // every route of the App
 //	app.POST("/users", createUser).
-//	    SetMeta(middleware.MetaAccept, []string{"application/json"}).
+//	    SetMeta(middleware.MetaContentType, []string{"application/json"}).
 //	    SetMeta(middleware.MetaMaxBody, 1<<20)
 //
 // It fails closed without a route. Registered with App.PreRouting it sees no
@@ -147,7 +147,7 @@ func ContractGuard(cfg ...ContractConfig) credo.Middleware {
 			}
 			route := ctx.Route()
 
-			if accepted, ok := route.GetMeta(MetaAccept); ok {
+			if accepted, ok := route.GetMeta(MetaContentType); ok {
 				if err := checkAccept(ctx, accepted, !config.AllowMissingContentType); err != nil {
 					return err
 				}

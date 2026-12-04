@@ -17,9 +17,10 @@ import (
 )
 
 // The count conformance suite pins the contract of Count, Page, PageWithCount
-// and ApplyFilter against the pinned Bun on every database the module
-// supports: TestCountConformance_SQLite runs it locally, and TestRealDB_Contracts
-// runs it on PostgreSQL and MySQL in CI. A Bun upgrade passes when it passes.
+// and ApplyFilter, whose every call is one group of the WHERE clause, against
+// the pinned Bun on every database the module supports:
+// TestCountConformance_SQLite runs it locally, and TestRealDB_Contracts runs it
+// on PostgreSQL and MySQL in CI. A Bun upgrade passes when it passes.
 
 const countItemsTable = "credo_count_items"
 
@@ -133,7 +134,8 @@ func runCountConformance(t *testing.T, ctx context.Context, db *sqldb.DB) {
 			id BIGINT PRIMARY KEY,
 			tenant VARCHAR(64) NOT NULL,
 			grp VARCHAR(64) NOT NULL,
-			name VARCHAR(191) NOT NULL
+			name VARCHAR(191) NOT NULL,
+			deleted_at TIMESTAMP NULL
 		)
 	`); err != nil {
 		t.Fatalf("create %s: %v", countItemsTable, err)
@@ -165,6 +167,9 @@ func runCountConformance(t *testing.T, ctx context.Context, db *sqldb.DB) {
 	t.Run("ApplyFilter scopes select update and delete", func(t *testing.T) {
 		testApplyFilterScopes(t, ctx, db)
 	})
+	t.Run("each ApplyFilter call is one group", func(t *testing.T) {
+		testApplyFilterGroups(t, ctx, db, recorder)
+	})
 }
 
 func seedCountItems(t *testing.T, ctx context.Context, db *sqldb.DB) {
@@ -191,9 +196,17 @@ func provableCountShapes() []countShape {
 		{name: "where", build: func(q *sqldb.SelectQuery) *sqldb.SelectQuery {
 			return q.Where("ci.tenant = ?", "a")
 		}, want: 4},
-		{name: "where or", build: func(q *sqldb.SelectQuery) *sqldb.SelectQuery {
-			return q.Where("ci.grp = ?", "x").WhereOr("ci.grp = ?", "z")
+		{name: "or inside one where", build: func(q *sqldb.SelectQuery) *sqldb.SelectQuery {
+			return q.Where("ci.grp = ? OR ci.grp = ?", "x", "z")
 		}, want: 5},
+		{name: "or inside a filter", build: func(q *sqldb.SelectQuery) *sqldb.SelectQuery {
+			return q.ApplyFilter(func(f *sqldb.Filter) {
+				f.Where("ci.grp = ?", "x").WhereOr("ci.grp = ?", "z")
+			})
+		}, want: 5},
+		{name: "filter scope beside a filter or", build: func(q *sqldb.SelectQuery) *sqldb.SelectQuery {
+			return q.ApplyFilter(tenantScope("a")).ApplyFilter(groupFilter("y", "z"))
+		}, want: 2},
 		{name: "sorted", build: func(q *sqldb.SelectQuery) *sqldb.SelectQuery {
 			return q.OrderExpr("ci.name DESC")
 		}, want: 7},

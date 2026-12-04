@@ -6,12 +6,15 @@ import (
 	"strings"
 )
 
-// Default pagination constants.
+// Default pagination constants. The default page size is below the
+// maximum, so a request's per_page raises the page size as well as lowers
+// it; an endpoint that serves larger pages raises its own cap with
+// [PageRequest.NormalizeWithMax].
 const (
 	DefaultPage    = 1
-	DefaultPerPage = 50
+	DefaultPerPage = 20
 	MinPerPage     = 1
-	MaxPerPage     = 50
+	MaxPerPage     = 100
 )
 
 // ErrInvalidPageRequest reports that pagination execution values violate the
@@ -37,12 +40,19 @@ type SortRequest struct {
 // such as sqldb's SelectQuery.Page — and carried unchanged through any later
 // reshaping: [Page.Map] turns a Page of database models into a Page of response
 // DTOs while preserving that metadata, so it is never recomputed or hand-copied.
+//
+// A Page is its own JSON body: its tags name the members records,
+// total_count, page, per_page and total_pages, the names [Meta] uses, so an
+// application without a response envelope writes the page itself. Whether
+// there is a next or a previous page follows from page and total_pages, and
+// the body does not repeat it. An application with an envelope splits the
+// page with [Page.ToDataMeta].
 type Page[T any] struct {
-	Records    []T
-	Total      int64
-	Page       int
-	PerPage    int
-	TotalPages int64
+	Records    []T   `json:"records"`
+	Total      int64 `json:"total_count"`
+	Page       int   `json:"page"`
+	PerPage    int   `json:"per_page"`
+	TotalPages int64 `json:"total_pages"`
 }
 
 // Meta is pagination metadata for JSON serialization.
@@ -98,7 +108,7 @@ func (r *PageRequest) NormalizeWithMax(maxPerPage int) {
 		r.PerPage = DefaultPerPage
 	}
 	// Defensive: unreachable with current constants (MinPerPage=1,
-	// DefaultPerPage=50) but guards against future constant changes.
+	// DefaultPerPage=20) but guards against future constant changes.
 	r.PerPage = max(min(r.PerPage, maxPerPage), MinPerPage)
 }
 
@@ -205,8 +215,10 @@ func (p *Page[T]) HasNext() bool { return int64(p.Page) < p.TotalPages }
 // HasPrev reports whether there is a page before the current one.
 func (p *Page[T]) HasPrev() bool { return p.Page > 1 }
 
-// ToDataMeta splits the page into a records slice and a [Meta] struct
-// for JSON response serialization.
+// ToDataMeta splits the page into a records slice and a [Meta] struct, the
+// two parts a response envelope carries apart: the records as its data and
+// the Meta as its metadata. An application without an envelope writes the
+// page itself, whose JSON tags give it a body of its own.
 func (p *Page[T]) ToDataMeta() ([]T, *Meta) {
 	return p.Records, &Meta{
 		Total:      p.Total,

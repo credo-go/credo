@@ -41,12 +41,13 @@
 // readiness, and credo.ComponentName names its entry.
 //
 // Several bindings may hold one physical resource — a *sqldb.DB bound raw and
-// a wrapper type that embeds it. A value that names its resource through
+// a wrapper type that holds it. A value that names its resource through
 // credo.ResourceIdentifier is one resource with the other bindings of that
-// resource, with one owner: one start, one readiness entry and one teardown,
-// the owner's, after the consumers of every binding, and the bindings that do
-// not own it are bound with credo.View(). Only a value without state of its
-// own to release may share an identity.
+// resource, with one owner, the one registration that claims it: one start,
+// one readiness entry and one teardown, the owner's, after the consumers of
+// every binding. A wrapper that embeds the handle claims it too, so it is
+// bound alone; beside the handle, a wrapper holds it in a named field. Only a
+// value without state of its own to release may share an identity.
 //
 // [Health.Cause] carries typed diagnostics for logging while remaining
 // excluded from JSON; free-form Details values are never interpreted as error

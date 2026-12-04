@@ -2,6 +2,7 @@ package validation_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/credo-go/credo/validation"
@@ -81,6 +82,111 @@ func TestNotEmptyMap_ErrorCode(t *testing.T) {
 	}
 	if ve.Code != "not_empty" {
 		t.Errorf("code = %q, want %q", ve.Code, "not_empty")
+	}
+}
+
+// --- SliceLength / MapLength ---
+
+func assertCountViolation(t *testing.T, err error, wantErr bool, min, max int) {
+	t.Helper()
+	if !wantErr {
+		if err != nil {
+			t.Fatalf("expected nil, got %v", err)
+		}
+		return
+	}
+	ve, ok := errors.AsType[*validation.Violation](err)
+	if !ok {
+		t.Fatalf("expected *Violation, got %T (%v)", err, err)
+	}
+	if ve.Code != "count" {
+		t.Errorf("code = %q, want %q", ve.Code, "count")
+	}
+	wantMsg := fmt.Sprintf("must have between %d and %d items", min, max)
+	if ve.Message != wantMsg {
+		t.Errorf("message = %q, want %q", ve.Message, wantMsg)
+	}
+	if len(ve.Params) != 2 || ve.Params["min"] != min || ve.Params["max"] != max {
+		t.Errorf("params = %v, want min=%d max=%d and nothing else", ve.Params, min, max)
+	}
+}
+
+func TestSliceLength(t *testing.T) {
+	tests := []struct {
+		name     string
+		min, max int
+		value    []string
+		wantErr  bool
+	}{
+		{"nil passes", 2, 3, nil, false},
+		{"empty passes", 2, 3, []string{}, false},
+		{"below min", 2, 3, []string{"a"}, true},
+		{"at min", 2, 3, []string{"a", "b"}, false},
+		{"between", 2, 4, []string{"a", "b", "c"}, false},
+		{"at max", 2, 3, []string{"a", "b", "c"}, false},
+		{"above max", 2, 3, []string{"a", "b", "c", "d"}, true},
+		{"zero-value elements count", 2, 3, []string{"", ""}, false},
+		{"min zero, above max", 0, 1, []string{"a", "b"}, true},
+		{"min equals max", 2, 2, []string{"a", "b"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validation.SliceLength[string](tt.min, tt.max).Validate(tt.value)
+			assertCountViolation(t, err, tt.wantErr, tt.min, tt.max)
+		})
+	}
+}
+
+func TestMapLength(t *testing.T) {
+	tests := []struct {
+		name     string
+		min, max int
+		value    map[string]int
+		wantErr  bool
+	}{
+		{"nil passes", 2, 3, nil, false},
+		{"empty passes", 2, 3, map[string]int{}, false},
+		{"below min", 2, 3, map[string]int{"a": 1}, true},
+		{"at min", 2, 3, map[string]int{"a": 1, "b": 2}, false},
+		{"at max", 2, 3, map[string]int{"a": 1, "b": 2, "c": 3}, false},
+		{"above max", 2, 3, map[string]int{"a": 1, "b": 2, "c": 3, "d": 4}, true},
+		{"min zero, above max", 0, 1, map[string]int{"a": 1, "b": 2}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validation.MapLength[string, int](tt.min, tt.max).Validate(tt.value)
+			assertCountViolation(t, err, tt.wantErr, tt.min, tt.max)
+		})
+	}
+}
+
+// A size rule and Each on one field each report their own violations: the
+// count once on the field, an element's failure on its index.
+func TestSliceLength_BesideEach(t *testing.T) {
+	type Order struct {
+		Tags []string `json:"tags"`
+	}
+	order := &Order{Tags: []string{"ok", "", "fine"}}
+
+	err := validation.ValidateStruct(order,
+		validation.Field(&order.Tags,
+			validation.SliceLength[string](1, 2),
+			validation.Each(validation.Required[string]()),
+		),
+	)
+
+	errs, ok := errors.AsType[validation.Violations](err)
+	if !ok {
+		t.Fatalf("expected validation.Violations, got %T", err)
+	}
+	if len(errs) != 2 {
+		t.Fatalf("len = %d, want 2: %v", len(errs), errs)
+	}
+	if errs[0].Field != "tags" || errs[0].Code != "count" {
+		t.Errorf("errs[0] = %s/%s, want tags/count", errs[0].Field, errs[0].Code)
+	}
+	if errs[1].Field != "tags[1]" || errs[1].Code != "required" {
+		t.Errorf("errs[1] = %s/%s, want tags[1]/required", errs[1].Field, errs[1].Code)
 	}
 }
 

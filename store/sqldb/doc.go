@@ -77,13 +77,13 @@
 // # Resource Identity
 //
 // DB is a credo.ResourceIdentifier: ResourceIdentity returns the *DB pointer.
-// A wrapper type that embeds *DB inherits it, so the *DB and its wrappers are
-// one database with one owner: a wrapper bound beside the handle is bound with
-// credo.View(), and the App starts, asks and closes the database once,
-// through its owner, after the consumers of every binding. Only a wrapper
-// without state of its own to release may share the identity; one that
-// releases state of its own holds the *DB in a named field and does not
-// forward ResourceIdentity.
+// A wrapper type that embeds *DB inherits it and DB's Shutdown, so it claims
+// the database: bound alone it owns it, and bound beside the handle it is
+// refused. Beside the handle, a wrapper holds the *DB in a named field. One
+// without state of its own to release forwards ResourceIdentity, so the *DB
+// and the wrapper are one database with one owner, which the App starts,
+// asks and closes once, after the consumers of every binding; one that
+// releases state of its own does not forward it.
 //
 // # Query Builder Proxies
 //
@@ -105,11 +105,17 @@
 // Select, Update, and Delete alike instead of being duplicated per query type.
 // Filter is Credo's type with the predicate methods only (Where, WhereOr,
 // WhereGroup, WherePK, WhereDeleted, WhereAllWithDeleted), so a select scoped
-// through it keeps its automatic total in Count and Page.
+// through it keeps its automatic total in Count and Page. Each ApplyFilter
+// call adds its callback's conditions as one group joined with AND, so an OR
+// inside one callback cannot reach a scope another call added.
 //
 //	func tenantScope(id int64) func(*sqldb.Filter) {
 //	    return func(f *sqldb.Filter) { f.Where("tenant_id = ?", id) }
 //	}
+//
+// No proxy has WhereOr, so no OR is written at the root of a WHERE clause. An
+// OR is written inside one Where, Where("a = ? OR b = ?", x, y), or inside an
+// ApplyFilter callback with Filter.WhereOr; both keep the automatic total.
 //
 // # Bun Visibility Policy
 //
