@@ -96,11 +96,14 @@ type IngressComponent interface {
 // holder already holds fails its build. The owner is then handed in as a
 // value, or the holder is built from the owner's binding — an [App.Alias]
 // for an interface over the resource itself, a constructor that takes the
-// owner's binding for anything else. Without the method a comparable value
-// — a pointer, or a struct over one — is its own identity. A value that
-// releases state of its own must not share an identity: a wrapper that does
-// holds the handle in a named field, and a constructor that takes the handle
-// orders it after the handle.
+// owner's binding for anything else. A holder a constructor builds shows
+// what it holds only once built, after the start is planned, so it is built
+// from its owner whatever the owner: a constructor whose parameters do not
+// lead to the owner, directly or through another binding, fails the build.
+// Without the method a comparable value — a pointer, or a struct over one —
+// is its own identity. A value that releases state of its own must not share
+// an identity: a wrapper that does holds the handle in a named field, and a
+// constructor that takes the handle orders it after the handle.
 type ResourceIdentifier interface {
 	ResourceIdentity() any
 }

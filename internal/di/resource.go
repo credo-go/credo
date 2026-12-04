@@ -86,11 +86,12 @@ func (c *Container) teardownValueOf(u *Unit) any {
 // credo.CloseOnShutdown(), is a plain holder: it declares nothing and depends
 // on the owner (heldResourceOwnerLocked), which exists before it: an owner a
 // constructor builds after a plain holder of its resource exists is refused
-// (ownerOrderErrorLocked). The check records nothing, so the callers run it
-// before the checks of the value's own capabilities: a second claim is told
-// how to give the resource one owner before it is told what its type hides.
-// replaced is the binding an override of u replaces, which owns nothing u is
-// checked against, or nil. c.mu must be held.
+// (ownerOrderErrorLocked), and a plain holder a constructor builds is built
+// from the owner (unorderedHolderErrorLocked). The check records nothing, so
+// the callers run it before the checks of the value's own capabilities: a
+// second claim is told how to give the resource one owner before it is told
+// what its type hides. replaced is the binding an override of u replaces,
+// which owns nothing u is checked against, or nil. c.mu must be held.
 func (c *Container) ownershipErrorLocked(u *Unit, value any, token any, hasToken bool, replaced *Unit) error {
 	if !hasToken || !u.claims(value) {
 		return nil
@@ -332,15 +333,19 @@ func (c *Container) forgetHolderLocked(u *Unit) {
 
 // admitBuiltLocked checks a value a constructor has just built and records
 // it: it must not claim a resource another registration owns, an owner must
-// not come after a registration that holds its resource, its type must not
-// hide the Start or Ready of a component, and a component found only on its
-// value is internal, so it must not depend on an ingress component. c.mu
-// must be held.
+// not come after a registration that holds its resource, a holder of a
+// resource another registration owns must be built from that owner, its type
+// must not hide the Start or Ready of a component, and a component found only
+// on its value is internal, so it must not depend on an ingress component.
+// c.mu must be held.
 func (c *Container) admitBuiltLocked(u *Unit, value any, token any, hasToken bool) error {
 	if err := c.ownershipErrorLocked(u, value, token, hasToken, nil); err != nil {
 		return err
 	}
 	if err := c.ownerOrderErrorLocked(u, value, token, hasToken); err != nil {
+		return err
+	}
+	if err := c.unorderedHolderErrorLocked(u, value, token, hasToken); err != nil {
 		return err
 	}
 	if err := hiddenCapabilityError(u, value); err != nil {
@@ -437,6 +442,88 @@ func deriveHolderRemedy(u *Unit, value, token any, ownerT reflect.Type, built bo
 		return fmt.Sprintf("have the constructor of %s take the %s", u.t, ownerT)
 	}
 	return fmt.Sprintf("build %s with a constructor that takes the %s in place of ProvideValue", u.t, ownerT)
+}
+
+// unorderedHolderErrorLocked enforces, for a value a constructor has just
+// built, that a plain holder of a resource another registration owns is
+// built from that owner: its constructor reaches the owner through its
+// parameters. The start plan is made before anything is built, so the edge
+// from a holder to its owner is in the plan only when the holder is handed
+// in, its value known at its call, or when its constructor's parameters lead
+// to the owner; any other holder is known only once built, and its consumers
+// would start unordered. With ownerOrderErrorLocked, which refuses an owner
+// built after a holder, a holder a constructor builds without reaching its
+// owner is refused whichever of the two is built first. c.mu must be held.
+func (c *Container) unorderedHolderErrorLocked(u *Unit, value, token any, hasToken bool) error {
+	if !hasToken || u.claims(value) {
+		return nil
+	}
+	owner := c.owners[token]
+	if owner == nil || owner == u || c.reachesLocked(u, owner) {
+		return nil
+	}
+	return unorderedHolderError(u, owner, value, token, c.valueOf(owner))
+}
+
+// reachesLocked reports whether u depends on target, directly or through
+// other units: the units its constructor's parameters resolve to, its edges,
+// and the owner of a resource a unit on the way holds (depUnitsLocked). A
+// value a constructor has just built is not admitted yet, so the owner of the
+// resource u itself holds is not among them. c.mu must be held.
+func (c *Container) reachesLocked(u, target *Unit) bool {
+	seen := map[*Unit]bool{u: true}
+	next := []*Unit{u}
+	for len(next) > 0 {
+		n := next[len(next)-1]
+		next = next[:len(next)-1]
+		for _, d := range c.depUnitsLocked(n) {
+			if d == target {
+				return true
+			}
+			if !seen[d] {
+				seen[d] = true
+				next = append(next, d)
+			}
+		}
+	}
+	return false
+}
+
+// unorderedHolderError refuses u, a plain holder a constructor has just
+// built of the resource owner owns, whose constructor does not reach the
+// owner. It names the owner and the remedies: the holder's constructor takes
+// the owner's binding — an interface over the resource itself is an Alias of
+// the owner's type instead — and an owner that is not a binding is bound
+// first, or, beside a value handed to Manage, the holder is handed in.
+// ownerValue is the owner's value and token the resource's identity.
+func unorderedHolderError(u, owner *Unit, value, token, ownerValue any) error {
+	what, _ := owner.registrationPhrase()
+	subject, ctor := "the Provide binding of "+u.t.String(), "the constructor of "+u.t.String()
+	if u.worker != "" {
+		subject = fmt.Sprintf("the value %s builds, a %s,", u.worker, reflect.TypeOf(value))
+		ctor = "the constructor of " + u.worker
+	}
+	rule := fmt.Sprintf("%s holds the resource that %s owns, and its constructor reaches the owner through none "+
+		"of its parameters, so the start, planned before anything is built, cannot order its consumers after the "+
+		"owner", subject, what)
+	if !owner.managed {
+		if u.worker == "" && u.t.Kind() == reflect.Interface && !wraps(value, token) && owner.t.Implements(u.t) {
+			return fmt.Errorf("%s; bind %s with app.Alias[%s, %s]() in place of its constructor, or have %s take "+
+				"the %s", rule, u.t, u.t, owner.t, ctor, owner.t)
+		}
+		return fmt.Errorf("%s; have %s take the %s", rule, ctor, owner.t)
+	}
+	ot := reflect.TypeOf(ownerValue)
+	bind := fmt.Sprintf("bind the %s in place of the Manage call", ot)
+	if owner.worker != "" {
+		bind = fmt.Sprintf("bind the %s, register %s by a run function that takes it in place of its constructor",
+			ot, owner.worker)
+	}
+	remedy := fmt.Sprintf("%s, and have %s take it", bind, ctor)
+	if owner.handedIn && u.worker == "" {
+		remedy += fmt.Sprintf(", or bind %s with ProvideValue", u.t)
+	}
+	return fmt.Errorf("%s; %s", rule, remedy)
 }
 
 // workerValueIngressError reports the value a worker's constructor builds,

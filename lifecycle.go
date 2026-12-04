@@ -146,15 +146,16 @@ func (app *App) Logger() *slog.Logger {
 // open at shutdown; the warning names it and the remedies, one record per
 // binding, carrying component=<name>. A binding whose Close releases what
 // another registration owns becomes a holder of that resource by forwarding
-// the owner's identity ([ResourceIdentifier]).
+// the owner's identity ([ResourceIdentifier]); one a constructor builds is
+// then built from the owner, whose binding its constructor takes.
 func (app *App) warnUnclosedBindings() {
 	if !app.debug {
 		return
 	}
 	for _, b := range app.container.UnclosedBindings() {
 		remedies := "credo.CloseOnShutdown() when the App should close it or its Close releases nothing, or " +
-			"a ResourceIdentity method that returns the owner's identity when another registration owns what " +
-			"it holds"
+			"a ResourceIdentity method that returns the owner's identity and a constructor that takes the owner " +
+			"when another registration owns what it holds"
 		if b.ValueBinding {
 			remedies = "credo.CloseOnShutdown() when the App should close it or its Close releases nothing, " +
 				"a ResourceIdentity method that returns the owner's identity when another registration owns what " +

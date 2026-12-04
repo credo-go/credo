@@ -797,6 +797,43 @@ func TestOwnership_HolderStartsAfterItsOwner(t *testing.T) {
 	}
 }
 
+// TestOwnership_HolderBuiltWithoutItsOwner: a plain holder a constructor
+// builds without taking its owner's binding fails the start before the
+// consumer that uses it starts, naming the owner and the remedy, whatever
+// the registration order, and the owner is torn down once; built from the
+// owner's binding, the holder is accepted
+// (TestOwnership_HolderStartsAfterItsOwner).
+func TestOwnership_HolderBuiltWithoutItsOwner(t *testing.T) {
+	const want = "the Provide binding of credo_test.ownIndex holds the resource that the ProvideValue binding of " +
+		"*credo_test.ownRes owns, and its constructor reaches the owner through none of its parameters, so the " +
+		"start, planned before anything is built, cannot order its consumers after the owner; have the " +
+		"constructor of credo_test.ownIndex take the *credo_test.ownRes"
+	for _, order := range []string{"owner first", "holder first"} {
+		t.Run(order, func(t *testing.T) {
+			j := &journal{}
+			r := newOwnRes(j, "pool")
+			app := mustNew(t)
+			app.Provide(func(ownIndex) *ownUser { return &ownUser{j: j} })
+			if order == "owner first" {
+				app.ProvideValue(r, credo.ComponentName("pool"))
+			}
+			app.Provide(func() ownIndex { return ownIndex{r} })
+			if order == "holder first" {
+				app.ProvideValue(r, credo.ComponentName("pool"))
+			}
+			if err := app.Start(t.Context()); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("Start() = %v\nwant it to contain %q", err, want)
+			}
+			if n := j.count("start:user"); n != 0 {
+				t.Errorf("events = %q, want the consumer never started", j.list())
+			}
+			if n := j.count("stop:pool"); n != 1 {
+				t.Errorf("events = %q, want the owner's one teardown", j.list())
+			}
+		})
+	}
+}
+
 // TestOwnership_HolderOfAnIngressOwner: an internal component that uses a
 // plain holder handed in, whose resource an ingress registration owns, fails
 // Finalize — the holder registered before the owner or after it — naming the

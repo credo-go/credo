@@ -654,8 +654,8 @@ func (h holderOf) ResourceIdentity() any { return h.pool }
 // a component that uses the owner closes a cycle and is dropped, and that
 // component stops before the owner, while its dependency on a component
 // that does not use the owner holds, and that one stops after the owner. A
-// holder built without the owner's binding, after the owner, leads the
-// check of a component found only on its value to the ingress owner.
+// holder built from an ingress owner's binding leads the check of a
+// component found only on its value to the owner.
 func TestOwner_HolderAndOwnerBuiltByConstructors(t *testing.T) {
 	t.Run("a holder built from its owner's binding", func(t *testing.T) {
 		ev := &events{}
@@ -678,13 +678,13 @@ func TestOwner_HolderAndOwnerBuiltByConstructors(t *testing.T) {
 			t.Fatalf("events = %q, want %q", got, want)
 		}
 	})
-	t.Run("a holder built after an ingress owner", func(t *testing.T) {
+	t.Run("a holder built from an ingress owner", func(t *testing.T) {
 		res := &holderRes{ev: &events{}}
 		c := di.New()
 		if err := c.ProvideWith(func() *holderRes { return res }, di.Options{Ingress: true}); err != nil {
 			t.Fatal(err)
 		}
-		c.MustProvide(func() holderIndex { return holderIndex{res} })
+		c.MustProvide(func(r *holderRes) holderIndex { return holderIndex{r} })
 		c.MustProvide(func(holderIndex) hiddenComponent { return &hiddenImpl{} })
 		seal(t, c)
 		if _, err := c.Resolve[*holderRes](); err != nil {
@@ -699,6 +699,191 @@ func TestOwner_HolderAndOwnerBuiltByConstructors(t *testing.T) {
 			t.Fatalf("Resolve() = %v\nwant %q", err, want)
 		}
 	})
+}
+
+// holderMid is built from the resource and is not a holder of it: a holder's
+// constructor reaches the owner through it.
+type holderMid struct{ r *holderRes }
+
+// TestOwner_HolderBuiltFromItsOwner: a plain holder a constructor builds of a
+// resource another registration owns is built from that owner — its
+// constructor's parameters lead to the owner, directly, through an Alias or
+// through another binding — and its consumer is planned after the owner. A
+// holder whose constructor does not reach the owner fails its build, naming
+// the owner and the remedies that fit the owner and the holder, and the
+// owner keeps its one teardown. With both built by constructors, the holder
+// or the owner is refused, whichever is built first.
+func TestOwner_HolderBuiltFromItsOwner(t *testing.T) {
+	const rule = "and its constructor reaches the owner through none of its parameters, so the start, planned " +
+		"before anything is built, cannot order its consumers after the owner; "
+	resolve := func(c *di.Container) func() error {
+		return func() error { _, err := c.Resolve[holderIndex](); return err }
+	}
+	for _, tc := range []struct {
+		name     string
+		register func(t *testing.T, c *di.Container, ev *events) (build func() error)
+		want     string
+		teardown string
+	}{
+		{"a binding beside a value handed in", func(t *testing.T, c *di.Container, ev *events) func() error {
+			res := &holderRes{ev: ev}
+			c.MustProvideValue[*holderRes](res)
+			c.MustProvide(func() holderIndex { return holderIndex{res} })
+			return resolve(c)
+		}, "di: constructing di_test.holderIndex: the Provide binding of di_test.holderIndex holds the resource " +
+			"that the ProvideValue binding of *di_test.holderRes owns, " + rule + "have the constructor of " +
+			"di_test.holderIndex take the *di_test.holderRes", "shutdown"},
+		{"a binding beside an owner built first", func(t *testing.T, c *di.Container, ev *events) func() error {
+			res := &holderRes{ev: ev}
+			c.MustProvide(func() *holderRes { return res })
+			c.MustProvide(func() holderIndex { return holderIndex{res} })
+			return func() error {
+				if _, err := c.Resolve[*holderRes](); err != nil {
+					t.Fatal(err)
+				}
+				return resolve(c)()
+			}
+		}, "di: constructing di_test.holderIndex: the Provide binding of di_test.holderIndex holds the resource " +
+			"that the Provide binding of *di_test.holderRes owns, " + rule + "have the constructor of " +
+			"di_test.holderIndex take the *di_test.holderRes", "shutdown"},
+		{"an interface over the resource itself", func(t *testing.T, c *di.Container, ev *events) func() error {
+			conn := &closeErrConn{ev: ev}
+			if err := c.ProvideValueWith[*closeErrConn](conn, di.Options{CloseOnShutdown: true}); err != nil {
+				t.Fatal(err)
+			}
+			c.MustProvide(func() errCloser { return conn })
+			return func() error { _, err := c.Resolve[errCloser](); return err }
+		}, "di: constructing di_test.errCloser: the Provide binding of di_test.errCloser holds the resource that " +
+			"the ProvideValue binding of *di_test.closeErrConn owns, " + rule + "bind di_test.errCloser with " +
+			"app.Alias[di_test.errCloser, *di_test.closeErrConn]() in place of its constructor, or have the " +
+			"constructor of di_test.errCloser take the *di_test.closeErrConn", "close err"},
+		{"a worker's value", func(t *testing.T, c *di.Container, ev *events) func() error {
+			res := &holderRes{ev: ev}
+			c.MustProvideValue[*holderRes](res)
+			u, err := c.Manage(func() holderIndexWorker { return holderIndexWorker{res} },
+				di.Options{Name: "worker-value:idx", Worker: `Workers.Continuous("idx")`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func() error { _, err := c.BuildUnit(u); return err }
+		}, `di: constructing di_test.holderIndexWorker: the value Workers.Continuous("idx") builds, a ` +
+			"di_test.holderIndexWorker, holds the resource that the ProvideValue binding of *di_test.holderRes " +
+			"owns, " + rule + `have the constructor of Workers.Continuous("idx") take the *di_test.holderRes`,
+			"shutdown"},
+		{"a binding beside a value handed to Manage", func(t *testing.T, c *di.Container, ev *events) func() error {
+			res := &holderRes{ev: ev}
+			if _, err := c.Manage(res, di.Options{Name: "res"}); err != nil {
+				t.Fatal(err)
+			}
+			c.MustProvide(func() holderIndex { return holderIndex{res} })
+			return resolve(c)
+		}, "di: constructing di_test.holderIndex: the Provide binding of di_test.holderIndex holds the resource " +
+			"that the value handed to Manage as res owns, " + rule + "bind the *di_test.holderRes in place of the " +
+			"Manage call, and have the constructor of di_test.holderIndex take it, or bind di_test.holderIndex " +
+			"with ProvideValue", "shutdown"},
+	} {
+		t.Run("refused: "+tc.name, func(t *testing.T) {
+			ev := &events{}
+			c := di.New()
+			build := tc.register(t, c, ev)
+			seal(t, c)
+			if err := build(); err == nil || err.Error() != tc.want {
+				t.Fatalf("build = %v\nwant %q", err, tc.want)
+			}
+			_ = c.Shutdown(t.Context())
+			if got := ev.list(); !slices.Equal(got, []string{tc.teardown}) {
+				t.Errorf("events = %v, want the owner's one teardown", got)
+			}
+		})
+	}
+
+	user := func(t *testing.T, c *di.Container) {
+		t.Helper()
+		if _, err := c.Manage(func(holderIndex) *holderUser { return &holderUser{} },
+			di.Options{Name: "user"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		register func(t *testing.T, c *di.Container, res *holderRes)
+		plan     []string
+	}{
+		{"directly", func(t *testing.T, c *di.Container, res *holderRes) {
+			c.MustProvideValue[*holderRes](res)
+			c.MustProvide(func(r *holderRes) holderIndex { return holderIndex{r} })
+			user(t, c)
+		}, []string{"*di_test.holderRes", "user"}},
+		{"through an Alias", func(t *testing.T, c *di.Container, res *holderRes) {
+			c.MustProvideValue[*holderRes](res)
+			if err := c.Alias[holderReady, *holderRes](); err != nil {
+				t.Fatal(err)
+			}
+			c.MustProvide(func(holderReady) holderIndex { return holderIndex{res} })
+			user(t, c)
+		}, []string{"*di_test.holderRes", "user"}},
+		{"through another binding", func(t *testing.T, c *di.Container, res *holderRes) {
+			c.MustProvideValue[*holderRes](res)
+			c.MustProvide(func(r *holderRes) holderMid { return holderMid{r} })
+			c.MustProvide(func(m holderMid) holderIndex { return holderIndex{m.r} })
+			user(t, c)
+		}, []string{"*di_test.holderRes", "user"}},
+		{"from an owner a constructor builds", func(t *testing.T, c *di.Container, res *holderRes) {
+			user(t, c)
+			c.MustProvide(func(r *holderRes) holderIndex { return holderIndex{r} })
+			c.MustProvide(func() *holderRes { return res })
+		}, []string{"*di_test.holderRes", "user"}},
+		{"a worker's value", func(t *testing.T, c *di.Container, res *holderRes) {
+			if _, err := c.Manage(func(r *holderRes) holderIndexWorker { return holderIndexWorker{r} },
+				di.Options{Name: "worker-value:idx", Worker: `Workers.Continuous("idx")`}); err != nil {
+				t.Fatal(err)
+			}
+			c.MustProvideValue[*holderRes](res)
+		}, []string{"*di_test.holderRes", "worker-value:idx"}},
+	} {
+		t.Run("built from the owner, "+tc.name, func(t *testing.T) {
+			ev := &events{}
+			c := di.New()
+			tc.register(t, c, &holderRes{ev: ev})
+			seal(t, c)
+			if got := unitNames(startPlan(t, c, di.TierInternal)); !slices.Equal(got, tc.plan) {
+				t.Fatalf("StartPlan = %q, want %q: the owner before the holder's consumer", got, tc.plan)
+			}
+			if err := buildAll(t, c); err != nil {
+				t.Fatalf("build = %v", err)
+			}
+			_ = c.Shutdown(t.Context())
+			if got := ev.list(); !slices.Equal(got, []string{"shutdown"}) {
+				t.Errorf("events = %v, want the owner's one teardown", got)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		first, second string
+		want          string
+	}{
+		{"*di_test.holderRes", "di_test.holderIndex", "reaches the owner through none of its parameters"},
+		{"di_test.holderIndex", "*di_test.holderRes", "the owner of a resource exists before any value that holds it"},
+	} {
+		t.Run("both built by constructors, "+tc.first+" first", func(t *testing.T) {
+			res := &holderRes{ev: &events{}}
+			c := di.New()
+			c.MustProvide(func() *holderRes { return res })
+			c.MustProvide(func() holderIndex { return holderIndex{res} })
+			seal(t, c)
+			build := map[string]func() error{
+				"*di_test.holderRes":  func() error { _, err := c.Resolve[*holderRes](); return err },
+				"di_test.holderIndex": resolve(c),
+			}
+			if err := build[tc.first](); err != nil {
+				t.Fatalf("building %s: %v", tc.first, err)
+			}
+			if err := build[tc.second](); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("building %s = %v\nwant it to contain %q", tc.second, err, tc.want)
+			}
+		})
+	}
 }
 
 // TestAddEdge_OrdersStartAndDrain: an edge between two units that are not
