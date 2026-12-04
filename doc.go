@@ -140,9 +140,10 @@
 // shares its identity and claims nothing: an owner handed in, in either
 // registration order, or an owner a constructor builds, with the holder
 // built from its binding; an owner a constructor builds after a holder
-// exists fails its build. Every call the App makes on a component carries
-// its scoped [Infra], read with [InfraFrom], whose logger writes
-// component=<name>. Start and drain failures are reported as a
+// exists fails its build, and so does a holder a constructor builds whose
+// parameters do not lead to its owner. Every call the App makes on a
+// component carries its scoped [Infra], read with [InfraFrom], whose logger
+// writes component=<name>. Start and drain failures are reported as a
 // [*LifecycleError].
 //
 // # Workers

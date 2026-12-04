@@ -132,8 +132,8 @@ const (
 		"nothing, a ResourceIdentity method that returns the owner's identity when another registration owns " +
 		"what it holds, or credo.Borrowed() when the caller closes it"
 	unclosedProvideRemedies = "give it credo.CloseOnShutdown() when the App should close it or its Close " +
-		"releases nothing, or a ResourceIdentity method that returns the owner's identity when another " +
-		"registration owns what it holds"
+		"releases nothing, or a ResourceIdentity method that returns the owner's identity and a constructor " +
+		"that takes the owner when another registration owns what it holds"
 )
 
 // TestUnclosedBinding_EachCloseShapeWarnsOnce: in debug mode, a binding
