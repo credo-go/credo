@@ -504,12 +504,16 @@ func (lm *lifecycleManager) lifecycleContext() context.Context {
 // State machine: building → starting → running → stopping → stopped
 //
 //	↘ pre-session failure (preparation/preflight/listen) → building (may run again)
+//	↘ pre-session failure after an interruption → rollback → stopped (terminal)
 //	↘ start failure or interruption → rollback → stopped (terminal)
 //	↘ post-running serve failure → drain → stopped (terminal)
 //
 // A pre-session failure rolls back to building because nothing has started.
 // A preparation failure is stored: returning to building permits bootstrap
-// Shutdown, not a retry of the frozen, failed plan.
+// Shutdown, not a retry of the frozen, failed plan. When a shutdown request
+// interrupted the start phase before the failure, the App never returns to
+// building: the rollback stops what bootstrap built and the failure is
+// returned, joined with the rollback's lifecycle error.
 //
 // ctx interrupts the start phase at whatever point it has reached; after
 // running, its cancellation drains. The listener accepts only after the start
@@ -534,20 +538,20 @@ func (lm *lifecycleManager) serve(
 	// stored once; a failure releases the slot but stays terminal.
 	p := lm.deps.prepare(label)
 	if p == nil {
-		lm.abortClaim(run)
-		return fmt.Errorf("credo: %s: preparation rejected: app is shutting down", label)
+		rollbackErr := lm.abortClaim(run)
+		return errors.Join(fmt.Errorf("credo: %s: preparation rejected: app is shutting down", label), rollbackErr)
 	}
 	if p.err != nil {
-		lm.abortClaim(run)
-		return fmt.Errorf("credo: %s: %w", label, p.err)
+		rollbackErr := lm.abortClaim(run)
+		return errors.Join(fmt.Errorf("credo: %s: %w", label, p.err), rollbackErr)
 	}
 
 	// Phase 2: preflight checks that must fail before the start walk (e.g. TLS
 	// key-pair load), rolling back to building like a listen error.
 	if preflight != nil {
 		if err = preflight(); err != nil {
-			lm.abortClaim(run)
-			return fmt.Errorf("credo: %s: %w", label, err)
+			rollbackErr := lm.abortClaim(run)
+			return errors.Join(fmt.Errorf("credo: %s: %w", label, err), rollbackErr)
 		}
 	}
 
@@ -560,8 +564,7 @@ func (lm *lifecycleManager) serve(
 	l, err := listen(srv)
 	if err != nil {
 		lm.closeSession()
-		lm.abortClaim(run)
-		return err
+		return errors.Join(err, lm.abortClaim(run))
 	}
 	defer l.Close() // safety net; Serve/ServeTLS close l themselves on return
 
@@ -574,8 +577,7 @@ func (lm *lifecycleManager) serve(
 	if err != nil {
 		lm.closeSession()
 		l.Close()
-		lm.abortClaim(run)
-		return err
+		return errors.Join(err, lm.abortClaim(run))
 	}
 
 	// Phase 5: the start walk. The listener is bound, so Addr() is available
@@ -613,9 +615,17 @@ func (lm *lifecycleManager) claimStartSlot(label string) (*startRun, error) {
 
 // abortClaim ends a start phase that failed before anything started — a
 // preparation, preflight or listen failure — returning the App to building.
-func (lm *lifecycleManager) abortClaim(run *startRun) {
+// When a shutdown request interrupted the start phase first, the App never
+// returns to building: the rollback stops what bootstrap built, the App ends
+// stopped as the request asked, and the rollback's lifecycle error is
+// returned, which a Shutdown waiting on the start phase also receives.
+func (lm *lifecycleManager) abortClaim(run *startRun) error {
+	if !run.settle() {
+		return lm.endStart(run, startInterrupted, false)
+	}
 	lm.state.CompareAndSwap(uint32(stateStarting), uint32(stateBuilding))
 	lm.finishRun(run, nil)
+	return nil
 }
 
 // finishRun ends the start phase once its final state is stored, waking a

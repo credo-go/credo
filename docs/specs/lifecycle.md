@@ -18,14 +18,15 @@ Credo uses a state machine to govern the application lifecycle. This prevents un
       | (prepare; refused    |    | shutdown requested ─ interrupt,       | serve error / Shutdown  |
       |  while the App has   |    |                      rollback ────────┼──── drain in tiers ─────┤
       |  anything to start)  |    |                                       └─────────────────────────┘
-      |                      └─ prepare / preflight / listen error → building (retryable, except a stored preparation failure)
+      |                      └─ prepare / preflight / listen error → building (retryable, except a stored preparation failure);
+      |                         after a shutdown request → rollback → stopped
       |
       └── Shutdown() in building ── drain with no servers (bootstrap teardown) ──────────────────────┘
 
   * bind: managed serving only; App.Start runs the start walk without a listener
 ```
 
-Failures split by how far startup got. A **pre-session** failure (preparation, TLS preflight or listener bind) starts nothing, so it rolls back to `building` and the App may run again — except that a failed preparation is terminal: it is stored, every later serve attempt returns the same error, and the frozen DI plan cannot be repaired. Returning to `building` permits bootstrap cleanup through `Shutdown`, not a retry of a failed plan. A [failed start](#a-failed-start) — a `Start`, a start hook or a start-walk constructor that fails — and an [interrupted start](#a-shutdown-during-the-start-phase) roll back what was built and end in the terminal `stopped` state, and so does a non-`ErrServerClosed` error from `Serve` after `running`, which runs the [drain in tiers](#shutdown-in-tiers). A second `Run` after shutdown, and a `Shutdown` in `stopping` or `stopped`, return an error (state unchanged).
+Failures split by how far startup got. A **pre-session** failure (preparation, TLS preflight or listener bind) starts nothing, so it rolls back to `building` and the App may run again — except that a failed preparation is terminal: it is stored, every later serve attempt returns the same error, and the frozen DI plan cannot be repaired. Returning to `building` permits bootstrap cleanup through `Shutdown`, not a retry of a failed plan. A pre-session failure that a [shutdown request](#a-shutdown-during-the-start-phase) reached first never returns to `building`: the rollback stops what bootstrap built, the App ends `stopped`, and the entry point returns the failure. A [failed start](#a-failed-start) — a `Start`, a start hook or a start-walk constructor that fails — and an [interrupted start](#a-shutdown-during-the-start-phase) roll back what was built and end in the terminal `stopped` state, and so does a non-`ErrServerClosed` error from `Serve` after `running`, which runs the [drain in tiers](#shutdown-in-tiers). A second `Run` after shutdown, and a `Shutdown` in `stopping` or `stopped`, return an error (state unchanged).
 
 ### States
 
@@ -384,7 +385,7 @@ A `Start` or start hook that returns an error or panics, or a constructor that f
 
 | Position of the request | Effect |
 | --- | --- |
-| Preparation or listener bind | No component starts; the rollback stops what bootstrap built |
+| Preparation, TLS preflight or listener bind | No component starts; the rollback stops what bootstrap built. When the step then fails, the entry point returns its failure, joined with the rollback's lifecycle error, and a `Shutdown` waiting on the start phase returns the lifecycle error alone |
 | During a component's `Start` or a start hook | Its context is cancelled. If it returns an error, it has released what it opened and is not shut down; if it returns nil, it has started and is stopped in the rollback; if it ignores the cancellation, it is abandoned at the deadline — its dependencies stay open — and reported |
 | Between two components | The next component is not started |
 
