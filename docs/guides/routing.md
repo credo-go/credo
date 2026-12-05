@@ -110,7 +110,7 @@ app.GET("/orders/{id:[0-9]+}", getOrder) // GET /orders/%31 matches with id "1"
 app.GET("/docs/{path...}", serveDoc)      // GET /docs/a%2Fb/c -> "a/b/c"
 ```
 
-Do not decode `RouteParam` values again: a second `PathUnescape` would turn `%2F` data into a slash. A parameter is always one segment — `{name}.json` does not match `/a/b.json` — so use `{name...}` when a value may span segments. An encoded unreserved delimiter is the delimiter: `2024%2D09` and `2024-09` are the same URI, so a value can never contain an unreserved byte that follows its parameter in the pattern. Reserved characters keep their escape (RFC 3986 §2.2): `/t/a%3Bb;v` gives `{id};v` the value `a;b`, and `/lit/a%3Bb` does not match static `/lit/a;b`. A value that decodes to invalid UTF-8 (`%FF`) fails with 400 `invalid_path_encoding`; a malformed escape such as `%zz` is rejected by net/http before Credo sees it. A `middleware.Rewrite` target is wire form too, so `To: "/files/a%2Fb"` reaches the handler as `a/b`.
+Do not decode `RouteParam` values again: a second `PathUnescape` would turn `%2F` data into a slash. A parameter is always one segment — `{name}.json` does not match `/a/b.json` — so use `{name...}` when a value may span segments. The routes with a parameter at one path level end it at one delimiter: `/files/{name}` beside `/files/{name}.json` panics at registration, since `a.json` would be a value of both, so take the whole segment in one route and split it in the handler, or put a static segment before one route's parameter. An encoded unreserved delimiter is the delimiter: `2024%2D09` and `2024-09` are the same URI, so a value can never contain an unreserved byte that follows its parameter in the pattern. Reserved characters keep their escape (RFC 3986 §2.2): `/t/a%3Bb;v` gives `{id};v` the value `a;b`, and `/lit/a%3Bb` does not match static `/lit/a;b`. A value that decodes to invalid UTF-8 (`%FF`) fails with 400 `invalid_path_encoding`; a malformed escape such as `%zz` is rejected by net/http before Credo sees it. A `middleware.Rewrite` target is wire form too, so `To: "/files/a%2Fb"` reaches the handler as `a/b`.
 
 URL generation is the mirror image: name the route, look it up with `app.GetRoute`, pass decoded values and let `BuildURI` escape them per segment; static text comes out in its wire spelling. A value that could not route back — invalid UTF-8, or one containing its parameter's delimiter (`a.b` for `{name}.json`) — is an error.
 
@@ -225,11 +225,11 @@ app.OPTIONS("/products", func(c *credo.Context) error {
 })
 ```
 
-If the application already uses `middleware.ContractGuard`, `MetaAccept` is the existing generic way to restrict request media types; it is optional and is not QUERY-specific:
+If the application already uses `middleware.ContractGuard`, `MetaContentType` is the existing generic way to restrict request media types; it is optional and is not QUERY-specific:
 
 ```go
 app.QUERY("/products", queryProducts).
-    SetMeta(middleware.MetaAccept, []string{"application/json"})
+    SetMeta(middleware.MetaContentType, []string{"application/json"})
 ```
 
 Verify that every proxy, WAF, CDN, API gateway, and observability pipeline in front of the service passes and records QUERY correctly. A QUERY-aware cache must include request content and relevant metadata in its cache key; use `Cache-Control: no-store` when the deployment chain cannot guarantee that.
@@ -276,7 +276,7 @@ The prefix may carry parameters. The mounted handler gets the path below the mat
 app.Mount("/t/{tenant}", tenantApp) // /t/acme/reports reaches tenantApp as /reports
 
 // in a mounted stdlib handler
-tenant := r.PathValue("tenant") // or credo.URLParam(r, "tenant")
+tenant := r.PathValue("tenant")
 
 // in a mounted Credo app
 tenant := c.Request().PathValue("tenant")
@@ -501,6 +501,8 @@ for _, ri := range app.Routes() {
 ```
 
 The slice is in a deterministic total order (`Host`, `Pattern`, `Method`, `Kind`), so it is a stable source for route/permission catalogs and golden-file tests. Introspection reads live route state, so call it once wiring is complete — not concurrently with route registration.
+
+A test that walks `app.Routes()` and fails for each route whose `GetMeta` finds no value for the application's access key reports a route registered outside its group, which would otherwise be public unnoticed ([Testing Guide](testing.md#every-route-declares-who-may-call-it)).
 
 ---
 

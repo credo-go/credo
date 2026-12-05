@@ -28,11 +28,12 @@ type shutdowner interface {
 //   - each circular dependency (A → B → A);
 //   - context.Context parameters, which constructors cannot take;
 //   - an internal component that depends on an ingress component, directly or
-//     through bindings that are not components;
-//   - a view bound with ProvideValue whose value has Shutdown and whose
-//     resource no value handed in owns: a view's owner exists before the
-//     view's value, and only a value handed in exists before anything is
-//     built.
+//     through bindings that are not components, a binding that holds a
+//     resource an ingress component owns included;
+//   - a worker's constructor, or a constructor handed to Manage, whose
+//     result type is the type of a binding or of an alias: the constructor
+//     never becomes a binding, so it would build a second value of that type
+//     beside the binding's.
 //
 // Aliases and BindMany collections are not checked again here: Alias and
 // BindMany reject a binding whose types do not fit when it is made, and no
@@ -157,9 +158,21 @@ func (c *Container) validate() error {
 		}
 	}
 
+	// A constructor of a worker, or one handed to Manage, never becomes a
+	// binding, so one whose result type is bound builds a second value of
+	// it. A worker's remedy removes the unit, so that unit's tier is not
+	// checked as well; a Manage call's remedy may keep the unit.
+	bound := make(map[*Unit]bool)
+	for _, u := range c.units {
+		if err := c.boundResultErrorLocked(u); err != nil {
+			bound[u] = u.worker != ""
+			findings = append(findings, finding{u.index, fmt.Errorf("di: %w", err)})
+		}
+	}
+
 	// No dependency crosses the tiers backwards.
 	for _, u := range c.units {
-		if !u.component || u.tier != TierInternal {
+		if !u.component || u.tier != TierInternal || bound[u] {
 			continue
 		}
 		p := c.ingressPathLocked(u)
@@ -177,19 +190,6 @@ func (c *Container) validate() error {
 			"di: internal component %s depends on the ingress component %s: %s; declare %s ingress with "+
 				"%s, or split %s so that what internal components use is an internal part it "+
 				"depends on", p[0].head(), dep, formatPath(p), p[0].head(), remedy, dep)})
-	}
-
-	// A view's owner exists before the view's value.
-	for _, u := range c.units {
-		if !u.view || !u.valueBinding || u.key == nil || c.owners[u.key] != nil {
-			continue
-		}
-		if v := c.valueOf(u); v != nil {
-			if _, ok := v.(shutdowner); ok {
-				findings = append(findings, finding{u.index, fmt.Errorf("di: %w", c.unownedViewError(u, v, u.key,
-					false))})
-			}
-		}
 	}
 
 	slices.SortStableFunc(findings, func(a, b finding) int { return cmp.Compare(a.at, b.at) })
@@ -219,7 +219,9 @@ func (c *Container) depsOfLocked(u *Unit) []reflect.Type {
 
 // depUnitsLocked returns the units a unit's constructor parameters resolve
 // to, deduplicated, in parameter order, then the units its edges name
-// (AddEdge), then, for a view, the owner of its resource (viewOwnerLocked).
+// (AddEdge), then, for a unit that holds a resource it does not own, the
+// owner of that resource (heldResourceOwnerLocked). A unit built from its
+// owner's binding reaches the owner both ways, and it is listed once.
 // c.mu must be held.
 func (c *Container) depUnitsLocked(u *Unit) []*Unit {
 	var deps []*Unit
@@ -243,29 +245,41 @@ func (c *Container) depUnitsLocked(u *Unit) []*Unit {
 			deps = append(deps, d)
 		}
 	}
-	if o := c.viewOwnerLocked(u); o != nil && !seen[o] {
+	if o := c.heldResourceOwnerLocked(u); o != nil && !seen[o] {
 		deps = append(deps, o)
 	}
 	return deps
 }
 
-// viewOwnerLocked returns the owner of the resource view u holds, or nil
-// when u is not a view, its value is not built yet or no registration owns
-// the resource yet. A view depends on its owner, as an alias resolves to its
-// target: a consumer of the view starts after the owner and stops before it,
-// and an internal component that uses the view of an ingress one depends on
-// the ingress tier. c.mu must be held.
-func (c *Container) viewOwnerLocked(u *Unit) *Unit {
-	if !u.view || u.key == nil {
+// heldResourceOwnerLocked returns the owner of the resource u holds when u
+// holds a resource it does not own: a holder that claims nothing — no
+// Shutdown on its value, neither credo.CloseOnShutdown() nor
+// credo.Borrowed() — beside the registration that claims the resource. It
+// returns nil when u's value is not known yet or carries no
+// resource identity, when no registration owns the resource yet, and when u
+// is the owner. A unit that holds a resource it does not own depends on the
+// owner, as an alias resolves to its target: a consumer of it starts after
+// the owner and stops before it, and an internal component that uses it
+// while an ingress registration owns the resource depends on the ingress
+// tier. c.mu must be held.
+func (c *Container) heldResourceOwnerLocked(u *Unit) *Unit {
+	if u.key == nil {
 		return nil
 	}
-	return c.owners[u.key]
+	if _, own := u.key.(*Unit); own {
+		return nil
+	}
+	if o := c.owners[u.key]; o != u {
+		return o
+	}
+	return nil
 }
 
 // ingressPathLocked returns the dependency path from u to the first ingress
 // component it reaches through bindings that are not components, or nil. A
-// component on the way ends the search along that branch: its own tier is
-// checked from it. c.mu must be held.
+// unit on the way that holds a resource it does not own leads to the owner
+// of that resource. A component on the way ends the search along that
+// branch: its own tier is checked from it. c.mu must be held.
 func (c *Container) ingressPathLocked(u *Unit) []pathStep {
 	visited := map[*Unit]bool{u: true}
 	start := pathStep{t: u.t, via: u.t, at: u.index}
@@ -296,7 +310,7 @@ func (c *Container) ingressPathLocked(u *Unit) []pathStep {
 				return found
 			}
 		}
-		if o := c.viewOwnerLocked(from); o != nil && !visited[o] {
+		if o := c.heldResourceOwnerLocked(from); o != nil && !visited[o] {
 			visited[o] = true
 			step := pathStep{t: o.t, via: o.t}
 			if o.managed {

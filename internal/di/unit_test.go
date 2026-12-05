@@ -80,39 +80,43 @@ func misuseReason(t *testing.T, err error) string {
 	return m.Reason
 }
 
-// TestTeardown_SharedResourceRunsOnceThroughItsOwner: a wrapper with a
-// Shutdown of its own, declared a view, leaves the one teardown to the
-// owner, in either registration order.
+// TestTeardown_SharedResourceRunsOnceThroughItsOwner: a holder that keeps
+// the pool in a named field and forwards its identity, with no Shutdown of
+// its own, leaves the one teardown to the owner, in either registration
+// order.
 func TestTeardown_SharedResourceRunsOnceThroughItsOwner(t *testing.T) {
-	for _, viewFirst := range []bool{false, true} {
+	for _, holderFirst := range []bool{false, true} {
 		ev := &events{}
 		pool := &unitPool{ev: ev, name: "pool"}
 		c := di.New()
-		view := func() {
-			if err := c.ProvideValueWith[unitRepoComp](unitRepoComp{pool: pool}, di.Options{View: true}); err != nil {
+		holder := func() {
+			if err := c.ProvideValue[unitRepo](unitRepo{pool: pool}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if viewFirst {
-			view()
+		if holderFirst {
+			holder()
 		}
 		if err := c.ProvideValue[*unitPool](pool); err != nil {
 			t.Fatal(err)
 		}
-		if !viewFirst {
-			view()
+		if !holderFirst {
+			holder()
 		}
 		seal(t, c)
 		if err := c.Shutdown(t.Context()); err != nil {
 			t.Fatalf("Shutdown: %v", err)
 		}
 		if got := ev.list(); !slices.Equal(got, []string{"shutdown pool"}) {
-			t.Fatalf("view first %v: events = %v, want one shutdown", viewFirst, got)
+			t.Fatalf("holder first %v: events = %v, want one shutdown", holderFirst, got)
 		}
 	}
 }
 
-func TestTeardown_UndeclaredSecondOwnerIsRefused(t *testing.T) {
+// TestTeardown_SecondOwnerIsRefused: a wrapper with a Shutdown of its own
+// that forwards the pool's identity claims the pool a second time and is
+// refused, naming the remedies; the pool is torn down once.
+func TestTeardown_SecondOwnerIsRefused(t *testing.T) {
 	ev := &events{}
 	pool := &unitPool{ev: ev, name: "pool"}
 	c := di.New()
@@ -121,9 +125,10 @@ func TestTeardown_UndeclaredSecondOwnerIsRefused(t *testing.T) {
 	}
 	err := c.ProvideValue[unitRepoComp](unitRepoComp{pool: pool})
 	const want = "di_test.unitRepoComp holds the resource that the ProvideValue binding of *di_test.unitPool owns, " +
-		"and a resource has one owner; declare di_test.unitRepoComp a view: give credo.View() to its registration, " +
-		"or, when di_test.unitRepoComp releases state of its own, hold the *di_test.unitPool in a named field of " +
-		"di_test.unitRepoComp, so that it is a resource of its own"
+		"and a resource has one owner; bind one of the two, or hold the *di_test.unitPool in a named field of " +
+		"di_test.unitRepoComp, and order the di_test.unitRepoComp after the *di_test.unitPool: make it a resource " +
+		"of its own, built by a constructor that takes the *di_test.unitPool, or, when it releases no state of " +
+		"its own, a holder that forwards the identity of the *di_test.unitPool with a ResourceIdentity method"
 	if reason := misuseReason(t, err); reason != want {
 		t.Fatalf("reason = %q\nwant      %q", reason, want)
 	}
@@ -175,8 +180,8 @@ func (c *identifiedCloser) Close() error          { c.ev.add("close"); return ni
 
 // TestProvideValue_SecondClaimIsRefused: each kind of claim — a teardown
 // through credo.CloseOnShutdown(), a borrowed binding — is refused beside an
-// owner, naming the option a view leaves to the owner; a borrowed owner is
-// named as one.
+// owner, naming the option to drop, through which alone the value claims the
+// resource; a borrowed owner is named as one.
 func TestProvideValue_SecondClaimIsRefused(t *testing.T) {
 	ev := &events{}
 	pool := &unitPool{ev: ev}
@@ -185,22 +190,23 @@ func TestProvideValue_SecondClaimIsRefused(t *testing.T) {
 	c.MustProvideValue[*unitPool](pool)
 	err := c.ProvideValueWith[*identifiedCloser](&identifiedCloser{pool: pool, ev: ev}, di.Options{CloseOnShutdown: true})
 	const wantClose = "*di_test.identifiedCloser holds the resource that the ProvideValue binding of " +
-		"*di_test.unitPool owns, and a resource has one owner; declare *di_test.identifiedCloser a view: give " +
-		"credo.View() to its registration in place of credo.CloseOnShutdown(), which only the owner takes, or, " +
-		"when *di_test.identifiedCloser releases state of its own, hold the *di_test.unitPool in a named field of " +
-		"*di_test.identifiedCloser, so that it is a resource of its own"
+		"*di_test.unitPool owns, and a resource has one owner; drop credo.CloseOnShutdown() from " +
+		"*di_test.identifiedCloser, so that it holds the resource without claiming it, or bind one of the two, " +
+		"or hold the *di_test.unitPool in a named field of *di_test.identifiedCloser, and order the " +
+		"*di_test.identifiedCloser after the *di_test.unitPool: make it a resource of its own, built by a " +
+		"constructor that takes the *di_test.unitPool"
 	if reason := misuseReason(t, err); reason != wantClose {
 		t.Fatalf("reason = %q\nwant      %q", reason, wantClose)
 	}
 
 	c = di.New()
 	c.MustProvideValue[*unitPool](pool)
-	err = c.ProvideValueWith[unitRepoComp](unitRepoComp{pool: pool}, di.Options{Borrowed: true})
-	const wantBorrowed = "di_test.unitRepoComp holds the resource that the ProvideValue binding of " +
-		"*di_test.unitPool owns, and a resource has one owner; declare di_test.unitRepoComp a view: give " +
-		"credo.View() to its registration in place of credo.Borrowed(), which only the owner takes, or, when " +
-		"di_test.unitRepoComp releases state of its own, hold the *di_test.unitPool in a named field of " +
-		"di_test.unitRepoComp, so that it is a resource of its own"
+	err = c.ProvideValueWith[unitRepo](unitRepo{pool: pool}, di.Options{Borrowed: true})
+	const wantBorrowed = "di_test.unitRepo holds the resource that the ProvideValue binding of *di_test.unitPool " +
+		"owns, and a resource has one owner; drop credo.Borrowed() from di_test.unitRepo, so that it holds the " +
+		"resource without claiming it, or bind one of the two, or hold the *di_test.unitPool in a named field of " +
+		"di_test.unitRepo, and order the di_test.unitRepo after the *di_test.unitPool: make it a resource of its " +
+		"own, built by a constructor that takes the *di_test.unitPool"
 	if reason := misuseReason(t, err); reason != wantBorrowed {
 		t.Fatalf("reason = %q\nwant      %q", reason, wantBorrowed)
 	}
@@ -211,8 +217,7 @@ func TestProvideValue_SecondClaimIsRefused(t *testing.T) {
 	}
 	err = c.ProvideValue[unitRepoComp](unitRepoComp{pool: pool})
 	const wantOfBorrowed = "di_test.unitRepoComp holds the resource that the ProvideValue binding of " +
-		"*di_test.unitPool owns for its caller (credo.Borrowed()), and a resource has one owner; declare " +
-		"di_test.unitRepoComp a view: give credo.View() to its registration"
+		"*di_test.unitPool owns for its caller (credo.Borrowed()), and a resource has one owner; bind one of the two"
 	if reason := misuseReason(t, err); !strings.HasPrefix(reason, wantOfBorrowed) {
 		t.Fatalf("reason = %q\nwant it to start %q", reason, wantOfBorrowed)
 	}
@@ -251,7 +256,7 @@ func TestProvideValue_PlainHolderBesideAnOwner(t *testing.T) {
 	}
 }
 
-// errCloser is an interface view of a connection that shows Close.
+// errCloser is an interface over a connection that shows Close.
 type errCloser interface{ Close() error }
 
 func TestProvideValue_BorrowedIsNeverShutDown(t *testing.T) {
@@ -372,8 +377,9 @@ func TestManage_Misuse(t *testing.T) {
 		{"wrapper of a binding", func(c *di.Container) { c.MustProvideValue[*unitPool](pool) },
 			unitRepoComp{pool: pool}, di.Options{}, "Manage(di_test.unitRepoComp) holds the resource that the " +
 				"ProvideValue binding of *di_test.unitPool owns, and a resource has one owner; hold the " +
-				"*di_test.unitPool in a named field of di_test.unitRepoComp, so that it is a resource of its own, or " +
-				"drop the Manage call"},
+				"*di_test.unitPool in a named field of di_test.unitRepoComp, and order the di_test.unitRepoComp " +
+				"after the *di_test.unitPool: make it a resource of its own, built by a constructor that takes the " +
+				"*di_test.unitPool, or drop the Manage call"},
 		{"duplicate name", func(c *di.Container) {
 			if _, err := c.Manage(&unitPool{ev: ev}, di.Options{Name: "x"}); err != nil {
 				t.Fatal(err)
@@ -408,7 +414,7 @@ func TestManage_ConstructorIsBuiltByTheStartWalk(t *testing.T) {
 		t.Fatal("a managed constructor is start work")
 	}
 	seal(t, c)
-	plan := c.StartPlan(di.TierInternal)
+	plan := startPlan(t, c, di.TierInternal)
 	if len(plan) != 1 || plan[0].Name() != "managed" {
 		t.Fatalf("plan = %v", plan)
 	}
@@ -545,7 +551,7 @@ func TestStartPlan_DependencyOrder(t *testing.T) {
 	c.MustProvide(func(e *events) startable { return startable{&unitPool{ev: e}} })
 	seal(t, c)
 	var names []string
-	for _, u := range c.StartPlan(di.TierInternal) {
+	for _, u := range startPlan(t, c, di.TierInternal) {
 		names = append(names, u.Name())
 	}
 	want := []string{"di_test.startable", "di_test.startableB"}

@@ -40,7 +40,7 @@ Adapted in:
 
   - (root package)     — Router API, route groups, sub-router mounting
     Files (derived from chi mux.go / chi.go, merged into root 2026-02-28):
-      routectx.go      — routeCtxKey, GetRouteContext, URLParam
+      routectx.go      — routeCtxKey, getRouteContext, withRouteContext
       mux.go           — Mux (radix tree storage), InsertRoute, FindRoute
       credo.go          — App struct, ServeHTTP, dispatch, Handle, Group, Mount
 

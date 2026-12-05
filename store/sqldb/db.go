@@ -50,13 +50,12 @@ type poolConfigurer interface {
 	SetConnMaxIdleTime(time.Duration)
 }
 
-// ResourceIdentity names the physical database the DB holds. Wrapper types
-// that embed *DB inherit it, so a *DB and the wrappers around it are one
-// resource with one owner, and the wrappers bound beside the handle are bound
-// with credo.View(); the App closes the database once, through its owner,
-// after the consumers of every binding. Only a wrapper without state of its
-// own to release may share the identity; one that releases state of its own
-// holds the *DB in a named field and does not forward it.
+// ResourceIdentity names the physical database the DB holds. A wrapper type
+// that embeds *DB inherits it and DB's Shutdown, so it owns the database and
+// is bound alone. Beside the handle, a wrapper holds the *DB in a named field:
+// one without state of its own to release forwards the identity, so the App
+// closes the database once, through its owner, after the consumers of every
+// binding; one that releases state of its own does not forward it.
 func (db *DB) ResourceIdentity() any {
 	return db
 }
@@ -107,19 +106,21 @@ func (db *DB) Start(ctx context.Context) error {
 	return nil
 }
 
-// Ready reports whether the database answers: nil when [DB.Health] is up,
-// else an error naming the status that wraps Health's cause, so errors.Is and
-// errors.As reach it.
+// Ready reports whether the database answers a ping: nil when it does, else
+// an error naming the status [DB.Health] reports for the same failure, down,
+// that wraps the ping's error, so errors.Is and errors.As reach it.
+//
+// Ready pings and builds no [store.Health]: the readiness runner that asks it
+// measures the latency itself, and nothing on that path reads the pool
+// statistics.
 func (db *DB) Ready(ctx context.Context) error {
-	h := db.Health(ctx)
-	switch {
-	case h.Status == store.StatusUp:
-		return nil
-	case h.Cause != nil:
-		return fmt.Errorf("sqldb: database is %s: %w", h.Status, h.Cause)
-	default:
-		return fmt.Errorf("sqldb: database is %s", h.Status)
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	if err := db.db.PingContext(ctx); err != nil {
+		return fmt.Errorf("sqldb: database is %s: %w", store.StatusDown, err)
+	}
+	return nil
 }
 
 // startLogger is the logger of what Start logs: WithLogger's, else the App

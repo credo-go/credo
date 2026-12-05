@@ -211,6 +211,8 @@ A value the App should start or ask for readiness is provided as its concrete ty
 - User guide: `docs/guides/static-files.md`
 - User guide: `docs/guides/worker.md`
 - User guide: `docs/guides/websocket.md`
+- User guide: `docs/guides/testing.md`
+- User guide: `docs/guides/coding-agents.md`
 - Migration guide: `docs/guides/pre-v1-migration.md`
 - Architecture decisions: [`docs/adr/`](docs/adr/README.md)
 - Detailed specs: [`docs/specs/`](docs/specs/README.md)
@@ -218,7 +220,7 @@ A value the App should start or ask for readiness is provided as its concrete ty
 ## Repository Layout (High Level)
 
 - Root package (`github.com/credo-go/credo`): `App`, `Context`, routing, handler/middleware types
-- `config/`: config loading; `config.Load` returns `*config.Config` (satisfies `credo.RawConfig`), with typed `Get[T]` access
+- `config/`: config loading; `config.Load` returns `*config.Config` (satisfies `credo.RawConfig`), and a `config.Section[T]` descriptor decodes a typed section
 - `middleware/`, `validation/`, `auth/`, `store/`, ...: feature packages
 - `internal/`: private implementations (router radix tree, DI internals, etc.)
 - `docs/`: ADRs (`docs/adr/`) and detailed specs (`docs/specs/`)

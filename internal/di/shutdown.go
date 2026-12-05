@@ -298,8 +298,8 @@ func (c *Container) nextReady(td *teardown, tier Tier) (ready []*node, pending b
 // is active while its value is built (or being built) and it has not
 // retired. Holders that share a resource identity form one node; a resource
 // none of whose holders has a teardown — a value that is no component, a
-// borrowed resource, a view whose owner is not built — is transparent: edges
-// pass through it. It retires
+// borrowed resource, a plain holder whose owner is not built — is
+// transparent: edges pass through it. It retires
 // failed builds and holders of a torn-down resource, so c.mu must be held
 // for writing.
 func (c *Container) snapshotLocked(td *teardown) []*node {
@@ -463,8 +463,8 @@ func (c *Container) snapshotLocked(td *teardown) []*node {
 
 // teardownHolderLocked returns the member that runs the teardown of the
 // resource members hold, or nil when none has one. That is the resource's
-// owner, the one member with a teardown: a view, a borrowed owner and a
-// holder that claims nothing have none. The teardown carries the owner's
+// owner, the one member with a teardown: a borrowed owner and a holder that
+// claims nothing have none. The teardown carries the owner's
 // tier and name. c.mu must be held.
 func (c *Container) teardownHolderLocked(members []*Unit) *Unit {
 	for _, m := range members {
@@ -476,9 +476,15 @@ func (c *Container) teardownHolderLocked(members []*Unit) *Unit {
 }
 
 // derivedHoldersLocked returns the holders of one resource that reached it
-// through another of its holders: their construction depends, directly or
-// transitively, on another member. At least one holder of a group is not
-// derived, since the construction graph has no cycle. c.mu must be held.
+// through another of its holders: they depend, directly or transitively, on
+// another member — through their construction, or through the edge from a
+// unit that holds a resource it does not own to the owner of that resource
+// (heldResourceOwnerLocked); a holder built from its owner's binding reaches
+// the owner both ways. The construction graph has no cycle, and the edge to
+// the owner closes none, since an owner a constructor builds after a holder
+// of its resource exists is refused (ownerOrderErrorLocked): at least one
+// holder of a group, its owner when it has one, is not derived. c.mu must be
+// held.
 func (c *Container) derivedHoldersLocked(members []*Unit) map[*Unit]bool {
 	if len(members) < 2 {
 		return nil
@@ -670,9 +676,9 @@ func isPanicError(err error) bool {
 // lateCleanup is the single owner of the best-effort cleanup for an instance
 // whose construction completed after the shutdown context ended. It runs on
 // its own goroutine, bounded by lateCleanupBudget, and only logs outcomes.
-// A value with a teardown is its resource's owner, since a view and a holder
-// that claims nothing have none; one whose resource was already torn down is
-// left to that teardown.
+// A value with a teardown is its resource's owner, since a holder that
+// claims nothing has none; one whose resource was already torn down is left
+// to that teardown.
 func (c *Container) lateCleanup(u *Unit, t reflect.Type, state entryState, value any, buildErr error) {
 	c.mu.RLock()
 	logger := c.logger

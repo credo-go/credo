@@ -14,3 +14,14 @@ func seal(tb testing.TB, c *di.Container) {
 		tb.Fatalf("Seal: %v", err)
 	}
 }
+
+// startPlan returns the start plan of tier and fails the test when the plan
+// cannot place a unit.
+func startPlan(tb testing.TB, c *di.Container, tier di.Tier) []*di.Unit {
+	tb.Helper()
+	plan, unplaced := c.StartPlan(tier)
+	if unplaced != nil {
+		tb.Fatalf("StartPlan(%s): %v", tier, unplaced)
+	}
+	return plan
+}

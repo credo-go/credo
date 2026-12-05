@@ -185,12 +185,13 @@ func TestMount_RootWithTrailingSlash(t *testing.T) {
 	}
 }
 
-// TestMount_ParametricPrefix_URLParam: URLParam is the accessor for stdlib
-// handlers mounted through App.Mount, and reads the prefix's parameters.
-func TestMount_ParametricPrefix_URLParam(t *testing.T) {
+// TestMount_ParametricPrefix_PathValue: a stdlib handler mounted through
+// App.Mount reads the prefix's parameters with r.PathValue; a name the prefix
+// does not have and the mount's internal capture are empty.
+func TestMount_ParametricPrefix_PathValue(t *testing.T) {
 	app := mustNew(t)
 	app.Mount("/t/{tenant}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(credo.URLParam(r, "tenant") + "|" + credo.URLParam(r, "nope") + "|" + credo.URLParam(r, "_mount")))
+		_, _ = w.Write([]byte(r.PathValue("tenant") + "|" + r.PathValue("nope") + "|" + r.PathValue("_mount")))
 	}))
 
 	for _, target := range []string{"/t/acme", "/t/acme/x/y"} {

@@ -83,7 +83,7 @@ func ExampleContractGuard() {
 	app.Middleware(middleware.ContractGuard()) // reads every route's meta; never runs for a 404 or a 405
 	app.POST("/upload", func(c *credo.Context) error {
 		return c.Response().NoContent(http.StatusNoContent)
-	}).SetMeta(middleware.MetaAccept, []string{"application/json"}).
+	}).SetMeta(middleware.MetaContentType, []string{"application/json"}).
 		SetMeta(middleware.MetaRequireHeaders, []string{"X-Tenant"})
 
 	req := httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader("<a/>"))

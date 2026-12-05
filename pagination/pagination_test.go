@@ -1,9 +1,11 @@
 package pagination_test
 
 import (
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/credo-go/credo/pagination"
@@ -39,6 +41,36 @@ func TestNormalize(t *testing.T) {
 	}
 }
 
+// The default page size is below the maximum, so per_page raises the page
+// size as well as lowers it.
+func TestPageSizeDefaults(t *testing.T) {
+	if pagination.DefaultPerPage != 20 || pagination.MaxPerPage != 100 {
+		t.Fatalf("DefaultPerPage, MaxPerPage = %d, %d; want 20, 100", pagination.DefaultPerPage, pagination.MaxPerPage)
+	}
+	tests := []struct {
+		name string
+		in   int
+		want int
+	}{
+		{"absent", 0, 20},
+		{"below the default", 5, 5},
+		{"between the default and the maximum", 75, 75},
+		{"the maximum", 100, 100},
+		{"above the maximum", 101, 100},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := pagination.PageRequest{Page: 1, PerPage: tt.in}
+			if err := r.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			if r.PerPage != tt.want {
+				t.Errorf("PerPage = %d, want %d", r.PerPage, tt.want)
+			}
+		})
+	}
+}
+
 func TestNormalizeWithMax(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -49,7 +81,9 @@ func TestNormalizeWithMax(t *testing.T) {
 		{"raised cap allows larger pages", pagination.PageRequest{Page: 1, PerPage: 120}, 200, 120},
 		{"raised cap still clamps", pagination.PageRequest{Page: 1, PerPage: 999}, 200, 200},
 		{"lower cap clamps below default", pagination.PageRequest{Page: 1, PerPage: 30}, 20, 20},
-		{"default fill then clamp to low cap", pagination.PageRequest{Page: 1}, 20, 20},
+		{"default fill then clamp to low cap", pagination.PageRequest{Page: 1}, 10, 10},
+		{"cap above the package maximum keeps a larger page", pagination.PageRequest{Page: 1, PerPage: 150}, 200, 150},
+		{"cap below the package maximum clamps", pagination.PageRequest{Page: 1, PerPage: 75}, 50, 50},
 		{"zero max falls back to MaxPerPage", pagination.PageRequest{Page: 1, PerPage: 999}, 0, pagination.MaxPerPage},
 		{"negative max falls back to MaxPerPage", pagination.PageRequest{Page: 1, PerPage: 999}, -1, pagination.MaxPerPage},
 	}
@@ -497,5 +531,49 @@ func TestMap(t *testing.T) {
 			}
 		}()
 		src.Map[string](nil)
+	})
+}
+
+func TestPageJSON(t *testing.T) {
+	type item struct {
+		ID int `json:"id"`
+	}
+
+	t.Run("shape", func(t *testing.T) {
+		p := pagination.NewPage([]item{{ID: 1}, {ID: 2}}, 41, 2, 20)
+		got, err := jsonv2.Marshal(p)
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		want := `{"records":[{"id":1},{"id":2}],"total_count":41,"page":2,"per_page":20,"total_pages":3}`
+		if string(got) != want {
+			t.Errorf("got  %s; want want %s", got, want)
+		}
+	})
+
+	t.Run("nil records are an empty array", func(t *testing.T) {
+		got, err := jsonv2.Marshal(&pagination.Page[item]{Page: 1, PerPage: 20})
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		want := `{"records":[],"total_count":0,"page":1,"per_page":20,"total_pages":0}`
+		if string(got) != want {
+			t.Errorf("got  %s; want want %s", got, want)
+		}
+	})
+
+	t.Run("round trip", func(t *testing.T) {
+		p := pagination.NewPage([]item{{ID: 7}}, 1, 1, 20)
+		data, err := jsonv2.Marshal(p)
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		var back pagination.Page[item]
+		if err := jsonv2.Unmarshal(data, &back); err != nil {
+			t.Fatalf("Unmarshal: %v", err)
+		}
+		if !reflect.DeepEqual(&back, p) {
+			t.Errorf("round trip = %+v, want %+v", back, *p)
+		}
 	})
 }

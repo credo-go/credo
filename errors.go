@@ -44,7 +44,7 @@ const (
 
 // codeContentTypeRequired is the code for a request that must carry a
 // Content-Type and does not: a QUERY request (400), or a body under
-// ContractGuard's MetaAccept contract (415).
+// ContractGuard's MetaContentType contract (415).
 const codeContentTypeRequired = "content_type_required"
 
 // codeInvalidPathEncoding is the 400 code for a request path whose parameter
@@ -458,16 +458,64 @@ func logClientErrorCause(err error, status int, ctx *Context) {
 		"credo: client error", slog.Int("status", status), slog.Any("error", cause))
 }
 
-// internalCause is the internal cause of the error that classifies err: an
-// HTTPError's, or else a fault.Error's. Nil when that error carries none.
+// internalCause is the internal cause of the error that classifies err: the
+// outermost HTTPError's or fault.Error's. Nil when that error carries none.
 func internalCause(err error) error {
-	if he, ok := errors.AsType[*HTTPError](err); ok {
+	he, fe := statusCarrier(err)
+	switch {
+	case he != nil:
 		return he.Internal
-	}
-	if fe, ok := errors.AsType[*fault.Error](err); ok {
+	case fe != nil:
 		return fe.Internal
 	}
 	return nil
+}
+
+// statusCarrier returns the outermost *HTTPError or *fault.Error in err's
+// chain — the error whose status the application stated — walked in the
+// order errors.As walks it: err, then what it unwraps, depth first, the
+// members of a joined error in their order. A typed nil is no carrier. At
+// most one result is set. What a carrier wraps is internal, so a carrier
+// inside it never decides the status.
+func statusCarrier(err error) (*HTTPError, *fault.Error) {
+	for err != nil {
+		switch e := err.(type) { //nolint:errorlint // one node of the walk
+		case *HTTPError:
+			if e == nil {
+				return nil, nil
+			}
+			return e, nil
+		case *fault.Error:
+			if e == nil {
+				return nil, nil
+			}
+			return nil, e
+		}
+		if x, ok := err.(interface{ As(any) bool }); ok { //nolint:errorlint // one node of the walk
+			var he *HTTPError
+			if x.As(&he) && he != nil {
+				return he, nil
+			}
+			var fe *fault.Error
+			if x.As(&fe) && fe != nil {
+				return nil, fe
+			}
+		}
+		switch u := err.(type) { //nolint:errorlint // one node of the walk
+		case interface{ Unwrap() error }:
+			err = u.Unwrap()
+		case interface{ Unwrap() []error }:
+			for _, member := range u.Unwrap() {
+				if he, fe := statusCarrier(member); he != nil || fe != nil {
+					return he, fe
+				}
+			}
+			return nil, nil
+		default:
+			return nil, nil
+		}
+	}
+	return nil, nil
 }
 
 func (app *App) renderError(ctx *Context, info *ErrorInfo) {
@@ -523,18 +571,20 @@ func writeRenderedError(ctx *Context, status int, body any) error {
 // classifyError converts an error into normalized [ErrorInfo].
 //
 // Classification order:
-//  1. *HTTPError → status/code from the error and message from exact-key
-//     resolution; invalid stored fields fail closed to a generic 500. An
-//     explicit status wins over a validation or bind error wrapped inside it.
-//  2. *fault.Error → status from its kind, its code and details; an
-//     undeclared kind or an invalid code fails closed to a generic 500. Like
-//     an HTTPError it wins over a validation or bind error it wraps.
-//  3. validation.Violations or a single *validation.Violation → 422
+//  1. The outermost *HTTPError or *fault.Error in the chain, walked as
+//     errors.As walks it, the members of a joined error in their order: what
+//     a carrier wraps is internal, so neither a carrier nor a validation or
+//     bind error inside it decides the status.
+//     - *HTTPError → status/code from the error and message from exact-key
+//     resolution; invalid stored fields fail closed to a generic 500.
+//     - *fault.Error → status from its kind, its code and details; an
+//     undeclared kind or an invalid code fails closed to a generic 500.
+//  2. validation.Violations or a single *validation.Violation → 422
 //     Unprocessable Entity with field violations
-//  4. *BindError → 400 Bad Request with a typed decode-reason violations entry
-//  5. any other fault.Provider → the status for its kind, with the kind as
+//  3. *BindError → 400 Bad Request with a typed decode-reason violations entry
+//  4. any other fault.Provider → the status for its kind, with the kind as
 //     the code
-//  6. Any other error → 500 Internal Server Error (message not leaked)
+//  5. Any other error → 500 Internal Server Error (message not leaked)
 //
 // These are the only status channels: an error that merely has an
 // HTTPStatus() int method is "any other error".
@@ -542,7 +592,8 @@ func writeRenderedError(ctx *Context, status int, body any) error {
 // Every branch resolves its effective code and message through [codedErrorInfo],
 // so the default pipeline always emits a non-empty machine code.
 func (app *App) classifyError(err error, ctx *Context) *ErrorInfo {
-	if he, ok := errors.AsType[*HTTPError](err); ok {
+	he, fe := statusCarrier(err)
+	if he != nil {
 		// Fail closed on invalid directly constructed values: rebuild a
 		// generic internal-server problem and publish none of the invalid
 		// value's client-facing fields.
@@ -559,7 +610,7 @@ func (app *App) classifyError(err error, ctx *Context) *ErrorInfo {
 		return info
 	}
 
-	if fe, ok := errors.AsType[*fault.Error](err); ok {
+	if fe != nil {
 		status, known := internalfaultstatus.HTTP(fe.Kind)
 		if !known || !isValidErrorCode(fe.Code) {
 			return app.codedErrorInfo(ctx, http.StatusInternalServerError, "", "")

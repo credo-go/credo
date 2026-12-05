@@ -45,9 +45,6 @@ type Container struct {
 	// owns the resource: the first whose value claims it. The App starts the
 	// resource, reports its readiness and tears it down through it alone.
 	owners map[any]*Unit
-	// replaced holds, per resource identity token, the owner an override
-	// replaced, for the refusal of a view the override left without one.
-	replaced map[any]*Unit
 	// unreached holds, per type an override left without the alias that
 	// pointed at it, which override did so, and unreachedOrder their order;
 	// Seal drops each one nothing else reaches into dropped.
@@ -146,7 +143,6 @@ func New() *Container {
 		names:          make(map[string][]*Unit),
 		resources:      make(map[any][]*Unit),
 		owners:         make(map[any]*Unit),
-		replaced:       make(map[any]*Unit),
 		unreached:      make(map[reflect.Type]string),
 		dropped:        make(map[reflect.Type]string),
 

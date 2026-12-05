@@ -235,6 +235,8 @@ func RequirePermission(next credo.Handler) credo.Handler {
 }
 ```
 
+A route registered outside the `/v1/admin` group is checked by no one, and one inside it without a value passes `RequirePermission`, which reads a missing key as no requirement; nothing reports either. One test does: it walks `app.Routes()` and fails for each route whose `GetMeta(Permission)` finds no value, naming the method and the pattern, and a public route declares that it is public with a value the application reserves for it. The walk skips the automatic `HEAD` twin of a `GET`, which carries the `GET`'s meta, and the health routes `credo.health` and `credo.ready`, unless `HealthConfig.Group` registers them on a group that declares them. It reports a mount, which reads only the App's meta, until the test lists the mount's pattern, and a static route declares through `StaticRoute.SetMeta`. The key is never set on the App: its value is every route's default and would make the test pass for all of them. The walk is a recipe, not a framework rule, since the key, its values and the exempt routes are the application's; the [testing guide](../guides/testing.md#every-route-declares-who-may-call-it) has it as code.
+
 ### Pattern 5: Optional Authentication
 
 Some routes need the user if present but don't require it:

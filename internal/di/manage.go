@@ -15,8 +15,9 @@ import (
 //
 // A resource has one owner. A value that holds a resource another
 // registration owns is refused here; the value a constructor builds is
-// checked once it exists, and fails its build when it does. Every rejection
-// is a [*MisuseError].
+// checked once it exists, and fails its build when it does. A constructor
+// whose result type is bound is Finalize's to report. Every rejection is a
+// [*MisuseError].
 func (c *Container) Manage(v any, o Options) (*Unit, error) {
 	if v == nil {
 		return nil, &MisuseError{Call: "Manage", Reason: "the component must not be nil"}

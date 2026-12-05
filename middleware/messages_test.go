@@ -39,11 +39,11 @@ func TestContractGuard_RejectionMessages(t *testing.T) {
 		details map[string]any
 	}{
 		{"content type required", middleware.ContractConfig{},
-			func(r *credo.Route) { r.SetMeta(middleware.MetaAccept, []string{"application/json"}) },
+			func(r *credo.Route) { r.SetMeta(middleware.MetaContentType, []string{"application/json"}) },
 			func(r *http.Request) { r.Header.Del("Content-Type") },
 			415, "content_type_required", "Content-Type is required.", nil},
 		{"content type not accepted", middleware.ContractConfig{},
-			func(r *credo.Route) { r.SetMeta(middleware.MetaAccept, []string{"application/json"}) },
+			func(r *credo.Route) { r.SetMeta(middleware.MetaContentType, []string{"application/json"}) },
 			func(r *http.Request) { r.Header.Set("Content-Type", "text/x-evil") },
 			415, "content_type_not_accepted", "Content-Type is not accepted.", map[string]any{"content_type": "text/x-evil"}},
 		{"missing header", middleware.ContractConfig{},

@@ -141,21 +141,25 @@ func (app *App) Logger() *slog.Logger {
 // warnUnclosedBindings warns in debug mode, once the drain has begun, of
 // each binding whose value has a Close the App never calls: its type shows
 // Close() error, Close() or Close(ctx) error, it claims nothing — no
-// Shutdown, no [CloseOnShutdown], no [Borrowed] — it is not a [View], and no
-// registration owns its resource. Close is never discovered (ADR-024), so
-// such a binding stays open at shutdown; the warning names it and the
-// remedies, one record per binding, carrying component=<name>.
+// Shutdown, no [CloseOnShutdown], no [Borrowed] — and no registration owns
+// its resource. Close is never discovered (ADR-024), so such a binding stays
+// open at shutdown; the warning names it and the remedies, one record per
+// binding, carrying component=<name>. A binding whose Close releases what
+// another registration owns becomes a holder of that resource by forwarding
+// the owner's identity ([ResourceIdentifier]); one a constructor builds is
+// then built from the owner, whose binding its constructor takes.
 func (app *App) warnUnclosedBindings() {
 	if !app.debug {
 		return
 	}
 	for _, b := range app.container.UnclosedBindings() {
 		remedies := "credo.CloseOnShutdown() when the App should close it or its Close releases nothing, or " +
-			"credo.View() when another registration owns what it holds"
+			"a ResourceIdentity method that returns the owner's identity and a constructor that takes the owner " +
+			"when another registration owns what it holds"
 		if b.ValueBinding {
 			remedies = "credo.CloseOnShutdown() when the App should close it or its Close releases nothing, " +
-				"credo.View() when another registration owns what it holds, or credo.Borrowed() when the caller " +
-				"closes it"
+				"a ResourceIdentity method that returns the owner's identity when another registration owns what " +
+				"it holds, or credo.Borrowed() when the caller closes it"
 		}
 		app.logger.LogAttrs(context.Background(), slog.LevelWarn,
 			fmt.Sprintf("credo: %s has %s, and the App does not close it at shutdown; give it %s", b.Registration,
