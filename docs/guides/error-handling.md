@@ -148,7 +148,7 @@ An `HTTPError` you construct decides the status even when it wraps validation er
 return credo.NewHTTPError(http.StatusConflict, "tenant_conflict").WithInternal(vErrs)
 ```
 
-renders 409 `tenant_conflict`, not 422. The wrapped errors stay in `ErrorInfo.Err` for the log and for an `ErrorRenderer` that wants them. Validation errors that no `HTTPError` wraps still render as 422 `validation_failed`.
+renders 409 `tenant_conflict`, not 422. The wrapped errors stay in `ErrorInfo.Err` for the log and for an `ErrorRenderer` that wants them. Validation errors that no `HTTPError` wraps still render as 422 `validation_failed`. The same holds between an `HTTPError` and a `fault.Error`: the outermost of the two decides, and the other, as a cause, is logged and never rendered.
 
 ## Localization and message keys
 

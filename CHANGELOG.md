@@ -16,6 +16,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Security
 
+- An error response no longer renders what a `fault.Error` wraps. A fault over an `HTTPError` — `fault.New(fault.KindNotFound, "invoice_missing").WithInternal(upstreamErr)`, where `upstreamErr` is an `HTTPError` or wraps one — rendered the inner error's status, code, literal message and details, since an `HTTPError` anywhere in the chain was looked for first. The outermost `HTTPError` or `fault.Error` now decides, the members of a joined error in their order, and an invalid outer one fails closed to a generic 500.
 - **store/sqldb:** an `ApplyFilter` callback no longer reaches the conditions another call adds. Each call adds its callback's conditions as one group joined with `AND`, so a scope holds beside a callback with an `OR`, where a select returned, and an update or a delete changed, rows outside it.
 
 ### Added
