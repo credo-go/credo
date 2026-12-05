@@ -513,7 +513,8 @@ func (app *App) Mount(pattern string, handler http.Handler) {
 	// before touching the tree if any explicit endpoint is already registered.
 	//
 	// Only duplicate endpoints need this guard. A structural conflict (a
-	// second regexp matcher or a mismatched regexp tail in the prefix) always
+	// second regexp matcher, or a parameter of the prefix that ends at another
+	// delimiter than an existing route's) always
 	// fires on the very first insert: catchAll is registered before exact and
 	// shares its entire prefix, so any such conflict is hit by catchAll's first
 	// method — before any registration commits — and so cannot leave a partial
