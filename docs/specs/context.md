@@ -98,6 +98,8 @@ func (r *Request) BindBody(target any) error
 func (r *Request) BindQuery(target any) error
 ```
 
+`QueryParam`, `QueryValues` and `BindQuery` read one parse of the query, made on the first read and made again when `URL.RawQuery` has changed since, so a query read before `middleware.Rewrite` — by an earlier `PreRouting` middleware or a compression `Skipper` — does not hide the query the rule produced, or its absence when the rule drops it.
+
 ```go
 // Std returns the standard request carrying the Context's head. The call may replace the
 // embedded request: when it does not already carry the head, it is replaced by a copy with it.

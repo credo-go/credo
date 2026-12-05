@@ -60,8 +60,12 @@ type Request struct {
 	paramsMap      map[string]string
 	paramsMapValid bool
 
-	// cachedQuery is lazy-parsed from URL.Query() on first access.
-	cachedQuery url.Values
+	// cachedQuery is lazy-parsed from URL.Query() on first access, and parsed
+	// again when URL.RawQuery is no longer cachedRawQuery, the text it was
+	// parsed from: a rewrite before routing may change the query after a
+	// middleware or a compression Skipper read it.
+	cachedQuery    url.Values
+	cachedRawQuery string
 
 	// cachedScheme and cachedRealIP avoid repeated proxy-header parsing within
 	// one request.
@@ -238,10 +242,12 @@ func (r *Request) RealIP() string {
 }
 
 // query returns the parsed query values, caching the result for reuse
-// within the same request.
+// within the same request until URL.RawQuery changes. The raw text decides,
+// not the map: an empty query parses to an empty map that is not nil.
 func (r *Request) query() url.Values {
-	if r.cachedQuery == nil {
+	if r.cachedQuery == nil || r.cachedRawQuery != r.URL.RawQuery {
 		r.cachedQuery = r.URL.Query()
+		r.cachedRawQuery = r.URL.RawQuery
 	}
 	return r.cachedQuery
 }

@@ -59,7 +59,7 @@ Progress is tracked by the boxes below.
   - **Check first:** framework code that compares `HTTPError` values with `errors.Is` or `==`, whose result changes.
   - **Tests:** each sentinel against its `WithInternal`, `WithMessage`, `WithMessageKey` and `WithDetails` copies; a different code or status; `RequireUser` and `auth.Middleware`'s default against `ErrUnauthorized`.
   - **Docs:** the godoc of `HTTPError` and of the `Err*` values; CHANGELOG under Fixed.
-- [ ] **B3. A query read after `Rewrite` is the rewritten one.**
+- [x] **B3. A query read after `Rewrite` is the rewritten one.**
   - **Problem:** `Request` caches the parsed query on first read and never parses it again, and `middleware.Rewrite` changes `URL.RawQuery`. When anything reads a query value before the rewrite — an earlier `PreRouting` middleware, or a `CompressConfig.Skipper`, which runs before `PreRouting` — `QueryParam` and `BindQuery` return the old values, and a rule that drops the query does not drop it for them.
   - **Fix:** `Request` remembers the raw query it parsed and parses again when `URL.RawQuery` differs. The raw text decides, not the map: `url.ParseQuery("")` returns an empty map that is not nil, so an empty query is parsed once.
   - **Decided:** *the cache checks its source.* Rejected: a method `Rewrite` calls to reset the cache, which exports a method for one middleware and leaves stale any other code that sets `RawQuery`.
