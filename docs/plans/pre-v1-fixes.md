@@ -46,7 +46,7 @@ Progress is tracked by the boxes below.
 
 ## Part B: Wrong results
 
-- [ ] **B1. Framework records carry the request's context head.**
+- [x] **B1. Framework records carry the request's context head.**
   - **Problem:** five records pass the embedded request's context where `c.Context()` is meant: the compression failure (`executor.go`), the access record and its `Enabled` check (`accesslog.go`), the recovery record (`recover.go`) and the observer-panic record (`observer.go`). A value set with `c.Set` reaches the error pipeline's record and `Exchange.Get`, and not these, unless something called `Std()` after the last `Set`: one request logs an error record with a tenant and an access record without it.
   - **Fix:** the five sites pass `c.Context()`.
   - **Check first:** every other non-test use of the embedded request's `Context()` in the root and `middleware`, each either changed here or kept for a stated reason.

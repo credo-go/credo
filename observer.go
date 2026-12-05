@@ -193,5 +193,5 @@ func (app *App) observerPanicked(ex *Exchange, msg string, rvr any, extra ...slo
 		slog.Int("status", ex.status),
 	)
 	attrs = append(attrs, extra...)
-	c.Logger().LogAttrs(r.Context(), slog.LevelError, msg, attrs...)
+	c.Logger().LogAttrs(c.Context(), slog.LevelError, msg, attrs...)
 }

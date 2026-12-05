@@ -176,7 +176,7 @@ func (app *App) finishRequest(c *Context) {
 // the central pipeline with compression already removed from the writer.
 func (app *App) compressionFailed(c *Context, err error) (abort bool) {
 	r := c.request.Request
-	c.Logger().LogAttrs(r.Context(), slog.LevelError, "credo: response compression failed",
+	c.Logger().LogAttrs(c.Context(), slog.LevelError, "credo: response compression failed",
 		slog.Any("error", err),
 		slog.String("method", r.Method),
 		slog.String("path", r.URL.Path),

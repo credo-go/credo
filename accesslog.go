@@ -151,6 +151,10 @@ func (f *accessLogFeature) Observe(ex *Exchange) {
 	}
 
 	r := c.request.Request
+	// The record and its level check see the request's context head, as the
+	// error pipeline's record does: the values Set put there, in the handler
+	// or inside a scope.
+	ctx := c.Context()
 
 	// The target logger depends only on the configuration and the request
 	// logger, never on the exchange, so it is selected first.
@@ -177,7 +181,7 @@ func (f *accessLogFeature) Observe(ex *Exchange) {
 	// address, user agent, route, request ID). A filter sees every response
 	// MinLevel admits, whether or not the logger records it.
 	level := internalobserve.Level(status)
-	enabled := logger.Enabled(r.Context(), level)
+	enabled := logger.Enabled(ctx, level)
 	if f.filter != nil && !f.runFilter(ex) {
 		return
 	}
@@ -203,7 +207,7 @@ func (f *accessLogFeature) Observe(ex *Exchange) {
 	if f.attrs != nil {
 		attrs = f.runAttrs(ex)
 	}
-	internalobserve.EmitAccessLog(r.Context(), logger, level, rec, attrs)
+	internalobserve.EmitAccessLog(ctx, logger, level, rec, attrs)
 }
 
 // runFilter invokes the result filter. A panic inside it cannot change the
