@@ -52,7 +52,7 @@ Progress is tracked by the boxes below.
   - **Check first:** every other non-test use of the embedded request's `Context()` in the root and `middleware`, each either changed here or kept for a stated reason.
   - **Tests:** a `slog.Handler` that records a `credo.NewKey` value from the record's context, for each of the five records, with the value set in the handler and inside `c.Within`.
   - **Docs:** ADR-008 and the Context spec, where they say which context a scope's values reach; CHANGELOG under Fixed. A benchstat table for a request with the access log on.
-- [ ] **B2. `HTTPError` matches its sentinel with `errors.Is`.**
+- [x] **B2. `HTTPError` matches its sentinel with `errors.Is`.**
   - **Problem:** the godoc of the `Err*` values says to compare with `errors.Is` and to derive copies with `WithInternal`, and `HTTPError` has no `Is`, so `errors.Is(credo.ErrNotFound.WithInternal(err), credo.ErrNotFound)` is false. The framework's own copies are affected: `RequireUser`'s 401 and `auth.Middleware`'s default are not `ErrUnauthorized` to `errors.Is`.
   - **Fix:** `(*HTTPError).Is(target)` reports a target `*HTTPError` with the same status and the same effective code, as `fault.Error.Is` compares kind and code.
   - **Decided:** *the effective code*, so that `NewHTTPError(404)` and `NewHTTPError(404, "not_found")` match each other and `ErrNotFound`. Rejected: identity through the sentinel a copy derives from, under which an equal error built elsewhere would not match.
