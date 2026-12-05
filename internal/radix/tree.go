@@ -115,7 +115,7 @@ func (n *Node[V]) InsertRoute(method MethodTyp, pattern string, value V, autoGen
 			segmentPattern := search[:len(search)-len(seg.Suffix)]
 			paramKeys = append(paramKeys, seg.Name)
 
-			child, err = n.findOrUpdateParamChild(seg, segmentPattern, pattern)
+			child, err = n.sharedParamChild(seg, segmentPattern, pattern)
 			if err != nil {
 				return nil, err
 			}
@@ -234,13 +234,18 @@ func segmentShape(seg PatternSegment) string {
 // non-auto-generated result means InsertRoute(method, pattern) would return a
 // [DuplicateRouteError]. Parameter names play no part in navigation — a
 // pattern reaches the same node under any names — so an endpoint registered as
-// "/users/{id}" is found for "/users/{name}". FindEndpoint reports only
-// endpoint existence; it does not surface the structural conflicts (a second
-// regexp matcher at one level, or a mismatched regexp tail) that InsertRoute
-// also rejects — a mismatch during navigation simply yields (nil, false), since
-// no endpoint exists at the resulting location.
+// "/users/{id}" is found for "/users/{name}". The pattern is brought to the
+// canonical form InsertRoute stores, so "/a%b" finds the endpoint registered
+// for "/a%b". FindEndpoint reports only endpoint existence; it does not
+// surface the structural conflicts (a second regexp matcher at one level, or a
+// parameter that ends at another delimiter) that InsertRoute also rejects — a
+// mismatch during navigation simply yields (nil, false), since no endpoint
+// exists at the resulting location.
 func (n *Node[V]) FindEndpoint(method MethodTyp, pattern string) (*Endpoint[V], bool) {
-	search := pattern
+	search, err := canonicalPattern(pattern)
+	if err != nil {
+		return nil, false
+	}
 
 	for {
 		if len(search) == 0 {
@@ -279,19 +284,25 @@ func (n *Node[V]) FindEndpoint(method MethodTyp, pattern string) (*Endpoint[V], 
 }
 
 // findParamChild returns the existing parameter, catch-all, or regexp child
-// that matches seg's shape, or nil if none does. Names are not compared: a
-// node has at most one parameter child and one catch-all child, and a regexp
-// child is identified by its matcher alone. It is the read-only counterpart of
-// [Node.findOrUpdateParamChild]: it never updates a regexp tail and never
-// reports a conflict — a matcher mismatch simply yields nil, because an
-// InsertRoute would then reject the pattern, which is not an endpoint already
-// present at the matched location.
+// that matches seg's shape and tail class, or nil if none does. Names are not
+// compared: a node has at most one parameter child and one catch-all child,
+// and a regexp child is identified by its matcher alone. It is the read-only
+// counterpart of [Node.sharedParamChild]: it never reports a conflict — a
+// matcher or tail mismatch simply yields nil, because an InsertRoute would
+// then reject the pattern, which is not an endpoint already present at the
+// matched location.
 func (n *Node[V]) findParamChild(seg PatternSegment) *Node[V] {
 	children := n.Children[seg.Kind]
 
 	switch seg.Kind {
-	case NtParam, NtCatchAll:
+	case NtCatchAll:
 		if len(children) == 0 {
+			return nil
+		}
+		return children[0]
+
+	case NtParam:
+		if len(children) == 0 || tailClass(children[0].Tail) != tailClass(seg.TailByte) {
 			return nil
 		}
 		return children[0]
@@ -302,6 +313,9 @@ func (n *Node[V]) findParamChild(seg PatternSegment) *Node[V] {
 				continue
 			}
 			if ch.RegexpSeg.Regexp.String() == seg.Regexp.String() {
+				if tailClass(ch.Tail) != tailClass(seg.TailByte) {
+					return nil
+				}
 				return ch
 			}
 		}
@@ -310,20 +324,30 @@ func (n *Node[V]) findParamChild(seg PatternSegment) *Node[V] {
 	return nil
 }
 
-// findOrUpdateParamChild finds the existing dynamic child that shares seg's
-// shape, or returns nil if none exists. Parameter names never conflict — they
-// are endpoint-owned — so a parameter or catch-all child is shared by every
+// sharedParamChild finds the existing dynamic child that seg shares, or
+// returns nil if none exists. Parameter names never conflict — they are
+// endpoint-owned — so a parameter or catch-all child is shared by every
 // pattern with a dynamic segment at this level, and a regexp child by every
-// pattern with the same matcher. For regexp nodes with a matching pattern, it
-// may update the existing node's TailByte if previously unset (hence "OrUpdate"
-// in the name).
-func (n *Node[V]) findOrUpdateParamChild(seg PatternSegment, segmentPattern, fullPattern string) (*Node[V], error) {
+// pattern with the same matcher. A shared parameter or regexp node ends its
+// value at one delimiter, its tail class: a pattern that ends the value at
+// another is refused, since the node would end it at the first pattern's
+// delimiter and misroute the second pattern's requests.
+func (n *Node[V]) sharedParamChild(seg PatternSegment, segmentPattern, fullPattern string) (*Node[V], error) {
 	children := n.Children[seg.Kind]
 
 	switch seg.Kind {
-	case NtParam, NtCatchAll:
+	case NtCatchAll:
 		if len(children) == 0 {
 			return nil, nil
+		}
+		return children[0], nil
+
+	case NtParam:
+		if len(children) == 0 {
+			return nil, nil
+		}
+		if err := checkTail(children[0], seg, fullPattern); err != nil {
+			return nil, err
 		}
 		return children[0], nil
 
@@ -332,22 +356,12 @@ func (n *Node[V]) findOrUpdateParamChild(seg PatternSegment, segmentPattern, ful
 			if ch.RegexpSeg == nil || ch.RegexpSeg.Regexp == nil {
 				continue
 			}
-
-			sameMatcher := ch.RegexpSeg.Regexp.String() == seg.Regexp.String()
-			if !sameMatcher {
+			if ch.RegexpSeg.Regexp.String() != seg.Regexp.String() {
 				continue
 			}
-
-			if ch.Tail != 0 && seg.TailByte != 0 && ch.Tail != seg.TailByte {
-				return nil, fmt.Errorf(
-					"radix: conflicting regexp tail %q with existing %q; existing route %q; new route %q",
-					seg.TailByte, ch.Tail, ch.firstEndpointPattern(), fullPattern)
+			if err := checkTail(ch, seg, fullPattern); err != nil {
+				return nil, err
 			}
-
-			if ch.Tail == 0 && seg.TailByte != 0 {
-				ch.Tail = seg.TailByte
-			}
-
 			return ch, nil
 		}
 
@@ -360,6 +374,36 @@ func (n *Node[V]) findOrUpdateParamChild(seg PatternSegment, segmentPattern, ful
 	}
 
 	return nil, nil
+}
+
+// tailClass returns the delimiter that ends a parameter's value: 0 for the
+// end of the segment, which a tail of 0 and a tail of '/' both mean
+// ([wirepath.CandidateEnd]), else the tail byte itself.
+func tailClass(tail byte) byte {
+	if tail == '/' {
+		return 0
+	}
+	return tail
+}
+
+// tailText names a tail class in an error.
+func tailText(tail byte) string {
+	if tailClass(tail) == 0 {
+		return "the end of the segment"
+	}
+	return fmt.Sprintf("%q", tail)
+}
+
+// checkTail reports a pattern whose parameter ends at another delimiter than
+// the shared node's.
+func checkTail[V any](ch *Node[V], seg PatternSegment, fullPattern string) error {
+	if tailClass(ch.Tail) == tailClass(seg.TailByte) {
+		return nil
+	}
+	return fmt.Errorf("radix: route %q ends the parameter at %s, where route %q ends it at %s; "+
+		"a parameter at one path level ends at the same delimiter in every route: register one route "+
+		"whose parameter takes the whole segment, or put a static segment before one route's parameter",
+		fullPattern, tailText(seg.TailByte), ch.firstEndpointPattern(), tailText(ch.Tail))
 }
 
 func (n *Node[V]) firstEndpointPattern() string {

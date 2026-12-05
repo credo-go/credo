@@ -281,7 +281,17 @@ app.GET("/v1/crm/customers/{customer_id}", showCustomer) // panics: already regi
 
 The valid half runs as `Example_parameterNames`.
 
-Registering the same method on the same shape panics with `credo: duplicate route: GET "/…/{customer_id}" is already registered as "/…/{id}" (parameter names do not distinguish routes)` plus both call sites, exactly like a literal re-registration; an explicit HEAD replaces the automatic twin of a GET. Structural conflicts panic at registration: two different regex matchers at one path level, or one matcher followed by different tail bytes. The same model applies to regex-constrained and catch-all segments; `BuildURI`/`BuildURL` read the names from the selected route's own pattern, and path trees under `app.Host(...)` behave identically.
+Registering the same method on the same shape panics with `credo: duplicate route: GET "/…/{customer_id}" is already registered as "/…/{id}" (parameter names do not distinguish routes)` plus both call sites, exactly like a literal re-registration; an explicit HEAD replaces the automatic twin of a GET. Structural conflicts panic at registration: two different regex matchers at one path level, or a parameter that ends at another delimiter than the routes before it at that level. The same model applies to regex-constrained and catch-all segments; `BuildURI`/`BuildURL` read the names from the selected route's own pattern, and path trees under `app.Host(...)` behave identically.
+
+**A parameter ends at one delimiter per level.** The routes with a parameter at one path level share one node, which ends the value at the end of the segment — the parameter is followed by `/` or by nothing — or at the byte that follows the parameter in the pattern. A route whose parameter ends elsewhere panics at registration, whichever is registered first:
+
+```go
+app.GET("/files/{name}", showFile)
+app.GET("/files/{name}/meta", showMeta)      // valid: both end at the end of the segment
+app.GET("/files/{name}.json", showFileJSON)  // panics
+```
+
+The panic reads `credo: radix: route "/files/{name}.json" ends the parameter at '.', where route "/files/{name}" ends it at the end of the segment; a parameter at one path level ends at the same delimiter in every route: register one route whose parameter takes the whole segment, or put a static segment before one route's parameter`. A regex-constrained parameter follows the same rule, and two routes that end it at the same byte (`{name}.json` and `{name}.json/meta`) share their node. Serving `{name}` beside `{name}.json` would let a value `BuildURI` accepts for `{name}`, such as `a.json`, build a URL the sibling matches ([ADR-007](../adr/007-router-and-routing.md#radix-tree)).
 
 **A pattern names each parameter once.** A name is how a capture is read, so `/a/{id}/b/{id}` panics at registration with `credo: pattern: duplicate parameter name "id" in "/a/{id}/b/{id}"`, as in chi and `net/http.ServeMux`. The check runs on the whole registered pattern, so it covers a group prefix joined to its routes, a `Mount` prefix and `Static` under a parametric group (`/t/{_static}` repeats the name `Static` captures with); a rewrite rule's `From` pattern follows the same rule.
 
@@ -453,4 +463,4 @@ The radix tree identifies a route by its HTTP method and its name-stripped shape
 
 ### Mount registration
 
-The radix tree has no delete, so a `Mount` checks every method/pattern pair before it inserts any. A static prefix hands its child a shallow copy of the request; only a parametric prefix clones it.
+The radix tree has no delete, so a `Mount` checks every method/pattern pair before it inserts any, in the canonical form the tree stores (`/a%b` finds a route registered as `/a%b`). A static prefix hands its child a shallow copy of the request; only a parametric prefix clones it.
