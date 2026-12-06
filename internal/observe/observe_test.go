@@ -17,7 +17,8 @@ func TestLevel(t *testing.T) {
 		{101, slog.LevelInfo},
 		{302, slog.LevelInfo},
 		{404, slog.LevelWarn},
-		{499, slog.LevelWarn},
+		{498, slog.LevelWarn},
+		{499, slog.LevelInfo},
 		{500, slog.LevelError},
 		{503, slog.LevelError},
 	}

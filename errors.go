@@ -46,6 +46,11 @@ const (
 	// the cancellation of its context, caused by [ErrShutdownDeadline], before
 	// its response was committed: the drain deadline passed while it ran.
 	CodeShuttingDown = "shutting_down"
+
+	// CodeClientClosedRequest is the code of the 499 a request answers when
+	// its handler returns the cancellation of its context after the client
+	// went away. No body is written, and the pipeline writes no record.
+	CodeClientClosedRequest = "client_closed_request"
 )
 
 // codeContentTypeRequired is the code for a request that must carry a
@@ -81,6 +86,7 @@ var builtInMessages = map[string]string{
 
 	CodeUnsupportedContentEncoding: "Unsupported Content-Encoding.",
 	CodeShuttingDown:               "The server is shutting down.",
+	CodeClientClosedRequest:        "Client Closed Request",
 
 	// middleware.ContractGuard's rejections; their values are in the details.
 	"content_type_not_accepted":        "Content-Type is not accepted.",
@@ -424,13 +430,24 @@ func (app *App) handleError(err error, ctx *Context) {
 	info, ended := app.classifyError(err, ctx)
 	info.Err = err
 	ctx.exec.code = info.Code
-	if ended == requestLive {
-		// A request whose context the drain deadline ended is reported by the
-		// drain's error and by its access record, not as a handler failure.
+	switch ended {
+	case requestLive:
 		app.logError(err, info.Status, ctx)
+	case requestDrainDeadline:
+		// Reported by the drain's error and by the access record, not as a
+		// handler failure.
+	case requestClientGone:
+		// Nobody reads the response: the status is for the access record and
+		// the observers, and no body is shaped or written.
+		_ = ctx.Response().NoContent(info.Status)
+		return
 	}
 	app.renderError(ctx, info)
 }
+
+// statusClientClosedRequest is the status of a request whose client went
+// away before its response: the convention proxies and load balancers use.
+const statusClientClosedRequest = 499
 
 // requestEnd tells whether a handler's error is the end of the request's own
 // context, which no handler failed at.
@@ -442,17 +459,32 @@ const (
 	// requestDrainDeadline: the drain deadline cancelled the request's
 	// context (ErrShutdownDeadline) and the handler returned the cancellation.
 	requestDrainDeadline
+	// requestClientGone: the client went away, which cancelled the request's
+	// context, and the handler returned the cancellation.
+	requestClientGone
 )
 
-// endedByDrainDeadline reports that err is the cancellation the drain
-// deadline caused: the request's context is done with ErrShutdownDeadline as
-// its cause, and err is that cancellation or its cause.
-func endedByDrainDeadline(err error, c *Context) bool {
+// requestEndOf tells whether err is the cancellation of the request's own
+// context. Only a context cancelled, not past a deadline, is one: by the drain
+// deadline when its cause is ErrShutdownDeadline, by its client otherwise —
+// net/http cancels it when the connection closes. An error that is a
+// cancellation while the request's context is live is the handler's own (an
+// errgroup that cancels its siblings), and so is a deadline.
+func requestEndOf(err error, c *Context) requestEnd {
 	ctx := c.Context()
-	if ctx.Err() == nil || (!errors.Is(err, context.Canceled) && !errors.Is(err, ErrShutdownDeadline)) {
-		return false
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		return requestLive
 	}
-	return errors.Is(context.Cause(ctx), ErrShutdownDeadline)
+	if errors.Is(context.Cause(ctx), ErrShutdownDeadline) {
+		if errors.Is(err, context.Canceled) || errors.Is(err, ErrShutdownDeadline) {
+			return requestDrainDeadline
+		}
+		return requestLive
+	}
+	if errors.Is(err, context.Canceled) {
+		return requestClientGone
+	}
+	return requestLive
 }
 
 func (app *App) recoverErrorPipelinePanic(err error, ctx *Context) {
@@ -633,9 +665,9 @@ func writeRenderedError(ctx *Context, status int, body any) error {
 //     resolution; invalid stored fields fail closed to a generic 500.
 //     - *fault.Error → status from its kind, its code and details; an
 //     undeclared kind or an invalid code fails closed to a generic 500.
-//  2. the cancellation of the request's own context: caused by the drain
-//     deadline (ErrShutdownDeadline) → 503 Service Unavailable with
-//     CodeShuttingDown, reported as requestDrainDeadline
+//  2. the cancellation of the request's own context (see requestEndOf): by
+//     the drain deadline → 503 Service Unavailable with CodeShuttingDown;
+//     by a client that went away → 499 with CodeClientClosedRequest
 //  3. validation.Violations or a single *validation.Violation → 422
 //     Unprocessable Entity with field violations
 //  4. *BindError → 400 Bad Request with a typed decode-reason violations entry
@@ -677,8 +709,11 @@ func (app *App) classifyError(err error, ctx *Context) (*ErrorInfo, requestEnd) 
 		return info, requestLive
 	}
 
-	if endedByDrainDeadline(err, ctx) {
-		return app.codedErrorInfo(ctx, http.StatusServiceUnavailable, CodeShuttingDown, ""), requestDrainDeadline
+	switch ended := requestEndOf(err, ctx); ended {
+	case requestDrainDeadline:
+		return app.codedErrorInfo(ctx, http.StatusServiceUnavailable, CodeShuttingDown, ""), ended
+	case requestClientGone:
+		return app.codedErrorInfo(ctx, statusClientClosedRequest, CodeClientClosedRequest, ""), ended
 	}
 
 	if ve, ok := errors.AsType[validation.Violations](err); ok {

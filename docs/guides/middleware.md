@@ -385,7 +385,7 @@ internal.SetMeta(credo.MetaAccessLog, false)                          // silence
 internal.GET("/audit", auditHandler).SetMeta(credo.MetaAccessLog, true) // ...except this one
 ```
 
-- **MinLevel** admits records at or above a level without changing their actual level: `slog.LevelWarn` keeps 4xx and 5xx, `slog.LevelError` keeps 5xx only. Pass a concurrency-safe `*slog.LevelVar` to change the threshold at runtime; it is read once per eligible request.
+- **MinLevel** admits records at or above a level without changing their actual level: `slog.LevelWarn` keeps 4xx and 5xx except a 499 (a client that went away, recorded at Info), `slog.LevelError` keeps 5xx only. Pass a concurrency-safe `*slog.LevelVar` to change the threshold at runtime; it is read once per eligible request.
 - **ResultFilter** runs after the final response, after meta silencing and the MinLevel check, on the `*credo.Exchange`, the record every observer reads. Return `true` to emit. MinLevel and ResultFilter intersect: `Warn` would reject successful requests before the filter, so the filter cannot restore slow `2xx` entries. The `Exchange` is valid only during the call and the callback may run concurrently; copy what you keep and synchronize mutable state. A filter that panics is logged as a framework error and the record is skipped; the response is unaffected. The request's values and the user are read as on the Context:
 
 ```go

@@ -125,6 +125,8 @@ Two neighbouring outcomes are not `bind_failed`. A body whose `Content-Encoding`
 
 A handler still running when the drain deadline passes has its context cancelled with the cause `credo.ErrShutdownDeadline`. Returning that cancellation — `c.Context().Err()`, or an error wrapping it, such as a query's — before the response is written answers 503 with the code `shutting_down` (`credo.CodeShuttingDown`). The error pipeline writes no record for it, since the drain's error counts the requests the deadline cancelled; the access record shows the 503. An `HTTPError` or `fault.Error` the handler returns still decides its own status.
 
+A client that goes away cancels the request's context. A handler that returns that cancellation — `c.Context().Err()`, or a query's error wrapping it — answers 499 with the code `client_closed_request` (`credo.CodeClientClosedRequest`): no body is written and the `ErrorRenderer` does not run, the error pipeline writes no record, and the access record shows the 499 at Info, so a disconnect raises no alarm and an observer can count disconnects through `Exchange.Status` and `Exchange.ErrorCode`. Only the request's own context counts: the cancellation of a context the handler made itself, while the request's is live, is still a 500.
+
 The array is named `violations` because it carries two kinds of entries: field-scoped validation failures and document-scoped bind failures. A bind entry's `field` may be empty when the violation concerns the whole body — a JSON syntax error, for example.
 
 ### Rule errors: client messages and internal failures
