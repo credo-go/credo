@@ -73,7 +73,7 @@ Progress is tracked by the boxes below.
   - **Check first:** what the godoc of `TimeoutConfig.ErrorHandler`, the middleware spec and guide, and the examples promise about the errors it receives.
   - **Tests:** a `store.ErrTimeout` over `DeadlineExceeded` returned before the deadline keeps 504; a handler's shorter deadline keeps its own classification; the middleware's deadline gives 503 `request_timeout`; an `ErrForbidden` returned after the deadline stays 403; nested `Timeout` middleware with different handlers answer for their own deadlines, the outer deadline reaching the outer handler only; a custom handler is called once, for its deadline only.
   - **Docs:** the middleware spec and guide, the godoc; CHANGELOG under Fixed and under its **BREAKING** heading.
-- [ ] **B5. A teardown left to the late attempt is reported.**
+- [x] **B5. A teardown left to the late attempt is reported.**
   - **Problem:** a construction that completes after the drain deadline gets one late teardown attempt, and `addShutdown` (`lifecycle_error.go`) leaves its entry out. When it is the only unfinished unit the report holds no entry, `err()` returns nil, and the deadline cause is lost too: in 60 probe runs of a bootstrap shutdown under a 100 ms deadline, 52 returned nil although the component was torn down after `Shutdown` returned. ADR-006 rules out a false graceful success.
   - **Fix:** the unit is reported as abandoned, with the deadline as the report's cause; the late attempt still runs and is still logged.
   - **Decided:** *abandoned*, since its teardown did not run within the deadline. Rejected: returning the cause with no entry, which tells the caller the drain was incomplete without saying what.
