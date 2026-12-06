@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -32,6 +33,10 @@ type DB struct {
 	pingTimeout      time.Duration
 	logger           *slog.Logger
 	optionalStart    bool
+
+	// runLogger is the logger Start settled on, kept for what runs later
+	// outside a call of the App: the work run after a commit.
+	runLogger atomic.Pointer[slog.Logger]
 
 	// migrations is the set registered via RegisterMigrations; nil until then.
 	migrations   *migrate.Migrations
@@ -83,6 +88,7 @@ func (db *DB) poolWarningCodes() []string {
 // module=sqldb.
 func (db *DB) Start(ctx context.Context) error {
 	logger := db.startLogger(ctx)
+	db.runLogger.Store(logger)
 	pingCtx, cancel := context.WithTimeout(ctx, db.pingTimeout)
 	defer cancel()
 	if err := db.db.PingContext(pingCtx); err != nil {

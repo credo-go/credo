@@ -175,7 +175,9 @@
 //
 // InTxRetry runs the transaction again, in a new one and after a jittered
 // wait, when it fails with store.ErrDeadlock or store.ErrSerialization; only
-// the outermost call retries.
+// the outermost call retries. AfterCommit registers work that runs after the
+// outermost commit and is dropped on rollback; it is held in memory, so work
+// that must not be lost belongs in an outbox.
 // Nested savepoint creation and cleanup are cancellation-safe and bounded:
 // callback queries retain their original context, while savepoint operations
 // use an internal context controlled by Credo. An uncertain begin/release/

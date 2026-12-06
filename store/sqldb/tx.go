@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -58,7 +59,10 @@ func (db *DB) InTxWith(ctx context.Context, opts *sql.TxOptions, fn func(ctx con
 	return runInTx(ctx, db, opts, fn)
 }
 
-// runInTx is InTx and InTxWith.
+// runInTx is InTx and InTxWith. The call that creates the transaction state
+// is the outermost one: it runs the work registered with AfterCommit once its
+// transaction committed. A level that fails or panics drops the work
+// registered inside it.
 func runInTx(ctx context.Context, db *DB, opts *sql.TxOptions, fn func(ctx context.Context) error) error {
 	if db == nil {
 		return fmt.Errorf("sqldb: db must not be nil")
@@ -69,11 +73,38 @@ func runInTx(ctx context.Context, db *DB, opts *sql.TxOptions, fn func(ctx conte
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ambientTx, nested := db.txScope.GetTx(ctx)
 	state := transactionStateFromContext(ctx, db)
-	if state == nil {
+	outermost := state == nil
+	if outermost {
 		state = new(transactionState)
 	}
+	mark := state.hookMark()
+	committed := false
+	defer func() {
+		if !committed {
+			state.dropHooksFrom(mark)
+		}
+		if outermost {
+			state.ended.Store(true)
+		}
+	}()
+
+	err := runTx(ctx, db, opts, fn, state)
+	if err != nil {
+		return err
+	}
+	committed = true
+	if outermost {
+		state.ended.Store(true)
+		db.runAfterCommit(ctx, state.takeHooks())
+	}
+	return nil
+}
+
+// runTx runs fn in a transaction, or in a savepoint of the transaction in
+// ctx, with the given shared state.
+func runTx(ctx context.Context, db *DB, opts *sql.TxOptions, fn func(ctx context.Context) error, state *transactionState) error {
+	ambientTx, nested := db.txScope.GetTx(ctx)
 	if nested && state.rollbackOnly.Load() {
 		return ErrTxRollbackOnly
 	}
@@ -197,6 +228,46 @@ type txFinalizer interface {
 
 type transactionState struct {
 	rollbackOnly atomic.Bool
+
+	// ended is set when the outermost call returns; work registered after
+	// it would never run.
+	ended atomic.Bool
+
+	mu    sync.Mutex
+	hooks []func(context.Context) error
+}
+
+// hookMark returns the number of registered hooks, the mark a level drops
+// back to when it fails.
+func (s *transactionState) hookMark() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.hooks)
+}
+
+func (s *transactionState) addHook(fn func(context.Context) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hooks = append(s.hooks, fn)
+}
+
+// dropHooksFrom drops the hooks registered after mark.
+func (s *transactionState) dropHooksFrom(mark int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if mark < len(s.hooks) {
+		clear(s.hooks[mark:])
+		s.hooks = s.hooks[:mark]
+	}
+}
+
+// takeHooks returns the registered hooks and forgets them.
+func (s *transactionState) takeHooks() []func(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hooks := s.hooks
+	s.hooks = nil
+	return hooks
 }
 
 type transactionStateKey struct {

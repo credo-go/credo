@@ -71,7 +71,7 @@ Progress is tracked by the boxes below.
   - **Tests:** SQLite conformance with an injected deadlock: retried and committed; attempts exhausted returns the last error; a cancelled context stops; nested runs once and the outer call retries.
   - **Docs:** ADR-015, the data-access spec, `TODO.md` (the question closed); CHANGELOG under Added.
 
-- [ ] **B2. Work run after the commit.**
+- [x] **B2. Work run after the commit.**
   - **Problem:** an application that must send a message or clear a cache once its transaction has committed has no hook; work started inside the transaction runs even when it rolls back.
   - **Fix:** `db.AfterCommit(ctx, fn)` registers `fn` with the transaction in `ctx`: it runs after the outermost commit, in registration order, and is dropped on rollback, a savepoint's rollback included. Without a transaction it runs at once and its error is returned. An error or panic of a deferred `fn` is logged at Error (`module=sqldb`) and never changes `InTx`'s result, since the work is committed and must not be retried.
   - **Decided:** *in memory, named so.* The hook is lost if the process dies after the commit; the godoc and the spec say it is not durable and name the outbox for durable work. Rejected: returning a hook error from `InTx`, which makes a committed transaction look failed and invites a retry.

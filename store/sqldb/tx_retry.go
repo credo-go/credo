@@ -73,7 +73,7 @@ func (cfg RetryConfig) withDefaults() RetryConfig {
 // that can retry: a deadlock rolls back the whole transaction on MySQL, and a
 // savepoint cannot be run again on its own. fn is run again from the start,
 // so what it does outside the transaction — a message sent, a cache cleared —
-// is done again; such work belongs after the commit.
+// is done again; such work belongs in [DB.AfterCommit].
 func (db *DB) InTxRetry(ctx context.Context, cfg RetryConfig, fn func(ctx context.Context) error) error {
 	if db == nil {
 		return fmt.Errorf("sqldb: db must not be nil")
