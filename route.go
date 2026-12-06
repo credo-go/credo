@@ -310,8 +310,14 @@ func (r *Route) buildView() RouteInfo {
 }
 
 // seal builds the route's read view, with its meta snapshot. It runs when
-// the route's chain is compiled, after registration was frozen.
+// the route's chain is compiled, after registration was frozen, and builds
+// the view once: a mount's route is compiled through two handlers (its
+// prefix and its catch-all), and a second build would rewrite the view that
+// a reader outside a request (App.Routes) may be copying once sealed is set.
 func (r *Route) seal() {
+	if r.sealed.Load() {
+		return
+	}
 	r.info = r.buildView()
 	r.sealed.Store(true)
 }
