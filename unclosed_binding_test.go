@@ -116,12 +116,24 @@ func wantUnclosed(t *testing.T, warnings []map[string]any, msg, name string) {
 	}
 }
 
+// unclSession has a Close of its own over a connection another registration
+// owns, and forwards the connection's identity: a holder of it.
+type unclSession struct{ conn *unclErrConn }
+
+func (s unclSession) ResourceIdentity() any { return s.conn }
+
+func (s unclSession) Close() error {
+	s.conn.j.add("close:session")
+	return nil
+}
+
 const (
 	unclosedValueRemedies = "give it credo.CloseOnShutdown() when the App should close it or its Close releases " +
-		"nothing, credo.View() when another registration owns what it holds, or credo.Borrowed() when the caller " +
-		"closes it"
+		"nothing, a ResourceIdentity method that returns the owner's identity when another registration owns " +
+		"what it holds, or credo.Borrowed() when the caller closes it"
 	unclosedProvideRemedies = "give it credo.CloseOnShutdown() when the App should close it or its Close " +
-		"releases nothing, or credo.View() when another registration owns what it holds"
+		"releases nothing, or a ResourceIdentity method that returns the owner's identity and a constructor " +
+		"that takes the owner when another registration owns what it holds"
 )
 
 // TestUnclosedBinding_EachCloseShapeWarnsOnce: in debug mode, a binding
@@ -178,11 +190,14 @@ func TestUnclosedBinding_EachCloseShapeWarnsOnce(t *testing.T) {
 }
 
 // TestUnclosedBinding_NoWarning: no warning for a binding the App closes
-// (credo.CloseOnShutdown()), one its caller closes (credo.Borrowed()), a
-// view, a component, a plain holder beside an owner in either registration
-// order — the owner a value handed in or a binding built lazily after the
-// start — a binding never built, a binding an override replaced, a binding
-// whose type hides Close, or any binding without debug mode.
+// (credo.CloseOnShutdown()), one its caller closes (credo.Borrowed()), an
+// alias of a binding the App closes, a component, a plain holder beside an
+// owner in either registration order — both values handed in, or both built
+// lazily after the start, the holder from the owner's binding — a value with
+// a Close of its own that forwards the identity of what another registration
+// owns, whose Close the App does not call, a binding never built, a binding
+// an override replaced, a binding whose type hides Close, or any binding
+// without debug mode.
 func TestUnclosedBinding_NoWarning(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -197,8 +212,16 @@ func TestUnclosedBinding_NoWarning(t *testing.T) {
 		{"Borrowed", true, func(app *credo.App, conn *unclErrConn) {
 			app.ProvideValue(conn, credo.Borrowed())
 		}, nil, false},
-		{"a view", true, func(app *credo.App, conn *unclErrConn) {
-			app.ProvideValue[unclCloseExecer](conn, credo.View())
+		{"an alias", true, func(app *credo.App, conn *unclErrConn) {
+			app.ProvideValue(conn, credo.CloseOnShutdown())
+			app.Alias[unclCloseExecer, *unclErrConn]()
+		}, func(app *credo.App) { app.MustResolve[unclCloseExecer]() }, true},
+		{"a holder that forwards the owner's identity, owner first", true, func(app *credo.App, conn *unclErrConn) {
+			app.ProvideValue(conn, credo.CloseOnShutdown())
+			app.ProvideValue(unclSession{conn})
+		}, nil, true},
+		{"a holder that forwards the owner's identity, holder first", true, func(app *credo.App, conn *unclErrConn) {
+			app.ProvideValue(unclSession{conn})
 			app.ProvideValue(conn, credo.CloseOnShutdown())
 		}, nil, true},
 		{"a plain holder, owner first", true, func(app *credo.App, conn *unclErrConn) {
@@ -209,14 +232,14 @@ func TestUnclosedBinding_NoWarning(t *testing.T) {
 			app.ProvideValue[unclCloseExecer](conn)
 			app.ProvideValue(conn, credo.CloseOnShutdown())
 		}, nil, true},
-		{"a plain holder beside a lazily built owner, owner first", true, func(app *credo.App, conn *unclErrConn) {
+		{"a plain holder built from a lazily built owner, owner first", true, func(app *credo.App, conn *unclErrConn) {
 			app.Provide(func() *unclErrConn { return conn }, credo.CloseOnShutdown())
-			app.ProvideValue[unclCloseExecer](conn)
-		}, func(app *credo.App) { app.MustResolve[*unclErrConn]() }, true},
-		{"a plain holder beside a lazily built owner, holder first", true, func(app *credo.App, conn *unclErrConn) {
-			app.ProvideValue[unclCloseExecer](conn)
+			app.Provide(func(c *unclErrConn) unclCloseExecer { return c })
+		}, func(app *credo.App) { app.MustResolve[unclCloseExecer]() }, true},
+		{"a plain holder built from a lazily built owner, holder first", true, func(app *credo.App, conn *unclErrConn) {
+			app.Provide(func(c *unclErrConn) unclCloseExecer { return c })
 			app.Provide(func() *unclErrConn { return conn }, credo.CloseOnShutdown())
-		}, func(app *credo.App) { app.MustResolve[*unclErrConn]() }, true},
+		}, func(app *credo.App) { app.MustResolve[unclCloseExecer]() }, true},
 		{"a binding never built", true, func(app *credo.App, conn *unclErrConn) {
 			app.Provide(func() *unclErrConn { return conn })
 		}, nil, false},

@@ -135,12 +135,16 @@
 // HTTP drain, then the internal tier. A resource has one owner
 // ([ResourceIdentifier]): the registrations that hold it share one start, one
 // readiness entry and one teardown, the owner's, and a second registration
-// that claims it declares itself a [View]. A view's owner exists before the
-// view's value: an owner handed in, in either registration order, or an
-// owner a constructor builds, with the view built from its binding. Every
-// call the App makes on a component carries its scoped [Infra], read with
-// [InfraFrom], whose logger writes component=<name>. Start and drain
-// failures are reported as a [*LifecycleError].
+// that claims it is refused; an interface over the owner's value is an
+// [App.Alias]. The owner exists before a plain holder, a registration that
+// shares its identity and claims nothing: an owner handed in, in either
+// registration order, or an owner a constructor builds, with the holder
+// built from its binding; an owner a constructor builds after a holder
+// exists fails its build, and so does a holder a constructor builds whose
+// parameters do not lead to its owner. Every call the App makes on a
+// component carries its scoped [Infra], read with [InfraFrom], whose logger
+// writes component=<name>. Start and drain failures are reported as a
+// [*LifecycleError].
 //
 // # Workers
 //

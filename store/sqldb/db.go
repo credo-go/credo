@@ -50,13 +50,12 @@ type poolConfigurer interface {
 	SetConnMaxIdleTime(time.Duration)
 }
 
-// ResourceIdentity names the physical database the DB holds. Wrapper types
-// that embed *DB inherit it, so a *DB and the wrappers around it are one
-// resource with one owner, and the wrappers bound beside the handle are bound
-// with credo.View(); the App closes the database once, through its owner,
-// after the consumers of every binding. Only a wrapper without state of its
-// own to release may share the identity; one that releases state of its own
-// holds the *DB in a named field and does not forward it.
+// ResourceIdentity names the physical database the DB holds. A wrapper type
+// that embeds *DB inherits it and DB's Shutdown, so it owns the database and
+// is bound alone. Beside the handle, a wrapper holds the *DB in a named field:
+// one without state of its own to release forwards the identity, so the App
+// closes the database once, through its owner, after the consumers of every
+// binding; one that releases state of its own does not forward it.
 func (db *DB) ResourceIdentity() any {
 	return db
 }
