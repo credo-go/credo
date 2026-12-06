@@ -6,6 +6,16 @@
 
 ---
 
+## Pre-v1 Fixes
+
+Defects found in the code before v1 freezes it, each confirmed by a probe through the real pipeline (2026-12-05). The delivery plan was folded into [ADR-004](docs/adr/004-dependency-injection-and-infra.md), [ADR-007](docs/adr/007-router-and-routing.md), [ADR-008](docs/adr/008-context-design.md), [ADR-009](docs/adr/009-handler-and-error-handling.md), [ADR-010](docs/adr/010-middleware-architecture.md), [ADR-020](docs/adr/020-reload-and-partial-config-reload.md), [ADR-023](docs/adr/023-worker-system.md) and [ADR-024](docs/adr/024-lifecycle-components.md), their specs and the [migration guide](docs/guides/pre-v1-migration.md), and deleted; on `main` under `[Unreleased]`.
+
+- [x] Part A: severe — a shutdown during a failing start ends the App stopped; a parameter's tail byte is part of its node; the outermost status carrier classifies an error
+- [x] Part B: wrong results — framework records carry the context head; `HTTPError` matches its sentinel; a query read after `Rewrite` is the rewritten one; `Timeout` answers for its own deadline; a late teardown is reported; a worker value with `Start` or `Ready` is refused; a bound live section is built at start
+- [x] Part C: narrow triggers, copies and records — a panicking framework start step fails the start; the container refuses unusable nil values and calls a variadic constructor; `deflate` is zlib; the health endpoints are raw; no request copy without a moved head; the `Request` embed, the serial internal teardown and an auth `ErrorHandler` example recorded
+- [ ] One kind field for a DI unit: `internal/di` marks a unit's origin with five fields, of which seven combinations are legal; one enum would make the others impossible and changes no behavior — a refactor for the next change of `internal/di`
+- [ ] An accessor for the lifecycle manager's starting run, whose fields other files read under the lock each needs — a readability change
+
 ## Pre-v1 Corrections
 
 The delivery plan for this work was folded into [ADR-003](docs/adr/003-application-architecture.md), [ADR-004](docs/adr/004-dependency-injection-and-infra.md), [ADR-007](docs/adr/007-router-and-routing.md), [ADR-008](docs/adr/008-context-design.md), [ADR-009](docs/adr/009-handler-and-error-handling.md), [ADR-010](docs/adr/010-middleware-architecture.md), [ADR-011](docs/adr/011-validation-strategy.md), [ADR-012](docs/adr/012-authentication-and-authorization.md), [ADR-013](docs/adr/013-internationalization.md), [ADR-015](docs/adr/015-data-access.md), [ADR-016](docs/adr/016-health-checks.md), [ADR-022](docs/adr/022-bootstrap-and-di-ownership.md), [ADR-023](docs/adr/023-worker-system.md) and [ADR-024](docs/adr/024-lifecycle-components.md), their specs, the [testing](docs/guides/testing.md) and [coding-agents](docs/guides/coding-agents.md) guides, the design inputs and design questions of this file and the [migration guide](docs/guides/pre-v1-migration.md) and deleted on 2026-12-04; on `main` under `[Unreleased]`. These boxes are the only progress tracker.

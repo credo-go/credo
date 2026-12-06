@@ -62,6 +62,8 @@ Invalid status/code constructor input is developer misuse and panics even when t
 
 `MessageKey` and `Message` are presentation and never determine `Code`. `WithMessageKey`, `WithMessage`, `WithDetails`, and `WithInternal` are copy-on-write so shared sentinels remain immutable.
 
+`HTTPError.Is` matches a target `*HTTPError` by status and effective code, the `Code` or the status's default when it is empty, so a `WithInternal` copy `errors.Is` the sentinel it derives from, and `NewHTTPError(404)`, `NewHTTPError(404, "not_found")` and `ErrNotFound` match one another. Rejected: identity through the sentinel a copy derives from, under which an equal error built elsewhere would not match.
+
 ### An explicit status wins
 
 An explicitly constructed `HTTPError` wins over a validation error wrapped inside it. `NewHTTPError(409, "tenant_conflict").WithInternal(vErrs)` renders 409 with code `tenant_conflict`, not 422 `validation_failed`: the application stated the status, and a classification that searches the whole unwrap chain for `validation.Violations` first would overrule it with a cause the application chose to keep internal. The wrapped errors stay reachable through `ErrorInfo.Err` for logging and for a renderer that wants them. Validation errors that no `HTTPError` wraps — `validation.Violations`, or a single `*Violation` such as a `Validate` method may return from `validation.NewViolation` — still render as 422 `validation_failed`.
