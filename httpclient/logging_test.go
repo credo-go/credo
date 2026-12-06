@@ -219,6 +219,14 @@ func TestLoggingTransport_AttemptAttr(t *testing.T) {
 			t.Errorf("line %d attempt = %v, want %v", i, got, want)
 		}
 	}
+	// The wait before a retry is recorded on the retry's line; the first
+	// attempt waited for nothing.
+	if _, ok := lines[0]["wait"]; ok {
+		t.Error("wait attribute present on the first attempt")
+	}
+	if _, ok := lines[1]["wait"].(float64); !ok {
+		t.Errorf("line 1 wait = %v, want the wait before the retry", lines[1]["wait"])
+	}
 }
 
 func TestNewLoggingTransport_NilLoggerPanics(t *testing.T) {
