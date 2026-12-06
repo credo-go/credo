@@ -53,6 +53,10 @@ type Route struct {
 	// RouteInfo.RegisteredAt.
 	srcLoc sourceLocation
 
+	// nameLoc is the user call site that gave the route its name, for the
+	// panic of a name given twice.
+	nameLoc sourceLocation
+
 	// parent is the owning group: meta resolution and group-middleware
 	// collection, both at compile time.
 	parent *Group
@@ -121,6 +125,10 @@ func (r *Route) Name(name string) *Route {
 
 		if r.name != "" {
 			r.registrar.deregisterName(r.name)
+		}
+		r.nameLoc = sourceLocation{}
+		if name != "" {
+			r.nameLoc = callerLocation()
 		}
 	}
 	r.name = name

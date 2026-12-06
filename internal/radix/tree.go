@@ -366,10 +366,14 @@ func (n *Node[V]) sharedParamChild(seg PatternSegment, segmentPattern, fullPatte
 		}
 
 		if len(children) > 0 {
-			return nil, fmt.Errorf(
-				"radix: conflicting regexp segment %q; existing route %q; "+
+			existing := children[0].firstEndpoint()
+			return nil, &ConflictError[V]{
+				Pattern:  fullPattern,
+				Existing: existing,
+				msg: fmt.Sprintf("radix: conflicting regexp segment %q; existing route %q; "+
 					"new route %q; only one regexp matcher is allowed at the same path level",
-				segmentPattern, children[0].firstEndpointPattern(), fullPattern)
+					segmentPattern, existing.patternOrEmpty(), fullPattern),
+			}
 		}
 	}
 
@@ -400,31 +404,46 @@ func checkTail[V any](ch *Node[V], seg PatternSegment, fullPattern string) error
 	if tailClass(ch.Tail) == tailClass(seg.TailByte) {
 		return nil
 	}
-	return fmt.Errorf("radix: route %q ends the parameter at %s, where route %q ends it at %s; "+
-		"a parameter at one path level ends at the same delimiter in every route: register one route "+
-		"whose parameter takes the whole segment, or put a static segment before one route's parameter",
-		fullPattern, tailText(seg.TailByte), ch.firstEndpointPattern(), tailText(ch.Tail))
+	existing := ch.firstEndpoint()
+	return &ConflictError[V]{
+		Pattern:  fullPattern,
+		Existing: existing,
+		msg: fmt.Sprintf("radix: route %q ends the parameter at %s, where route %q ends it at %s; "+
+			"a parameter at one path level ends at the same delimiter in every route: register one route "+
+			"whose parameter takes the whole segment, or put a static segment before one route's parameter",
+			fullPattern, tailText(seg.TailByte), existing.patternOrEmpty(), tailText(ch.Tail)),
+	}
 }
 
-func (n *Node[V]) firstEndpointPattern() string {
+// firstEndpoint returns the first endpoint registered at or below n, nil
+// when there is none.
+func (n *Node[V]) firstEndpoint() *Endpoint[V] {
 	if n == nil {
-		return ""
+		return nil
 	}
 	for _, method := range []MethodTyp{
 		MConnect, MDelete, MGet, MHead, MOptions, MPatch, MPost, MPut, MTrace, MQuery, mStub,
 	} {
 		if ep, ok := n.Endpoints[method]; ok {
-			return ep.Pattern
+			return ep
 		}
 	}
 	for _, children := range n.Children {
 		for _, child := range children {
-			if pattern := child.firstEndpointPattern(); pattern != "" {
-				return pattern
+			if ep := child.firstEndpoint(); ep != nil {
+				return ep
 			}
 		}
 	}
-	return ""
+	return nil
+}
+
+// patternOrEmpty returns the endpoint's pattern, "" for a nil endpoint.
+func (e *Endpoint[V]) patternOrEmpty() string {
+	if e == nil {
+		return ""
+	}
+	return e.Pattern
 }
 
 // FindRoute traverses the tree to find the payload registered for the given
@@ -664,6 +683,22 @@ func (e *DuplicateRouteError[V]) Error() string {
 	return fmt.Sprintf("radix: duplicate route for method %s pattern %q (already registered as %q)",
 		methodName(e.Method), e.Pattern, e.ExistingPattern)
 }
+
+// ConflictError reports a pattern that cannot share a path level with a route
+// registered before it: a second regexp matcher, or a parameter that ends at
+// another delimiter. Existing is an endpoint of that route (nil when the tree
+// found none), so a caller that knows V's concrete type can name where it was
+// registered.
+type ConflictError[V any] struct {
+	// Pattern is the pattern being registered now.
+	Pattern string
+	// Existing is an endpoint of the route the pattern conflicts with.
+	Existing *Endpoint[V]
+
+	msg string
+}
+
+func (e *ConflictError[V]) Error() string { return e.msg }
 
 // setEndpoint registers a payload for the given method on this node.
 // paramKeys are the endpoint's parameter names in capture order.

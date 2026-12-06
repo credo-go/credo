@@ -49,15 +49,13 @@ Progress is tracked by the boxes below.
   - **Tests:** a 503 with `Retry-After: 1` and `MaxDelay` 2 s waits about a second; with `Retry-After: 10` it returns the 503 without waiting; an HTTP-date form; a 429 with `Retry-After` and `DefaultRetryIf` is not retried.
   - **Docs:** the httpclient spec; CHANGELOG under Changed.
 
-- [ ] **A4. A duplicate route names where the first one was registered.**
-  - **Problem:** the duplicate-route panic (`mux.go:286`) names the first route's pattern but not its registration site; in an App whose routes are registered across modules the reader has to search for it.
-  - **Fix:** a route records its registration site — the first frame outside Credo, as the DI freeze message finds it (`finalize_trigger.go`) — and the panic names both sites.
+- [x] **A4. A route conflict names where both routes were registered.**
+  - **Problem:** the duplicate-route panic names both registration sites (a plain, group, host, static or mount route alike), but the other registration panics do not: a second regex matcher at one level, a parameter that ends at another delimiter, and a route name given twice name the routes and never where they were registered; in an App whose routes are registered across modules the reader has to search for them.
+  - **Fix:** the radix tree's conflict error carries an endpoint of the route it conflicts with, so the panic names where each of the two routes was registered; a route records where it was named, and the name panic names the route that has the name and both sites.
   - **Decided:** *record the site at registration.* It is a cold path and adds nothing to a request. Rejected: recording it only in debug mode, since the panic happens in production builds too.
   - **Break:** none.
-  - **Check first:** the cost per route (one string, or a PC resolved only when the panic is built); the same for a static route and a mount.
-  - **Tests:** two registrations of one method and pattern in two functions panic naming both file:line sites.
-  - **Docs:** the router spec where it quotes the message.
-
+  - **Tests:** a second regex matcher and a parameter ending at another delimiter (either order), registered in two functions, panic naming both file:line sites; a name given twice panics naming the route that has it and both sites.
+  - **Docs:** the router spec where it quotes the messages.
 - [ ] **A5. Observability design inputs.**
   - **Fix:** `TODO.md`, Phase 3.5, gains the inputs: the span list (request, command, job attempt, background work, outbound HTTP, SQL with literals masked as `?`, cache, mail); a log record emitted inside a span becomes a span event; `trace_id` and `span_id` in JSON log records; job options read when the job runs, which joins the pubsub design input on the same point.
   - **Docs:** `TODO.md` only.
