@@ -96,8 +96,11 @@ func (r *startRun) rollbackContext() context.Context {
 	return r.drainCtx
 }
 
-// enter marks the start phase as succeeded unless it was interrupted first.
-func (r *startRun) enter() bool {
+// settle marks the start phase as ended — succeeded, or failed before
+// anything started — unless it was interrupted first, and reports whether it
+// did; an interrupted start phase is rolled back instead. The check and the
+// mark are one step, so no interrupt lands between them.
+func (r *startRun) settle() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.interrupted {
@@ -357,7 +360,7 @@ func (lm *lifecycleManager) invokeStart(ctx context.Context, u *di.Unit, fn func
 // interrupt came first, and opens the ServeHTTP gate.
 func (lm *lifecycleManager) enterRunning(r *startRun) startOutcome {
 	lm.readiness = lm.componentReadiness()
-	if !r.enter() {
+	if !r.settle() {
 		return startInterrupted
 	}
 	lm.started.Store(true)
@@ -567,7 +570,9 @@ func (lm *lifecycleManager) componentReadiness() []internalhealth.ReadinessCheck
 // the HTTP drain only if that drain has happened.
 //
 // Start is accepted only once, in building; a second call, or a serve entry
-// point after it, returns an error. A failed start rolls back what was built,
+// point after it, returns an error. A preparation failure gives the slot back
+// to building, as for the serve entry points, unless a shutdown request
+// interrupted the start phase first. A failed start rolls back what was built,
 // leaves the App stopped, and returns a *LifecycleError. ctx interrupts the
 // start phase: nothing further starts, what was built is rolled back under
 // the shutdown timeout, and Start returns ctx's error — or, when Shutdown
@@ -582,14 +587,14 @@ func (app *App) Start(ctx context.Context) error {
 	}
 	run.watch(ctx, lm.shutdownTimeout())
 
-	p := app.prepare("Start")
+	p := lm.deps.prepare("Start")
 	if p == nil {
-		lm.abortClaim(run)
-		return errors.New("credo: Start: preparation rejected: app is shutting down")
+		rollbackErr := lm.abortClaim(run)
+		return errors.Join(errors.New("credo: Start: preparation rejected: app is shutting down"), rollbackErr)
 	}
 	if p.err != nil {
-		lm.abortClaim(run)
-		return fmt.Errorf("credo: Start: %w", p.err)
+		rollbackErr := lm.abortClaim(run)
+		return errors.Join(fmt.Errorf("credo: Start: %w", p.err), rollbackErr)
 	}
 	lm.openSession(nil)
 	if outcome := lm.startWalk(run); outcome != startOK {

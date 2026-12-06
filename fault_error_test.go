@@ -122,3 +122,59 @@ func TestFaultError_ClassificationOrder(t *testing.T) {
 		})
 	}
 }
+
+// TestClassify_OutermostCarrierDecides: the outermost HTTPError or fault.Error
+// in the chain decides the status, the code and the message, and nothing it
+// wraps reaches the body. A fault over an HTTPError rendered the inner status
+// with its code and literal text, since an HTTPError anywhere in the chain was
+// looked for first. A joined error's first carrier decides; an invalid outer
+// carrier fails closed instead of falling through to the one it wraps.
+func TestClassify_OutermostCarrierDecides(t *testing.T) {
+	inner := credo.NewHTTPError(http.StatusForbidden, "upstream_forbidden").
+		WithMessage("secret upstream text").WithDetails(map[string]any{"secret": "token"})
+	invoice := fault.New(fault.KindNotFound, "invoice_missing")
+	faultOverHTTP := invoice.WithInternal(inner)
+	httpOverFault := credo.NewHTTPError(http.StatusBadRequest, "explicit").
+		WithInternal(fault.New(fault.KindUnavailable, "secret_backend").WithDetails(map[string]any{"secret": 1}))
+	violations := validation.Violations{{Field: "domain", Code: "required", Message: "secret field"}}
+	cases := []struct {
+		name    string
+		err     error
+		status  int
+		code    string
+		message string
+	}{
+		{"fault over HTTPError", faultOverHTTP, 404, "invoice_missing", "Not Found"},
+		{"HTTPError over fault", httpOverFault, 400, "explicit", "Bad Request"},
+		{"fault over HTTPError, wrapped", fmt.Errorf("service: %w", faultOverHTTP), 404, "invoice_missing", "Not Found"},
+		{"HTTPError over fault, wrapped", fmt.Errorf("service: %w", httpOverFault), 400, "explicit", "Bad Request"},
+		{"fault over a wrapped sentinel", invoice.WithInternal(fmt.Errorf("secret: %w", credo.ErrUnauthorized)),
+			404, "invoice_missing", "Not Found"},
+		{"joined, fault first", errors.Join(errors.New("secret"), invoice, inner), 404, "invoice_missing", "Not Found"},
+		{"joined, HTTPError first", errors.Join(credo.ErrConflict, invoice), 409, "conflict", "Conflict"},
+		{"fault over violations", invoice.WithInternal(violations), 404, "invoice_missing", "Not Found"},
+		{"HTTPError over violations", credo.NewHTTPError(http.StatusConflict, "tenant_conflict").WithInternal(violations),
+			409, "tenant_conflict", "Conflict"},
+		{"invalid HTTPError over a sentinel", &credo.HTTPError{Status: 42, Internal: credo.ErrNotFound},
+			500, "internal_server_error", "Internal Server Error"},
+		{"invalid fault over a sentinel", &fault.Error{Kind: fault.KindUnknown, Code: "x", Internal: credo.ErrNotFound},
+			500, "internal_server_error", "Internal Server Error"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := serveError(t, mustNew(t), tc.err)
+			body := problemFromResponse(t, w)
+			if w.Code != tc.status || body.Code != tc.code || body.Message != tc.message {
+				t.Errorf("= %d %q %q, want %d %q %q", w.Code, body.Code, body.Message, tc.status, tc.code, tc.message)
+			}
+			if len(body.Violations) != 0 || body.Details != nil || strings.Contains(w.Body.String(), "secret") ||
+				strings.Contains(w.Body.String(), "upstream") {
+				t.Errorf("body carries what the carrier wraps: %s", w.Body.String())
+			}
+		})
+	}
+	w := serveError(t, mustNew(t), violations)
+	if body := problemFromResponse(t, w); w.Code != 422 || body.Code != credo.CodeValidationFailed {
+		t.Errorf("violations alone: %d %+v, want 422 %s", w.Code, body, credo.CodeValidationFailed)
+	}
+}

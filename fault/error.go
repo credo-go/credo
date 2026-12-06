@@ -17,8 +17,9 @@ import (
 // A transport maps the kind to its status, as for every [Provider]; Credo's
 // HTTP pipeline renders Code as the code, Details as the details and the
 // message it resolves from the code, and logs Internal, which it never
-// renders. An Error wins over a validation or bind error it wraps, so a cause
-// given as Internal never reaches the client.
+// renders. An Error wins over everything it wraps — a validation or bind
+// error, or an HTTPError or another Error — so a cause given as Internal never
+// reaches the client; the outermost of the two carriers decides.
 //
 // A value built without [New] whose Kind is not declared or whose Code is not
 // a valid machine code fails closed: the HTTP pipeline renders a generic 500.
