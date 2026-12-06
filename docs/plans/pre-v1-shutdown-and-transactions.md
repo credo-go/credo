@@ -56,7 +56,7 @@ Progress is tracked by the boxes below.
   - **Break:** none.
   - **Tests:** a second regex matcher and a parameter ending at another delimiter (either order), registered in two functions, panic naming both file:line sites; a name given twice panics naming the route that has it and both sites.
   - **Docs:** the router spec where it quotes the messages.
-- [ ] **A5. Observability design inputs.**
+- [x] **A5. Observability design inputs.**
   - **Fix:** `TODO.md`, Phase 3.5, gains the inputs: the span list (request, command, job attempt, background work, outbound HTTP, SQL with literals masked as `?`, cache, mail); a log record emitted inside a span becomes a span event; `trace_id` and `span_id` in JSON log records; job options read when the job runs, which joins the pubsub design input on the same point.
   - **Docs:** `TODO.md` only.
 
