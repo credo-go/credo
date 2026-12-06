@@ -87,6 +87,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Fixed
 
+- The `/health` and `/ready` routes `app.UseHealth` registers carry `MetaRawResponse`, so with a `SuccessRenderer` in debug mode a probe no longer logs the envelope-bypass warning on every request.
 - `app.UseCompress` writes a `deflate` response in the zlib format RFC 9110 §8.4.1.2 names. It wrote a raw DEFLATE stream, which a strict client rejected with `zlib: invalid header`. `app.UseDecompress` still accepts both forms.
 - A variadic constructor is called with its last parameter as the collection `[]I`, the `BindMany` entries of `I` or none, as the worker forms call it. `Provide` and `Finalize` accepted it and its build panicked, and `func(xs ...any)` received one element, an empty slice.
 - A `Shutdown`, a signal or an entry point's context that interrupts the start phase before a preparation, TLS preflight or listener failure ends the App `stopped`: the rollback stops what was built before the start and runs the stop hooks, and the entry point returns its failure, joined with the rollback's lifecycle error. The App went back to `building` with nothing stopped, `Shutdown` returned nil, and the App could be started again.

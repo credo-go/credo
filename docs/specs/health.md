@@ -13,7 +13,7 @@ This spec is the contract for the liveness and readiness endpoints, their config
 | Liveness | `/health` | `credo.health` | 200 when every liveness check is up, or none is registered; 503 otherwise |
 | Readiness | `/ready` | `credo.ready` | 200 when every gating [readiness entry](#readiness-aggregation) is up; 503 otherwise, and at once [during shutdown](#shutdown) |
 
-Both are GET routes with the automatic HEAD twin, registered on the app root or on `HealthConfig.Group`. The bodies are under [Response Format](#response-format).
+Both are GET routes with the automatic HEAD twin, registered on the app root or on `HealthConfig.Group`. The bodies are under [Response Format](#response-format); they are the shape a probe reads, never an application envelope, so both routes carry `MetaRawResponse` and a `SuccessRenderer` in debug mode does not warn about them.
 
 Readiness also answers 200 with the status `degraded` when every gating entry is up and an [optional](#optional-readiness) one is not; a down gating entry answers 503.
 

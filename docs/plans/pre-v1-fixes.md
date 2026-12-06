@@ -115,7 +115,7 @@ Progress is tracked by the boxes below.
   - **Fix:** compression writes zlib (`compress/zlib`); decompression keeps accepting both.
   - **Tests:** a `deflate` response decodes with `zlib.NewReader`; decompression of both forms still answers 200.
   - **Docs:** the HTTP features spec; CHANGELOG under Fixed. A benchstat table for a compressed response.
-- [ ] **C4. The health endpoints are raw responses.**
+- [x] **C4. The health endpoints are raw responses.**
   - **Problem:** with a `SuccessRenderer` and `WithDebug()`, every `/health` and `/ready` request logs the envelope-bypass warning, since `UseHealth` does not set `MetaRawResponse` on its routes.
   - **Fix:** `UseHealth` sets `MetaRawResponse` on both routes.
   - **Tests:** no warning from either route in debug mode with a renderer installed.
