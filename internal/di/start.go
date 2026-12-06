@@ -15,10 +15,23 @@ func (c *Container) CallsStart(u *Unit) bool {
 	return u.starts && u.RunsCapabilities(c.valueOf(u))
 }
 
+// buildsAtStartLocked reports whether the start walk builds binding u
+// although it calls nothing on it: its type carries the start-build mark and
+// its value is not built. Such a unit is not start work (HasStartWork), so an
+// App that has no other start work serves without a start. c.mu must be held.
+func (c *Container) buildsAtStartLocked(u *Unit) bool {
+	if !u.buildsAtStart {
+		return false
+	}
+	e := c.entryOf(u)
+	return e != nil && e.state != entryBuilt
+}
+
 // StartPlan returns the units of tier the start walk visits, dependencies
 // first with registration order as the tie-break: every unit the App starts,
-// asks for readiness or runs a start step on, and every constructor handed to
-// Manage, which the walk builds. A dependency reached through bindings that
+// asks for readiness or runs a start step on, every constructor handed to
+// Manage, and every unbuilt binding whose type carries the start-build mark,
+// which the walk builds. A dependency reached through bindings that
 // are not components counts as a direct one. The plan is taken from the
 // registry as it stands; callers take it after Finalize. When some units
 // cannot be placed, because each depends on another of them, it returns them
@@ -33,7 +46,7 @@ func (c *Container) StartPlan(tier Tier) ([]*Unit, *UnplacedError) {
 		if u.Tier() != tier {
 			continue
 		}
-		if u.plannedLocked() {
+		if u.plannedLocked() || c.buildsAtStartLocked(u) {
 			in[u] = true
 			plan = append(plan, u)
 		}

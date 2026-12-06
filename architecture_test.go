@@ -48,7 +48,7 @@ var modulePolicies = map[string]importPolicy{
 		credo:    []string{"internal/credential"},
 		external: []string{"github.com/golang-jwt/jwt/v5"},
 	},
-	"config":     {external: []string{"github.com/go-viper/mapstructure/v2", "go.yaml.in/yaml/v3"}},
+	"config":     {credo: []string{"internal/startbuild"}, external: []string{"github.com/go-viper/mapstructure/v2", "go.yaml.in/yaml/v3"}},
 	"fault":      {credo: []string{"internal/machinecode"}},
 	"httpclient": {}, // stdlib-only AND must not import credo (documented in its spec)
 	"middleware": {
@@ -67,7 +67,7 @@ var modulePolicies = map[string]importPolicy{
 	"validation": {},
 	"websocket":  {credo: []string{"", "internal/httpwriter", "internal/origin"}, external: []string{"github.com/coder/websocket"}},
 
-	"internal/di":          {credo: []string{"internal/observe", "internal/resourceid"}},
+	"internal/di":          {credo: []string{"internal/observe", "internal/resourceid", "internal/startbuild"}},
 	"internal/faultstatus": {credo: []string{"fault"}},
 	"internal/machinecode": {},
 	"internal/health":      {},
@@ -83,6 +83,7 @@ var modulePolicies = map[string]importPolicy{
 	"internal/radix":       {credo: []string{"internal/pattern", "internal/wirepath"}},
 	"internal/requestid":   {},
 	"internal/resourceid":  {},
+	"internal/startbuild":  {},
 	"internal/static":      {},
 	"internal/wirepath":    {},
 	"internal/worker":      {},

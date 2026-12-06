@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+
+	"github.com/credo-go/credo/internal/startbuild"
 )
 
 // Tier is the drain tier a component belongs to. The zero value is unset and
@@ -180,6 +182,10 @@ type Unit struct {
 	borrowed  bool
 	starts    bool
 	readies   bool
+	// buildsAtStart marks a binding whose type carries the start-build mark
+	// (startbuild): the start walk builds it while it is unbuilt, and calls
+	// nothing on it.
+	buildsAtStart bool
 	// optional reports the unit's readiness entry without letting it gate.
 	optional bool
 	// ingressRemedy names how to declare the unit ingress; see
@@ -286,6 +292,7 @@ func planUnit(u *Unit, o Options) string {
 	// them once it is built and found to be one (RunsCapabilities).
 	u.starts = !u.borrowed && u.t.Implements(starterType)
 	u.readies = u.t.Implements(readierType)
+	u.buildsAtStart = !u.managed && u.t.Implements(startbuild.Type)
 	return ""
 }
 
