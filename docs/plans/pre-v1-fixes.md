@@ -110,7 +110,7 @@ Progress is tracked by the boxes below.
   - **Check first:** tests or examples that bind a nil value on purpose; whether a worker constructor's nil slice or map result should follow the same rule, which would narrow `isNilValue` too.
   - **Tests:** `ProvideValue` of a nil interface, pointer, func and chan, refused, and of a nil slice and map, accepted; `Provide` and `Manage` constructors that return nil; `...I` with and without `BindMany` entries, and `...any`.
   - **Docs:** the container spec; CHANGELOG under Fixed and under its **BREAKING** heading.
-- [ ] **C3. `deflate` is the zlib format.**
+- [x] **C3. `deflate` is the zlib format.**
   - **Problem:** compression writes raw DEFLATE (`compress/flate`) for `Content-Encoding: deflate` (`compress.go`), where RFC 9110 §8.4.1.2 defines `deflate` as the zlib format; a strict client fails with `zlib: invalid header`. Decompression accepts both.
   - **Fix:** compression writes zlib (`compress/zlib`); decompression keeps accepting both.
   - **Tests:** a `deflate` response decodes with `zlib.NewReader`; decompression of both forms still answers 200.

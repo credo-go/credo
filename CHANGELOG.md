@@ -87,6 +87,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Fixed
 
+- `app.UseCompress` writes a `deflate` response in the zlib format RFC 9110 §8.4.1.2 names. It wrote a raw DEFLATE stream, which a strict client rejected with `zlib: invalid header`. `app.UseDecompress` still accepts both forms.
 - A variadic constructor is called with its last parameter as the collection `[]I`, the `BindMany` entries of `I` or none, as the worker forms call it. `Provide` and `Finalize` accepted it and its build panicked, and `func(xs ...any)` received one element, an empty slice.
 - A `Shutdown`, a signal or an entry point's context that interrupts the start phase before a preparation, TLS preflight or listener failure ends the App `stopped`: the rollback stops what was built before the start and runs the stop hooks, and the entry point returns its failure, joined with the rollback's lifecycle error. The App went back to `building` with nothing stopped, `Shutdown` returned nil, and the App could be started again.
 - The access record and its level check, the recovery record, an observer's panic record and a compression failure record are logged with the request's context head, as the error pipeline's record is. They used the embedded request's context, which carries a value set with `c.Set` only after a later `Std()`, so a log handler that reads a tenant from the record's context found it in the error record and not in the access record of the same request.

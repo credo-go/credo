@@ -5,8 +5,8 @@ package credo
 
 import (
 	"bufio"
-	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"errors"
 	"fmt"
 	"io"
@@ -22,8 +22,8 @@ import (
 
 // Writer pools keyed by compression level.
 var (
-	gzipWriterPools  = sync.Map{} // map[int]*sync.Pool
-	flateWriterPools = sync.Map{} // map[int]*sync.Pool
+	gzipWriterPools = sync.Map{} // map[int]*sync.Pool
+	zlibWriterPools = sync.Map{} // map[int]*sync.Pool
 
 	compressWriterPool = sync.Pool{}
 )
@@ -299,9 +299,9 @@ func (w *compressResponseWriter) recycleCompressor() {
 	case *gzip.Writer:
 		c.Reset(io.Discard)
 		getGzipPool(w.level).Put(c)
-	case *flate.Writer:
+	case *zlib.Writer:
 		c.Reset(io.Discard)
-		getFlatePool(w.level).Put(c)
+		getZlibPool(w.level).Put(c)
 	}
 	w.compressor = nil
 }
@@ -436,15 +436,15 @@ func getGzipPool(level int) *sync.Pool {
 	return actual.(*sync.Pool)
 }
 
-func getFlatePool(level int) *sync.Pool {
-	if p, ok := flateWriterPools.Load(level); ok {
+func getZlibPool(level int) *sync.Pool {
+	if p, ok := zlibWriterPools.Load(level); ok {
 		return p.(*sync.Pool)
 	}
 	p := &sync.Pool{New: func() any {
-		w, _ := flate.NewWriter(io.Discard, level)
+		w, _ := zlib.NewWriterLevel(io.Discard, level)
 		return w
 	}}
-	actual, _ := flateWriterPools.LoadOrStore(level, p)
+	actual, _ := zlibWriterPools.LoadOrStore(level, p)
 	return actual.(*sync.Pool)
 }
 
@@ -455,9 +455,11 @@ func newCompressor(encoding string, level int, w io.Writer) (io.WriteCloser, err
 		gw.Reset(w)
 		return gw, nil
 	case "deflate":
-		fw := getFlatePool(level).Get().(*flate.Writer)
-		fw.Reset(w)
-		return fw, nil
+		// RFC 9110 §8.4.1.2: "deflate" is the zlib format, a DEFLATE
+		// stream inside a zlib header and checksum.
+		zw := getZlibPool(level).Get().(*zlib.Writer)
+		zw.Reset(w)
+		return zw, nil
 	default:
 		return nil, errors.New("unsupported compression encoding")
 	}

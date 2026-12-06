@@ -184,9 +184,9 @@ func openGzip(body io.ReadCloser) (io.ReadCloser, error) {
 	return &closeBoth{Reader: gr, decoder: gr, body: body}, nil
 }
 
-// openDeflate accepts RFC 9110 "deflate" (zlib-wrapped) and, for clients
-// that send the bare DEFLATE stream Compress emits, raw DEFLATE. The two-byte
-// zlib header (CM=8, FCHECK valid) decides.
+// openDeflate accepts RFC 9110 "deflate" (zlib-wrapped), the form Compress
+// writes, and, for clients that send a bare DEFLATE stream, raw DEFLATE. The
+// two-byte zlib header (CM=8, FCHECK valid) decides.
 func openDeflate(body io.ReadCloser) (io.ReadCloser, error) {
 	br := bufio.NewReader(body)
 	header, err := br.Peek(2)
