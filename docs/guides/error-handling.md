@@ -123,6 +123,8 @@ Bind/decode errors use 400 and top-level code `bind_failed`. The nested entry's 
 
 Two neighbouring outcomes are not `bind_failed`. A body whose `Content-Encoding` is not `identity` and that `app.UseDecompress` has not unwrapped is a 415 with the code `unsupported_content_encoding` (`credo.CodeUnsupportedContentEncoding`) and the encoding in `details.encoding`, returned before any decoder runs. A bind target the binder cannot fill — nil, not a pointer, or with a field of a type it does not bind — is a developer error: a 500 with the code `invalid_bind_target` (`credo.CodeInvalidBindTarget`), whose reason is logged as the internal cause and never sent to the client.
 
+A handler still running when the drain deadline passes has its context cancelled with the cause `credo.ErrShutdownDeadline`. Returning that cancellation — `c.Context().Err()`, or an error wrapping it, such as a query's — before the response is written answers 503 with the code `shutting_down` (`credo.CodeShuttingDown`). The error pipeline writes no record for it, since the drain's error counts the requests the deadline cancelled; the access record shows the 503. An `HTTPError` or `fault.Error` the handler returns still decides its own status.
+
 The array is named `violations` because it carries two kinds of entries: field-scoped validation failures and document-scoped bind failures. A bind entry's `field` may be empty when the violation concerns the whole body — a JSON syntax error, for example.
 
 ### Rule errors: client messages and internal failures

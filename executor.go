@@ -1,6 +1,8 @@
 package credo
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -152,6 +154,9 @@ func (app *App) finishRequest(c *Context) {
 	if body := c.exec.body; body != nil {
 		c.exec.body = nil
 		_ = body.Close()
+	}
+	if lm := app.lifecycle; lm.draining.Load() && errors.Is(context.Cause(c.Context()), ErrShutdownDeadline) {
+		lm.deadlineCancelled.Add(1)
 	}
 	if len(app.observers) != 0 {
 		app.observe(c, outBytes, counted)

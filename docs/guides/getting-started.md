@@ -650,7 +650,7 @@ Shutdown sequence:
 3. An in-flight reload finishes
 4. The **internal tier** stops: internal `OnStop` hooks in reverse registration order, then internal components in reverse dependency order — each consumer before the components it was built from
 
-The steps share one deadline (`WithShutdownTimeout`, 30 seconds by default) and spend it in order, so a long HTTP drain leaves less time for the internal tier. A `Shutdown` or stop hook that has not returned at the deadline is abandoned: the components it depends on stay open, and the returned `*credo.LifecycleError` names it and every component it kept open.
+The steps share one deadline (`WithShutdownTimeout`, 30 seconds by default) and spend it in order, so a long HTTP drain leaves less time for the internal tier. A `Shutdown` or stop hook that has not returned at the deadline is abandoned: the components it depends on stay open, and the returned `*credo.LifecycleError` names it and every component it kept open. A request still running at the deadline has its context cancelled with the cause `credo.ErrShutdownDeadline`: return when `c.Context()` ends, and a response not yet written answers 503 `shutting_down`. One second later its connection is closed.
 
 DI singletons that have `Shutdown` take part automatically. Prefer a component for anything with its own teardown, and an `OnStop` hook for a leaf action. See the [Dependency Injection guide](dependency-injection.md#shutdown-and-lifecycle) for components, tiers and the registration options, and the [Deployment guide](deployment.md#shutdown-and-readiness) for sizing the deadline.
 

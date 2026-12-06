@@ -326,6 +326,8 @@ A constructor whose result type is the type of a binding or of an alias would bu
 
 A `Manage` call's options are its own resource's: `credo.ComponentName`, `credo.Ingress()` and `credo.OptionalReadiness()` shape the entry and the teardown of the value it owns.
 
+**Requests at the deadline.** Under `Run`, `RunContext` and `ServeContext`, every request the App's servers serve — the redirect server's included — descends from a base context the App holds, beneath the `BaseContext` a `WithHTTPServer` callback sets, whose values the requests keep. When the HTTP drain's deadline passes with requests still running, the App cancels that base with the cause `credo.ErrShutdownDeadline`, so each running handler's context reports it through `context.Cause` and can roll back and return; it then waits one grace period of one second, a constant, for the handlers to return, and closes the connections still active. A handler that returns the cancellation, or its cause, before committing its response answers 503 with the code `shutting_down` (`credo.CodeShuttingDown`), which the error pipeline does not log, since the drain reports it; a committed response stays as the handler wrote it. The drain's error then matches `credo.ErrShutdownDeadline` and says how many requests the deadline cancelled and whether connections were closed after the grace. The grace runs after the deadline: a drain whose requests outlive it returns up to one second late, and a request that returns within the budget is never cancelled. An App served through `ServeHTTP` by a server of its owner is drained by that owner ([Bootstrap teardown](#bootstrap-teardown)), so none of this applies to it.
+
 ### Contexts
 
 Every context the lifecycle hands out lives as long as its call:
@@ -335,6 +337,7 @@ Every context the lifecycle hands out lives as long as its call:
 | `Start`, `OnStart` hook | Cancelled when the call returns, or earlier when a shutdown is requested during the start phase |
 | `Shutdown`, `OnStop` hook, `Close(ctx)` of a `credo.CloseOnShutdown()` binding | The drain context: its deadline is the [drain deadline](#drain-context-derivation) |
 | `Ready` | The probe request's values without its cancellation, with `CheckTimeout` as its deadline ([health spec](health.md#check-execution)) |
+| A request under `Run`, `RunContext` or `ServeContext` | Cancelled when its client goes away, and with `credo.ErrShutdownDeadline` as its cause when the drain deadline passes while it runs ([Requests at the deadline](#shutdown-in-tiers)) |
 
 Work that outlives `Start` runs on a goroutine whose context derives from `context.WithoutCancel(ctx)` with its own cancel, which `Shutdown` calls; `Shutdown` is the one stop signal. A loop that keeps `Start`'s context stops as soon as `Start` returns. The session context the App keeps internally is observed only by reload ([`app.Reload`](#appreloadctx-contextcontext-configreloadresult-error)).
 
@@ -400,7 +403,8 @@ In every case nothing further starts, the rollback stops what was built in rever
 2. Mark unready — /ready returns 503 shutting_down; liveness stays up — and cancel the
    session context, which cancels an in-flight Reload
 3. Concurrently:
-   a. the HTTP drain (the redirect listener closes before the main server)
+   a. the HTTP drain (the redirect listener closes before the main server); at the deadline,
+      the requests still running are cancelled, then closed (Requests at the deadline)
    b. the ingress tier: ingress OnStop hooks LIFO, then ingress components; components that
       no edge orders stop concurrently with each other, edges are respected
 4. Wait for an in-flight Reload, keeping the reload slot. At the deadline: log
@@ -420,6 +424,7 @@ Stop hooks run before their tier's components, so a hook can still use them; a r
 - A `Shutdown`, `Close` or stop hook that has not returned at the deadline is abandoned, and never retried. The dependencies of an abandoned component are not stopped — nothing closes a database under a component that may still use it — and the abandoned component and every component it kept open (`kept_open`, with `KeptOpenBy`) are reported. A result already in when the deadline ends wins the boundary: that call has completed. A call that returns later is logged, never reported.
 - A `Shutdown` that returns an error promptly is reported, and its dependencies are still stopped.
 - Every `Start`, `Shutdown` and hook is panic-isolated; a panic is reported as that component's outcome, with the phases [the lifecycle error](#the-lifecycle-error) names.
+- A request still running at the deadline is ended, never waited for (below).
 - A construction still running when the drain reaches it blocks its dependencies and is shut down in order when it completes. One that completes after the deadline is reported as abandoned, with the deadline as the cause, and gets the single fixed five-second late attempt, whose outcome is logged and never written back — for a component its binding's type shows and for one found only on its built value alike ([container spec](container.md#shutdown) states when a shared or borrowed resource gets none).
 
 **One teardown per resource.** Values that share a resource identity are one resource, shut down once, through its owner, after the consumers of every registration that holds it, in the owner's tier and under the owner's name; a borrowed resource is shut down by none of them ([container spec](container.md#one-owner-per-resource)). A holder that obtained the resource through one of its consumers does not keep that consumer open: the consumer stops first. Every other dependency holds, including one between two such resources. A value whose construction the registry failed after its constructor returned it is released in order when no other registration owns its resource ([container spec](container.md#resource-identity-and-teardown)).

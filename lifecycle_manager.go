@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -99,7 +100,8 @@ type lifecycleManager struct {
 	// started.
 	readiness []internalhealth.ReadinessCheck
 
-	// serverMu protects server, redirectServer, ctx, cancel, boundAddr and run.
+	// serverMu protects server, redirectServer, ctx, cancel, requests,
+	// cancelRequests, boundAddr and run.
 	serverMu sync.Mutex
 
 	// server holds the *http.Server created by serve; nil under App.Start.
@@ -114,6 +116,16 @@ type lifecycleManager struct {
 	// observes it.
 	ctx    context.Context
 	cancel context.CancelFunc
+
+	// requests is the base context of every request a managed server serves,
+	// created with the session: the drain cancels it with
+	// ErrShutdownDeadline when its deadline passes with requests running.
+	requests       context.Context
+	cancelRequests context.CancelCauseFunc
+
+	// deadlineCancelled counts the requests that ended after the drain
+	// deadline cancelled their context, for the drain's error.
+	deadlineCancelled atomic.Int64
 
 	// boundAddr is the actual address from net.Listener.Addr(). Set after
 	// listen succeeds, cleared on shutdown.
@@ -639,15 +651,45 @@ func (lm *lifecycleManager) finishRun(run *startRun, err error) {
 	run.finish(err)
 }
 
-// openSession creates the session context and stores the server, nil under
-// App.Start.
+// openSession creates the session context and the requests' base context,
+// and stores the server, nil under App.Start, made to serve its requests
+// under that base.
 func (lm *lifecycleManager) openSession(srv *http.Server) {
 	appCtx, appCancel := context.WithCancel(context.Background())
+	requests, cancelRequests := context.WithCancelCause(context.Background())
+	if srv != nil {
+		serveUnder(srv, requests)
+	}
 	lm.serverMu.Lock()
 	lm.ctx = appCtx
 	lm.cancel = appCancel
+	lm.requests = requests
+	lm.cancelRequests = cancelRequests
 	lm.server = srv
 	lm.serverMu.Unlock()
+}
+
+// serveUnder makes base the parent of every request srv serves, beneath the
+// BaseContext a WithHTTPServer callback set, whose values the requests keep:
+// cancelling base cancels them with its cause.
+func serveUnder(srv *http.Server, base context.Context) {
+	inner := srv.BaseContext
+	if inner == nil {
+		srv.BaseContext = func(net.Listener) context.Context { return base }
+		return
+	}
+	srv.BaseContext = func(l net.Listener) context.Context {
+		parent := inner(l)
+		if parent == nil {
+			// net/http panics with its own message for a nil base context.
+			return nil
+		}
+		ctx, cancel := context.WithCancelCause(parent)
+		// Released when base ends: the drain cancels it, or the session
+		// is cleared once the server has stopped.
+		context.AfterFunc(base, func() { cancel(context.Cause(base)) })
+		return ctx
+	}
 }
 
 // closeSession undoes openSession for a pre-session failure: nothing has
@@ -672,8 +714,13 @@ func (lm *lifecycleManager) cancelSession() {
 // cancelled context be collected.
 func (lm *lifecycleManager) clearSession() {
 	lm.serverMu.Lock()
+	cancelRequests := lm.cancelRequests
 	lm.ctx, lm.cancel, lm.server, lm.redirectServer, lm.boundAddr = nil, nil, nil, nil, nil
+	lm.requests, lm.cancelRequests = nil, nil
 	lm.serverMu.Unlock()
+	if cancelRequests != nil {
+		cancelRequests(nil)
+	}
 }
 
 // startRedirectListener binds and serves the optional HTTP→HTTPS redirect
@@ -703,6 +750,7 @@ func (lm *lifecycleManager) startRedirectListener(label, redirectAddr string, ma
 		ErrorLog:          newServerErrorLog(lm.deps.logger),
 	}
 	lm.serverMu.Lock()
+	serveUnder(rsrv, lm.requests)
 	lm.redirectServer = rsrv
 	lm.serverMu.Unlock()
 	redirectErrCh := make(chan error, 1)
@@ -833,11 +881,12 @@ func (lm *lifecycleManager) drain(ctx context.Context) error {
 	lm.serverMu.Lock()
 	srv := lm.server
 	redirectSrv := lm.redirectServer
+	cancelRequests := lm.cancelRequests
 	lm.serverMu.Unlock()
 
 	report := &lifecycleReport{}
 	httpErr, reloadErr := lm.stopTiers(ctx, nil, nil, report, func() error {
-		return drainHTTPServers(ctx, redirectSrv, srv)
+		return lm.drainHTTPServers(ctx, redirectSrv, srv, cancelRequests)
 	})
 
 	lm.clearSession()
@@ -888,10 +937,19 @@ func (lm *lifecycleManager) stopTiers(
 	return httpErr, reloadErr
 }
 
+// shutdownGrace is how long the drain waits, once it has cancelled the
+// requests still running at its deadline, for their handlers to return before
+// it closes their connections. A constant: an option would be a second
+// deadline inside the first.
+const shutdownGrace = time.Second
+
 // drainHTTPServers shuts the redirect server down before the main server, so
 // clients are not redirected to a main listener that has already stopped
-// accepting connections.
-func drainHTTPServers(ctx context.Context, redirectSrv, srv *http.Server) error {
+// accepting connections. When ctx ends with requests still running, it ends
+// them (see endRequests).
+func (lm *lifecycleManager) drainHTTPServers(
+	ctx context.Context, redirectSrv, srv *http.Server, cancelRequests context.CancelCauseFunc,
+) error {
 	var errs []error
 	if redirectSrv != nil {
 		if err := redirectSrv.Shutdown(ctx); err != nil {
@@ -903,7 +961,48 @@ func drainHTTPServers(ctx context.Context, redirectSrv, srv *http.Server) error 
 			errs = append(errs, fmt.Errorf("credo: server drain: %w", err))
 		}
 	}
+	if len(errs) != 0 && cancelRequests != nil {
+		errs = append(errs, lm.endRequests(cancelRequests, redirectSrv, srv))
+	}
 	return errors.Join(errs...)
+}
+
+// endRequests ends the requests that outlived the drain's deadline: it
+// cancels their contexts with ErrShutdownDeadline, so a handler can roll back
+// and return, waits one grace period for the handlers, then closes the
+// connections still active. The servers are already shut down, so a second
+// Shutdown only waits for their connections to go idle.
+func (lm *lifecycleManager) endRequests(cancelRequests context.CancelCauseFunc, servers ...*http.Server) error {
+	cancelRequests(ErrShutdownDeadline)
+	graceCtx, stop := context.WithTimeout(context.Background(), shutdownGrace)
+	defer stop()
+	closed := false
+	for _, s := range servers {
+		if s == nil {
+			continue
+		}
+		if err := s.Shutdown(graceCtx); errors.Is(err, context.DeadlineExceeded) {
+			_ = s.Close()
+			closed = true
+		}
+	}
+
+	var what []string
+	switch n := lm.deadlineCancelled.Load(); n {
+	case 0:
+	case 1:
+		what = append(what, "1 request cancelled")
+	default:
+		what = append(what, fmt.Sprintf("%d requests cancelled", n))
+	}
+	if closed {
+		what = append(what, fmt.Sprintf("connections still active were closed after the %v grace", shutdownGrace))
+	}
+	if len(what) == 0 {
+		what = append(what, "every request returned within the grace")
+	}
+	return fmt.Errorf("%w: %s; give the drain a longer WithShutdownTimeout, "+
+		"or return from a handler once its context ends", ErrShutdownDeadline, strings.Join(what, "; "))
 }
 
 // shutdownTimeout returns the configured graceful-shutdown budget, falling
