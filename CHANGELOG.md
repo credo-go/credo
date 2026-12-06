@@ -35,6 +35,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Changed
 
+- `Request.Std` after a `Context.Within` scope that set nothing, and `middleware.CSRF` with a request value set before it (the request ID), no longer copy the request: one allocation (about 320 B) less per request.
 - `Context.Render` reports a `RenderMeta` value it drops because no `SuccessRenderer` is installed: one Warn record per route, in debug mode and outside it, naming the route and the remedies, `app.UseSuccessRenderer` or `Response.JSON`. The response is unchanged.
 - **store/sqldb:** `DB.Ready` pings and returns the errors it returned, without building a `store.Health` on every `/ready` request. `DB.Health` is unchanged.
 - **BREAKING (behavior): a `middleware.Timeout` `ErrorHandler` answers for its own deadline only.** It is called when the chain returns an error after that middleware's deadline expired, and every other error — a store timeout, a shorter deadline the handler set, a parent's deadline, a 409 — reaches the pipeline unchanged. Each `Timeout` call ends its context with a cause of its own, which `context.Cause` returns and which is `context.DeadlineExceeded` to `errors.Is`, so nested `Timeout` middleware with different handlers each answer for their own deadline.

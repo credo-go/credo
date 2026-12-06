@@ -110,7 +110,10 @@ func CSRF(cfg ...CSRFConfig) credo.Middleware {
 				return next(ctx)
 			}
 
-			if err := protection.Check(ctx.Request().Std()); err != nil {
+			// Check reads the method and headers only, never the context, so
+			// it is handed the embedded request: Std would copy it whenever a
+			// value was set before (the request ID is).
+			if err := protection.Check(ctx.Request().Request); err != nil {
 				return config.ErrorHandler(ctx, err)
 			}
 			return next(ctx)

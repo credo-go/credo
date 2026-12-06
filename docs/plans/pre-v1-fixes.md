@@ -120,7 +120,7 @@ Progress is tracked by the boxes below.
   - **Fix:** `UseHealth` sets `MetaRawResponse` on both routes.
   - **Tests:** no warning from either route in debug mode with a renderer installed.
   - **Docs:** the health spec if it lists the routes' meta; CHANGELOG under Fixed.
-- [ ] **C5. No request copy without a moved head.**
+- [x] **C5. No request copy without a moved head.**
   - **Problem:** leaving `c.Within` advances the head's generation even when nothing was set inside, so a `Std()` after the scope copies the request although the head did not move (+1 allocation). `middleware.CSRF` passes `Std()` to `CrossOriginProtection.Check`, which never reads the request's context, so with `app.UseRequestID()` on, every request it checks copies the request once (321 B).
   - **Fix:** leaving a scope that set nothing restores the outer generation; `CSRF` passes the embedded request.
   - **Tests:** allocations per request for a scope that sets nothing followed by `Std()`, and for `CSRF` with the request ID on.

@@ -258,21 +258,24 @@ func (c *Context) within(ctx context.Context, req *http.Request, next Handler) e
 	c.materialize()
 	outerHead, outerScope := c.head, c.scope
 	outerReq, outerInstalled, outerGen := c.request.Request, c.installed, c.installedGen
+	outerHeadGen := c.headGen
 	c.head = ctx
 	c.scope = headScope{base: ctx, start: c.seq}
 	c.headGen++
 	c.request.Request = req
 	c.installed, c.installedGen = req, c.headGen
-	defer c.leave(outerHead, outerScope, outerReq, outerInstalled, outerGen)
+	defer c.leave(outerHead, outerScope, outerReq, outerInstalled, outerGen, outerHeadGen)
 	return next(c)
 }
 
 // leave closes the innermost scope: it restores the outer head and the outer
 // embedded request, and marks the values set inside the scope for
-// reapplication over the outer head (see materialize). It runs deferred, so
+// reapplication over the outer head (see materialize). A scope that set
+// nothing leaves the head as it found it, so it restores headGen too, and the
+// outer embedded request stays in step without a copy. It runs deferred, so
 // after a panic the values are in place for the error rendering and the access
 // record.
-func (c *Context) leave(head context.Context, scope headScope, req, installed *http.Request, gen uint64) {
+func (c *Context) leave(head context.Context, scope headScope, req, installed *http.Request, gen, headGen uint64) {
 	c.noteForeignRequest()
 	start := c.scope.start
 	// A form the chain parsed on the scope's request copy stays with the
@@ -281,19 +284,25 @@ func (c *Context) leave(head context.Context, scope headScope, req, installed *h
 	c.request.Request = req
 	c.installed, c.installedGen = installed, gen
 	c.head, c.scope = head, scope
-	c.headGen++
 	// A reapplication still pending from a scope nested in this one covers a
 	// subset of this one's values: both are set after start.
 	if c.keysSince(start) > 0 {
+		c.headGen++
 		c.pending, c.pendingStart = true, start
+		return
 	}
+	// Nothing was set inside: the head is the outer head again. The request
+	// copies the scope installed are gone with it, so no request carries a
+	// generation the restored headGen will reach again.
+	c.headGen = headGen
 }
 
 // Std returns the standard request carrying the request's current context,
 // [Context.Context]. The call may replace the embedded *http.Request: when
 // the embedded request already carries the context, Std returns it, otherwise
 // it installs a copy that does and returns the copy, so a second call without
-// a new [Context.Set] copies nothing. Hand Std's result to stdlib code; a
+// a new [Context.Set] copies nothing, and neither does a call after a
+// [Context.Within] scope that set nothing. Hand Std's result to stdlib code; a
 // multipart form that stdlib code parses on it stays under the request-end
 // cleanup.
 func (r *Request) Std() *http.Request {

@@ -480,3 +480,49 @@ func TestContextHead_MountReadsParentValues(t *testing.T) {
 		t.Fatalf("the parent's access record saw the child's value %q", parentInner)
 	}
 }
+
+// Leaving a scope that set nothing puts the head back as it was, so a Std
+// after it returns the embedded request instead of copying it.
+func TestContextHead_StdAfterEmptyScopeCopiesNothing(t *testing.T) {
+	app := mustNew(t)
+	app.GET("/x", func(c *credo.Context) error {
+		embedded := c.Request().Std()
+		err := c.Within(context.WithValue(c.Context(), withinKey{}, "inner"), func(c *credo.Context) error {
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if got := c.Request().Std(); got != embedded {
+			t.Error("Std copied the request after a scope that set nothing")
+		}
+		c.Set(keyTenant, "acme")
+		if got := c.Request().Std(); got == embedded || got.Context().Value(keyTenant) != "acme" {
+			t.Error("Std did not copy after a Set that followed the scope")
+		}
+		return c.Response().NoContent(http.StatusNoContent)
+	})
+	app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x", nil))
+}
+
+// A scope that set a value still leaves the head behind the embedded
+// request, so Std copies it with the value.
+func TestContextHead_StdAfterScopeThatSetCopies(t *testing.T) {
+	app := mustNew(t)
+	app.GET("/x", func(c *credo.Context) error {
+		embedded := c.Request().Std()
+		_ = c.Within(context.WithValue(c.Context(), withinKey{}, "inner"), func(c *credo.Context) error {
+			c.Set(keyTenant, "acme")
+			return nil
+		})
+		got := c.Request().Std()
+		if got == embedded || got.Context().Value(keyTenant) != "acme" {
+			t.Error("Std did not carry the value set inside the scope")
+		}
+		if got.Context().Value(withinKey{}) != nil {
+			t.Error("Std carried the closed scope's context")
+		}
+		return c.Response().NoContent(http.StatusNoContent)
+	})
+	app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x", nil))
+}
