@@ -105,11 +105,17 @@
 // Select, Update, and Delete alike instead of being duplicated per query type.
 // Filter is Credo's type with the predicate methods only (Where, WhereOr,
 // WhereGroup, WherePK, WhereDeleted, WhereAllWithDeleted), so a select scoped
-// through it keeps its automatic total in Count and Page.
+// through it keeps its automatic total in Count and Page. Each ApplyFilter
+// call adds its callback's conditions as one group joined with AND, so an OR
+// inside one callback cannot reach a scope another call added.
 //
 //	func tenantScope(id int64) func(*sqldb.Filter) {
 //	    return func(f *sqldb.Filter) { f.Where("tenant_id = ?", id) }
 //	}
+//
+// No proxy has WhereOr, so no OR is written at the root of a WHERE clause. An
+// OR is written inside one Where, Where("a = ? OR b = ?", x, y), or inside an
+// ApplyFilter callback with Filter.WhereOr; both keep the automatic total.
 //
 // # Bun Visibility Policy
 //

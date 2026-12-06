@@ -351,7 +351,7 @@ func (r *UserRepo) List(ctx context.Context, req *pagination.PageRequest) (*pagi
 }
 ```
 
-`BindQuery` applies the request-input policy automatically — `pagination.PageRequest` implements `Validate`, so binding it from the request query fills defaults and clamps `page`/`per_page` in place before the repository sees it. `Page` itself does not repeat that forgiving policy. It copies the request and strictly validates the snapshot without mutating the caller:
+`BindQuery` applies the request-input policy automatically — `pagination.PageRequest` implements `Validate`, so binding it from the request query fills defaults and clamps `page`/`per_page` in place before the repository sees it: a request without `per_page` gets 20 records, and one that asks for more than 100 gets 100. `Page` itself does not repeat that forgiving policy. It copies the request and strictly validates the snapshot without mutating the caller:
 
 ```go
 func (h *UserHandler) List(c *credo.Context) error {
@@ -885,14 +885,15 @@ _, err = db.Update((*User)(nil)).Set("status = ?", "archived").
 _, err = db.Delete((*User)(nil)).ApplyFilter(scope).Exec(ctx)
 ```
 
-Conditions added through the filter land on the proxied query, so the terminal methods still apply TX injection and error mapping, and `Count` and `Page` keep their automatic total. A nil callback is a no-op.
+Conditions added through the filter land on the proxied query, so the terminal methods still apply TX injection and error mapping, and `Count` and `Page` keep their automatic total. Each `ApplyFilter` call adds its callback's conditions as one parenthesized group joined to the query with `AND`, so the scope holds whatever the callbacks beside it add. A callback that adds nothing adds no group, and a nil callback is a no-op. `WherePK`, `WhereDeleted` and `WhereAllWithDeleted` act on the whole query, not on the group.
 
-`Filter` has `Where`, `WhereOr`, `WhereGroup`, `WherePK`, `WhereDeleted` and `WhereAllWithDeleted`, and nothing else; each returns the `*Filter` for chaining, and a `Filter` is valid only during the callback. `WhereGroup`, which the curated proxy set does not surface directly, puts its callback's conditions in one parenthesized group:
+`Filter` has `Where`, `WhereOr`, `WhereGroup`, `WherePK`, `WhereDeleted` and `WhereAllWithDeleted`, and nothing else; each returns the `*Filter` for chaining, and a `Filter` is valid only during the callback. `WhereGroup`, which the curated proxy set does not surface directly, puts conditions inside a callback in one parenthesized group of their own:
 
 ```go
 err := db.Select(&users).
+    ApplyFilter(scope).
     ApplyFilter(func(f *sqldb.Filter) {
-        f.WhereGroup(" AND ", func(g *sqldb.Filter) {
+        f.Where("active = ?", true).WhereGroup(" AND ", func(g *sqldb.Filter) {
             g.Where("role = ?", "admin").WhereOr("role = ?", "owner")
         })
     }).
@@ -900,6 +901,34 @@ err := db.Select(&users).
 ```
 
 The callback's signature names only `sqldb.Filter`, so a shared predicate keeps `bun` out of repository code.
+
+### Writing an OR
+
+No query proxy has `WhereOr`. An `OR` at the root of a WHERE clause joins every condition beside it as one more alternative: with `scope := tenantScope(7)`, a root `WhereOr("status = ?", "held")` after `ApplyFilter(scope)` would read `WHERE ((tenant_id = 7)) OR (status = 'held')` and return the rows of every tenant. An `OR` is written where it cannot escape, inside one `Where` or inside an `ApplyFilter` callback:
+
+```go
+// Inside one Where: Bun parenthesizes each condition.
+page, err := db.Select().
+    ApplyFilter(scope).
+    Where("status = ? OR status = ?", "open", "held").
+    OrderExpr("id").
+    Page[Order](ctx, req)
+
+// Inside an ApplyFilter callback: its conditions form one group.
+page, err = db.Select().
+    ApplyFilter(scope).
+    ApplyFilter(func(f *sqldb.Filter) {
+        for _, s := range statuses {
+            f.WhereOr("status = ?", s)
+        }
+    }).
+    OrderExpr("id").
+    Page[Order](ctx, req)
+```
+
+Both read `WHERE ((tenant_id = 7)) AND (…)`, and both keep the automatic total. A `WhereOr` that begins a callback begins its group, so the loop needs no first `Where`.
+
+An `OR` alternates with the conditions before it in the same callback, not with conditions added outside it: `Where("tenant = ?", "a").ApplyFilter(func(f *sqldb.Filter) { f.WhereOr("grp = ?", "z") })` reads `WHERE (tenant = 'a') AND ((grp = 'z'))`. For "tenant a or group z", both conditions go into one callback, `f.Where("tenant = ?", "a").WhereOr("grp = ?", "z")`, or into one `Where`. An `OR` that must reach conditions added elsewhere in the chain goes through `Apply`; `Count` and `Page` cannot prove a query built with it, so it pages with `PageWithCount`.
 
 ---
 

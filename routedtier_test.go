@@ -157,7 +157,7 @@ func TestMount_IsARoute(t *testing.T) {
 	})
 	var childPath, tenant string
 	app.Mount("/t/{tenant}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		childPath, tenant = r.URL.Path, credo.URLParam(r, "tenant")
+		childPath, tenant = r.URL.Path, r.PathValue("tenant")
 		w.WriteHeader(http.StatusOK)
 	}))
 

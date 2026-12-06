@@ -14,6 +14,17 @@ import "github.com/uptrace/bun"
 //	_, err = db.Update((*Order)(nil)).Set("status = ?", s).ApplyFilter(tenantScope(id)).Exec(ctx)
 //	_, err = db.Delete((*Order)(nil)).ApplyFilter(tenantScope(id)).Exec(ctx)
 //
+// Each ApplyFilter call adds the conditions its callback adds as one
+// parenthesized group, joined to the rest of the WHERE clause with AND, so an
+// OR inside one callback never reaches a condition another call added. With
+// tenantScope(1) and then a callback that adds Where("status = ?", "open") and
+// WhereOr("status = ?", "held"), the query reads
+// WHERE ((tenant_id = 1)) AND ((status = 'open') OR (status = 'held')), and
+// the scope holds in the other order too. A callback that adds no condition
+// adds no group. WherePK, WhereDeleted and WhereAllWithDeleted act on the
+// whole query, not on the group: Bun writes their condition after every group,
+// joined with AND.
+//
 // Filter has the predicate methods and nothing else, so a callback cannot
 // change a select's projection, sort or window: a query scoped through it
 // keeps its automatic total in Count and Page. A callback that needs more than
@@ -29,7 +40,21 @@ func (f *Filter) Where(query string, args ...any) *Filter {
 	return f
 }
 
-// WhereOr adds a WHERE condition joined with OR.
+// WhereOr adds a WHERE condition joined with OR to the conditions added before
+// it in the same callback or group. The OR stays inside the callback: each
+// ApplyFilter call joins its callback's conditions to the query as one group
+// with AND, and a WhereOr that begins a callback or a group begins it, with no
+// OR before it. A loop of WhereOr calls inside one callback writes an OR of
+// any length:
+//
+//	db.Select().ApplyFilter(scope).ApplyFilter(func(f *sqldb.Filter) {
+//		for _, s := range statuses {
+//			f.WhereOr("status = ?", s)
+//		}
+//	})
+//
+// No query proxy has WhereOr, so no OR is written at the root of a WHERE
+// clause, beside a scope it would escape; see [SelectQuery.Where].
 func (f *Filter) WhereOr(query string, args ...any) *Filter {
 	f.qb = f.qb.WhereOr(query, args...)
 	return f
@@ -67,11 +92,13 @@ func (f *Filter) WhereAllWithDeleted() *Filter {
 	return f
 }
 
-// applyFilter runs fn on a Filter over qb. Bun's query builders write through
-// to the query they were taken from, so the conditions land on that query.
+// applyFilter adds the conditions fn adds to a Filter over qb as one group,
+// joined to the query's WHERE clause with AND. Bun's query builders write
+// through to the query they were taken from, so the group lands on that query,
+// and Bun adds no group for a callback that adds no condition.
 func applyFilter(qb bun.QueryBuilder, fn func(*Filter)) {
 	if fn == nil {
 		return
 	}
-	fn(&Filter{qb: qb})
+	(&Filter{qb: qb}).WhereGroup(" AND ", fn)
 }

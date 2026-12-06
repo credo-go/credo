@@ -72,11 +72,15 @@ func (app *App) Workers() *Workers {
 //     dependencies have started, and the value it builds, the component
 //     "worker-value:<name>", is not a binding: nothing resolves it, each
 //     registration calls its constructor separately, and it is torn down, in
-//     the internal tier, after the worker has stopped. A value it builds
-//     that a binding or a value handed to [App.Manage] also holds — the
-//     binding's own value, or a wrapper that embeds its handle — shares that
-//     registration's readiness entry and teardown. A constructor that returns
-//     a method value hands over the function alone, which has no teardown.
+//     the internal tier, after the worker has stopped. A constructor whose
+//     result type W is the type of a binding or of an alias would build a
+//     second W beside the binding's, and fails Finalize: a worker that other
+//     code uses is bound and registered by the method expression of its Run.
+//     A value it builds that holds a resource a binding or a value handed to
+//     [App.Manage] owns — the binding's own value under another result type,
+//     or a wrapper that embeds its handle — fails the start. A constructor
+//     that returns a method value hands over the function alone, which has
+//     no teardown.
 //
 // The worker is a component of the App, in cfg's tier (internal by default),
 // and stops before what its parameters depend on.
@@ -84,8 +88,8 @@ func (app *App) Workers() *Workers {
 // Continuous takes at most one configuration and panics on misuse: a nil
 // worker, a w of none of the three forms, an invalid or duplicate name, more
 // than one configuration, a rejected value, or a call after Finalize.
-// Finalize reports a missing parameter, and the start a constructor's error,
-// panic or nil worker.
+// Finalize reports a missing parameter and a constructor whose result type
+// is bound, and the start a constructor's error, panic or nil worker.
 func (s *Workers) Continuous(name string, w any, cfg ...ContinuousConfig) {
 	call := fmt.Sprintf("Workers.Continuous(%q)", name)
 	form := workerFormOf(call, w)
@@ -109,7 +113,9 @@ func (s *Workers) Continuous(name string, w any, cfg ...ContinuousConfig) {
 // Scheduled panics on misuse — a nil worker, a w of none of the three forms,
 // an invalid or duplicate name, more than one configuration, a rejected
 // value, an expression that does not parse ([ParseSchedule] returns that
-// error instead), a call after Finalize.
+// error instead), a call after Finalize. Finalize reports a missing
+// parameter and a constructor whose result type is bound, as for
+// [Workers.Continuous].
 func (s *Workers) Scheduled(name, expr string, w any, cfg ...ScheduledConfig) {
 	call := fmt.Sprintf("Workers.Scheduled(%q)", name)
 	form := workerFormOf(call, w)

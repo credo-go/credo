@@ -146,31 +146,32 @@ Progress is tracked by the boxes below.
 
 ## Part B: Breaking changes
 
-- [ ] **B1. A paginated response has a JSON shape.**
+- [x] **B1. A paginated response has a JSON shape.**
   - **Problem:** `pagination.Page[T]` carries no `json` tags, so `c.Response().JSON(200, page)` writes the Go field names — `Records`, `Total`, `Page`, `PerPage`, `TotalPages` — beside a `Meta` whose members are snake case. The documented path, `page.ToDataMeta()` with `c.Render(200, data, credo.RenderMeta(meta))`, writes `data` alone when no `SuccessRenderer` is installed. An application without an envelope has no call that writes a correct paginated body.
   - **Fix:** tags on the existing fields: `records`, `total_count`, `page`, `per_page`, `total_pages`. `Response.JSON(200, page)` is the path of an application without an envelope; `ToDataMeta` with `Render` stays the path of one with a `SuccessRenderer`, and the package documentation says which is which.
   - **Decided:** *tags, no marshaler*, so that the application's JSON profile (ADR-021) reaches the records as it reaches any struct. `has_next` and `has_prev`, which `Meta` carries, are not in the shape; a client derives them from `page` and `total_pages`. Rejected: a marshaler that writes `{"data": […], "meta": {…}}`, a method that must pass the profile's options on to the records; and deleting `ToDataMeta`, which is how a page reaches an envelope.
   - **Break:** the members of a `Page[T]` written or read as JSON are renamed.
   - **Tests:** the encoded shape under the default profile, nil records as `[]`, and a round trip through `encoding/json/v2`.
   - **Docs:** the pagination spec and `pagination/doc.go`, and ADR-015 where it describes a page.
-- [ ] **B2. The default page size is below the maximum.**
+- [x] **B2. The default page size is below the maximum.**
   - **Problem:** `DefaultPerPage` and `MaxPerPage` are both 50, so `per_page` can lower the page size and never raise it; a larger page takes `NormalizeWithMax` on every endpoint that wants one.
   - **Fix:** `DefaultPerPage` is 20 and `MaxPerPage` is 100.
   - **Break:** a request without `per_page` gets 20 records where it got 50, and a `per_page` between 51 and 100 is kept where it was cut to 50.
   - **Tests:** the defaults, the clamp at 100, and `NormalizeWithMax` above and below the new maximum; the `sqldb` page tests that assume 50, in their own module.
   - **Docs:** the pagination spec and the store spec.
-- [ ] **B3. A worker constructor that returns a bound type fails `Finalize`.**
+- [x] **B3. A worker constructor that returns a bound type fails `Finalize`.**
   - **Problem:** `app.Provide(NewOutboxRelay)` beside `app.Workers().Continuous("relay", NewOutboxRelay)` builds two relays, the binding's and the worker's, since a worker constructor never becomes a binding (ADR-023). The start refuses a constructor that returns the binding's own value, not one that builds a fresh value of the bound type; the migration guide warns of it, and nothing in the running application shows it until an effect is seen twice.
-  - **Fix:** `Finalize` reports a worker constructor whose result type is the type of a binding or of an alias, in registration order among the other graph errors, naming the worker, the binding and the remedy: the method expression `(*T).Run`. A constructor handed to `Manage` whose result type is bound is reported the same way, with its own remedy: remove the `Manage` call, since the binding is a component already.
+  - **Fix:** `Finalize` reports a worker constructor whose result type is the type of a binding or of an alias, in registration order among the other graph errors, naming the worker, the binding and the remedy: the method expression `(*T).Run`. A constructor handed to `Manage` whose result type is bound is reported the same way, with its own remedy: keep one of the two registrations, dropping the `Manage` call when other code resolves the type and the binding when nothing does.
   - **Decided:**
     - *An error.* Nothing shows the defect, and the framework fails closed where a silent failure is unsafe.
     - *At `Finalize`, not at the registration call*, since `Provide` and the worker registration come in either order.
     - *A deliberate second value of a bound type comes from a constructor that returns a type of its own*, as a second value of one type does in DI. Two worker registrations of one constructor whose type is not bound stay two values, as ADR-023 decides.
+    - *The `Manage` remedy names both registrations.* The start walk builds a bound component without a `Resolve` only when its type shows `Start` or `Ready`; one whose type shows `Shutdown` alone is built when something resolves it. Dropping the `Manage` call is therefore right when other code resolves the type, and dropping the binding when nothing does. Rejected: having the start walk build every bound component, which changes when the values of every application are built; and leaving a `Manage` constructor unchecked, which keeps the second value silent.
   - **Break:** a wiring that builds two values of one type, accepted today, fails the first `Resolve` or the start.
-  - **Check first:** that the unit of a worker's or a managed constructor's value keeps the constructor's declared result type where `Finalize` reads it; and that a bound component is built and started by the start walk without a `Resolve`, which the `Manage` remedy relies on.
+  - **Check first:** that the unit of a worker's or a managed constructor's value keeps the constructor's declared result type where `Finalize` reads it; and whether a bound component is built and started by the start walk without a `Resolve`, which decides the `Manage` remedy.
   - **Tests:** `Provide` before the worker registration and after it; an alias of the result type; a `Manage` constructor; two worker registrations of an unbound constructor pass; the position of the finding in a report with other graph errors.
   - **Docs:** ADR-023, the worker spec and guide, and the container spec's list of what `Finalize` reports.
-- [ ] **B4. `middleware.MetaAccept` is renamed `MetaContentType`.**
+- [x] **B4. `middleware.MetaAccept` is renamed `MetaContentType`.**
   - **Problem:** `MetaAccept` restricts the request's `Content-Type`, while `Accept` is the HTTP header that negotiates the response's media type. The name is misleading as implemented.
   - **Fix:** the key is `middleware.MetaContentType`, and the name it is created with is `content_type` in place of `accept`. No alias stays.
   - **Decided:** *the name of the header it checks.* Rejected: `MetaConsumes`, OpenAPI's word, which names no header.
@@ -178,14 +179,14 @@ Progress is tracked by the boxes below.
   - **Check first:** where a key's name is printed or compared, so that the change of `accept` to `content_type` is listed as a break wherever it is seen.
   - **Tests:** the existing contract tests under the new name.
   - **Docs:** ADR-007, ADR-010, the middleware, router and Context specs, the middleware and routing guides, and the godoc in `errors.go`.
-- [ ] **B5. `credo.URLParam` is removed.**
+- [x] **B5. `credo.URLParam` is removed.**
   - **Problem:** `URLParam(r, name)` reads the request's route context, else `r.PathValue(name)`. No request an application's code receives carries a route context: the mount installs one for its own wrapper and both child-request builders replace it with nil before the mounted handler runs. In a mounted handler it is `r.PathValue(name)` under a second name, and in a stdlib handler inside an ordinary route it returns `""`.
   - **Fix:** the function is deleted. A mounted stdlib handler reads `r.PathValue(name)`.
   - **Break:** the identifier.
   - **Check first:** that the route context's own `URLParam` method, which the mount uses to fill the child's path values, has no other caller that the removal leaves dead.
   - **Tests:** the mount tests read the prefix parameters with `r.PathValue`.
   - **Docs:** ADR-007, the router spec, the routing guide, the godoc of `Mount`, and the `NOTICES` line for `routectx.go`, which also lists a name the file no longer exports.
-- [ ] **B6. An `ApplyFilter` callback is one group, and no proxy has `WhereOr`.**
+- [x] **B6. An `ApplyFilter` callback is one group, and no proxy has `WhereOr`.**
   - **Problem:** `ApplyFilter` runs its callback on the query's root WHERE clause, so an `OR` inside one callback reaches the conditions of another. With `tenantScope` as the godoc of `Filter` gives it, and a second callback that adds `Where("grp = ?", "x").WhereOr("grp = ?", "z")` (probe, 2026-12-03, SQLite, Bun v1.3.0):
     - the query renders `WHERE (tenant = 'a') AND (grp = 'x') OR (grp = 'z')`: a select returns another tenant's row, and a delete and an update built from the same two calls change one;
     - with the two calls in the other order it renders `WHERE (grp = 'x') OR (grp = 'z') AND (tenant = 'a')`, and returns another tenant's row as well;

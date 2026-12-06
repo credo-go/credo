@@ -225,11 +225,11 @@ app.OPTIONS("/products", func(c *credo.Context) error {
 })
 ```
 
-If the application already uses `middleware.ContractGuard`, `MetaAccept` is the existing generic way to restrict request media types; it is optional and is not QUERY-specific:
+If the application already uses `middleware.ContractGuard`, `MetaContentType` is the existing generic way to restrict request media types; it is optional and is not QUERY-specific:
 
 ```go
 app.QUERY("/products", queryProducts).
-    SetMeta(middleware.MetaAccept, []string{"application/json"})
+    SetMeta(middleware.MetaContentType, []string{"application/json"})
 ```
 
 Verify that every proxy, WAF, CDN, API gateway, and observability pipeline in front of the service passes and records QUERY correctly. A QUERY-aware cache must include request content and relevant metadata in its cache key; use `Cache-Control: no-store` when the deployment chain cannot guarantee that.
@@ -276,7 +276,7 @@ The prefix may carry parameters. The mounted handler gets the path below the mat
 app.Mount("/t/{tenant}", tenantApp) // /t/acme/reports reaches tenantApp as /reports
 
 // in a mounted stdlib handler
-tenant := r.PathValue("tenant") // or credo.URLParam(r, "tenant")
+tenant := r.PathValue("tenant")
 
 // in a mounted Credo app
 tenant := c.Request().PathValue("tenant")

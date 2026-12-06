@@ -102,6 +102,8 @@ Timeout, CORS, CSRF, Secure, Rewrite, ContractGuard and rate limiting (`ratelimi
 
 `ContractGuard` stays among them. Rejected: deleting it and leaving each contract to a check inside its handler. Its contracts are declared on the route as meta, where route introspection (`app.Routes()`) and the routed tier read them; a check inside a handler is visible to neither.
 
+The key that restricts a request's media type is `MetaContentType`, named for the header it checks. `Accept` is the header that negotiates the response's media type, so a key of that name would say the opposite of what the contract does. Rejected: `MetaConsumes`, OpenAPI's word, which names no header.
+
 ### Built-in HTTP Feature Configuration Criterion
 
 The default activation policy determines the public configuration path for selectable built-in HTTP features:
