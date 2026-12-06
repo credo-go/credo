@@ -438,6 +438,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [ ] Observability QueryHook for automatic trace spans (depends on Phase 3.5)
 - [ ] General resource-identity/lifecycle registry across store/pubsub/gRPC/worker only after a second concrete subsystem needs it; raw DI duplication remains outside the store ledger and unsupported
 - [ ] Fail-loud driver capability validation for requested `sql.TxOptions` isolation/read-only semantics; pinned modernc SQLite currently ignores isolation and does not enforce read-only, so SQLite snapshot guidance uses plain `InTx`
+- [ ] A test module of its own for `store/sqldb`: its `go.mod` requires `pgx`, `go-sql-driver/mysql` and `modernc.org/sqlite` for its tests alone (no non-test file imports them), so a consumer's module graph carries all three, raising the minimum version of a driver the consumer uses and showing them to tools that read the graph; moving the driver tests to a separate module removes them
 
 **Phase 3.3d**:
 

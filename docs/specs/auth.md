@@ -73,7 +73,24 @@ type Config struct {
 
 An `ErrorHandler` returns the error to render; it may set response headers first, as `BasicErrorHandler` sets `WWW-Authenticate`. Without one, or when it returns nil, the middleware returns `credo.ErrUnauthorized` with the authenticator's error as its internal cause (logged, never rendered): a failed authentication never reaches the route's handler. An `ErrorHandler` must not write the response itself: the middleware still returns an error, and the error pipeline, finding the response committed, logs `credo: error after response committed` at Warn for every rejected request.
 
-Every error from `Authenticate` takes this path, including an infrastructure failure: a database error that an API-key or Basic validator returns through its `err` result, or a JWKS outage that `Advanced.KeyFunc` returns. The built-in authenticators wrap it in their `…Invalid` sentinel, and the default `ErrUnauthorized` wraps that, so the client receives 401 — an explicit `HTTPError` wins classification even over a wrapped fault such as `store`'s unavailable kind ([ADR-009](../adr/009-handler-and-error-handling.md#an-explicit-status-wins)). An application that wants a 5xx for such a failure detects it in its `ErrorHandler` and returns an error with no `HTTPError` in its chain (the authenticator's error itself, for example), which the pipeline classifies like a handler error: a fault keeps its mapped status, a plain error is a 500.
+Every error from `Authenticate` takes this path, including an infrastructure failure: a database error that an API-key or Basic validator returns through its `err` result, or a JWKS outage that `Advanced.KeyFunc` returns. The built-in authenticators wrap it in their `…Invalid` sentinel, and the default `ErrUnauthorized` wraps that, so the client receives 401 — an explicit `HTTPError` wins classification even over a wrapped fault such as `store`'s unavailable kind ([ADR-009](../adr/009-handler-and-error-handling.md#an-explicit-status-wins)). An application that wants a 5xx for such a failure detects it in its `ErrorHandler` and returns an error with no `HTTPError` in its chain (the authenticator's error itself, for example), which the pipeline classifies like a handler error: a fault keeps its mapped status, a plain error is a 500. An infrastructure failure matches the `…Invalid` sentinel too, since the authenticator wraps it, so the handler tests the cause first:
+
+```go
+app.Middleware(auth.Middleware[*User](apiKeys, auth.Config{
+    ErrorHandler: func(c *credo.Context, err error) error {
+        // A store error the validator returned: no HTTPError in the chain,
+        // so store.ErrUnavailable renders 503. Testing the sentinel first
+        // would answer an outage with 401.
+        if _, ok := fault.ProviderOf(err); ok {
+            return err
+        }
+        if errors.Is(err, auth.ErrAPIKeyInvalid) {
+            return credo.NewHTTPError(http.StatusUnauthorized, "api_key_invalid").WithInternal(err)
+        }
+        return nil // the default 401, for ErrAPIKeyMissing
+    },
+}))
+```
 
 ### Middleware Factory
 

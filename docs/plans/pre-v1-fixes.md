@@ -125,7 +125,7 @@ Progress is tracked by the boxes below.
   - **Fix:** leaving a scope that set nothing restores the outer generation; `CSRF` passes the embedded request.
   - **Tests:** allocations per request for a scope that sets nothing followed by `Std()`, and for `CSRF` with the request ID on.
   - **Docs:** none beyond the godoc. A benchstat table for both paths.
-- [ ] **C6. Records the ADRs and the auth spec lack.**
+- [x] **C6. Records the ADRs and the auth spec lack.**
   - **Fix:**
     - ADR-008: why `Request` embeds `*http.Request`, and the rejected alternative of a `Request` that does not, stated in the terms of ADR-008's own decision.
     - ADR-024: why independent internal components stop one after another while the ingress tier stops concurrently.
