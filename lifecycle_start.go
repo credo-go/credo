@@ -223,7 +223,9 @@ func (lm *lifecycleManager) startWalk(r *startRun) startOutcome {
 		if r.isInterrupted() {
 			return startInterrupted
 		}
-		elapsed, returned, err := lm.call(r, s.name, s.fn)
+		elapsed, returned, err := lm.call(r, s.name, func(ctx context.Context) error {
+			return lm.runFrameworkStep(ctx, s)
+		})
 		if outcome := lm.recordCall(r, s.name, TierInternal, elapsed, returned, err); outcome != startOK {
 			return outcome
 		}
@@ -480,12 +482,13 @@ func (lm *lifecycleManager) runStopHooks(ctx context.Context, tier Tier, report 
 	}
 }
 
-// lifecycleHookPanicError reports a start or stop hook that panicked. It
-// reads only "panic: …"; the record written when the panic was recovered
-// names the hook and carries the stack.
+// lifecycleHookPanicError reports a start or stop hook, or a framework start
+// step, that panicked. It reads only "panic: …"; the record written when the
+// panic was recovered names the hook or the step and carries the stack. A
+// hook or a step has no type for a *PanicError to name.
 type lifecycleHookPanicError struct {
-	kind  string // "OnStart" or "OnStop"
-	index int    // registration index of the hook
+	kind  string // "OnStart" or "OnStop", or the framework step's name
+	index int    // registration index of the hook; -1 for a step
 	value any    // the recovered value
 	cause error
 	stack string
@@ -530,6 +533,34 @@ func (lm *lifecycleManager) runLifecycleHook(
 		}
 	}()
 	return fn(ctx)
+}
+
+// runFrameworkStep runs a framework start step and turns a panic into the
+// step's error, so it fails the start and the rollback runs instead of the
+// panic ending the process. The recovered panic is logged once with the
+// step's name and the stack.
+func (lm *lifecycleManager) runFrameworkStep(ctx context.Context, s frameworkStep) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			panicErr := &lifecycleHookPanicError{
+				kind:  s.name,
+				index: -1,
+				value: recovered,
+				cause: internalobserve.PanicError(recovered),
+				stack: internalobserve.StackTrace(lifecycleStackSize),
+			}
+			lm.deps.logger.LogAttrs(
+				context.WithoutCancel(ctx),
+				slog.LevelError,
+				"credo: framework start step panic",
+				slog.String("step", s.name),
+				slog.Any("panic", recovered),
+				slog.String("stack", panicErr.stack),
+			)
+			err = panicErr
+		}
+	}()
+	return s.fn(ctx)
 }
 
 // componentReadiness builds the readiness checks of the resources whose

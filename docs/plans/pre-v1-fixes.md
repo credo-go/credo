@@ -97,7 +97,7 @@ Progress is tracked by the boxes below.
 
 ## Part C: Narrow triggers, copies and records
 
-- [ ] **C1. A framework start step that panics fails the start.**
+- [x] **C1. A framework start step that panics fails the start.**
   - **Problem:** the start walk runs its framework steps, such as loading the i18n catalogs, in a goroutine with no `recover` (`lifecycle_start.go`). An `fs.FS` whose `Open` panics ends the process with exit status 2, with no rollback; under `testutil.Start` it ends the test binary. A component's `Start` panic is a `*credo.PanicError`, and a hook's panic an entry with `OutcomePanicked`.
   - **Fix:** a framework step's panic fails the start with an entry named after the step and the outcome `OutcomePanicked`, and the rollback runs. Its error has a hook's shape (`panic: …`, with the value and the stack): a step, like a hook, has no type for a `*credo.PanicError` to name, whose text would read `panic during start of <nil>`.
   - **Tests:** a `UseI18n` `DirFS` whose `Open` panics: the error, its entry, the rollback, and the App `stopped`.
