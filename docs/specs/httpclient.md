@@ -29,7 +29,6 @@ It is built as a **composable `http.RoundTripper` chain**, not a custom client i
 - **No OTel propagator / span creation / metrics** — they land as hooks with the observability release ([ADR-014](../adr/014-observability.md)).
 - **No circuit breaker** — deferred until an application needs one; the core stays lean.
 - **No `app.HTTPClient()` sugar** — plain DI registration ([decision 7](#design-decisions)).
-- **No `Retry-After` honoring** — backoff is purely exponential with jitter; revisit with real demand.
 - **No request hedging, no per-attempt timeout option** — `http.Client.Timeout` bounds the _total_ call including retries; per-call deadlines come from the request context.
 
 ## API
@@ -51,7 +50,7 @@ func WithTracePropagation() Option                // W3C traceparent injection
 type RetryConfig struct {
     MaxAttempts int           // total attempts incl. the first; default 3
     MinDelay    time.Duration // first backoff ceiling; default 100ms
-    MaxDelay    time.Duration // backoff cap; default 2s
+    MaxDelay    time.Duration // backoff cap and Retry-After bound; default 2s
     RetryIf     func(req *http.Request, resp *http.Response, err error) bool // default DefaultRetryIf
 }
 
@@ -91,12 +90,13 @@ http.Client.Timeout                  ← total budget, incl. all retries
 
 - Retry outermost: each attempt re-enters logging and trace, so every attempt gets its own log line and its own span ID.
 - Logging above trace: the log line takes `trace_id` from the request context (`GetTraceContext`), not from the header, so ordering does not hide it.
-- The retry transport records the attempt number in the request context; the logging transport reads it (`attempt` attribute) without coupling the two.
+- The retry transport records the attempt number and the wait before it in the request context; the logging transport reads them (`attempt` and `wait` attributes) without coupling the two.
 
 ### Retry semantics
 
 - **Attempts**: `MaxAttempts` total (default 3 = 1 initial + 2 retries).
 - **Backoff**: full-jitter exponential — sleep is a uniformly random duration in `[0, min(MaxDelay, MinDelay·2^(attempt-1)))`. Waits abort immediately when the request context is done.
+- **`Retry-After`**: a retried 503 or 429 that carries `Retry-After` — delay seconds or an HTTP date, a date in the past being no wait — waits as long as it asks instead of the backoff, when that is within `MaxDelay` and ends before the request context's deadline (`http.Client.Timeout` is one). A longer one is not waited for: the response is returned as the last one, as on exhaustion. An unparsable value falls back to the backoff. A 429 is retried only by a custom `RetryIf`.
 - **Default predicate** (`DefaultRetryIf`):
   - context canceled / deadline exceeded → never retry;
   - non-idempotent method (anything other than GET, HEAD, OPTIONS, TRACE, PUT, DELETE, QUERY) → never retry;
@@ -132,6 +132,7 @@ One line per attempt via the supplied `*slog.Logger`:
 | `error` | transport error (omitted on response) |
 | `duration` | attempt duration |
 | `attempt` | attempt number, when the retry transport is active |
+| `wait` | the wait before this attempt (backoff or `Retry-After`), on a retry |
 | `trace_id` | 32-hex trace ID from `GetTraceContext`, when present |
 
 Levels follow the access-log convention: `Error` for transport errors and 5xx, `Warn` for 4xx, `Info` otherwise. Headers and bodies are never logged. `WithLogging(nil)` and `NewLoggingTransport(base, nil)` panic at construction (config misuse — panic-vs-error policy).
@@ -157,3 +158,4 @@ Manual W3C Trace Context (version `00`) — no OTel types:
 6. **Stdlib-only, logger injected** — no `credo` import keeps the dependency direction clean (feature packages may import root, but this one needs nothing from it); `infra.Logger` is passed by the user at wiring time.
 7. **Plain DI registration** — an outbound client sits at an application boundary, so the application constructs it and binds it: `app.ProvideValue[*http.Client]`, or a wrapper type per client when it needs several. No `app.HTTPClient()` sugar.
 8. **QUERY redirect policy at the client seam** — retry without redirect correctness would still permit a silent method change. A small `CheckRedirect` policy restores only QUERY's method, replayable body, and body headers; a custom redirect transport would duplicate security-sensitive stdlib behavior.
+9. **`Retry-After` honored within the configured bound** — a server that names its wait is retried no sooner than it asks, so the retry is not spent while it is still unavailable. A wait beyond `MaxDelay` or the request's deadline is not taken: the caller gets the 503 at once and decides. Rejected: honoring any value, which lets a server hold a request for as long as it names; ignoring the header, which retries before the server is back.

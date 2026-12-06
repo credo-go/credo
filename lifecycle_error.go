@@ -1,6 +1,7 @@
 package credo
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,6 +10,13 @@ import (
 
 	"github.com/credo-go/credo/internal/di"
 )
+
+// ErrShutdownDeadline is the cause with which the drain cancels the requests
+// still running when its deadline passes (see [App.Shutdown]): the context of
+// each such request reports it through context.Cause, a handler that returns
+// the cancellation before committing its response answers 503 with the code
+// [CodeShuttingDown], and the drain's error matches it with errors.Is.
+var ErrShutdownDeadline = errors.New("credo: the shutdown deadline passed with requests still running")
 
 // LifecyclePhase is the phase a [LifecycleEntry] belongs to.
 type LifecyclePhase string

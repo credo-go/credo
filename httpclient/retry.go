@@ -7,6 +7,8 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -21,7 +23,8 @@ type RetryConfig struct {
 	// MinDelay is the backoff ceiling for the first retry. Default 100ms.
 	MinDelay time.Duration
 
-	// MaxDelay caps the backoff ceiling. Default 2s.
+	// MaxDelay caps the backoff ceiling, and bounds the wait a Retry-After
+	// may ask for. Default 2s.
 	MaxDelay time.Duration
 
 	// RetryIf reports whether a request should be retried after the given
@@ -75,6 +78,12 @@ func DefaultRetryIf(req *http.Request, resp *http.Response, err error) bool {
 // immediately when the request context is done, returning the context's
 // error.
 //
+// A retried 503 or 429 that carries Retry-After (delay seconds or an HTTP
+// date) waits as long as it asks instead, when that fits within MaxDelay and
+// ends before the request context's deadline. A longer one is not waited
+// for: the response is returned as the last one, as an exhausted retry
+// returns it. An unparsable value falls back to the backoff.
+//
 // A request with a body is retried only when req.GetBody is set (the stdlib
 // sets it automatically for *bytes.Buffer, *bytes.Reader, and
 // *strings.Reader bodies). Without GetBody, the first response or error is
@@ -121,19 +130,26 @@ type retryTransport struct {
 }
 
 // attemptKey is the context key under which the retry transport records the
-// current attempt number, so the logging transport can report it without
-// coupling the two.
+// current attempt, so the logging transport can report it without coupling
+// the two.
 type attemptKey struct{}
 
-func withAttempt(ctx context.Context, n int) context.Context {
-	return context.WithValue(ctx, attemptKey{}, n)
+// attempt is what the retry transport records for one attempt: its number
+// (1-based) and the wait that preceded it (zero for the first).
+type attempt struct {
+	n    int
+	wait time.Duration
 }
 
-// attemptFromContext returns the attempt number recorded by the retry
-// transport, reporting whether one is present.
-func attemptFromContext(ctx context.Context) (int, bool) {
-	n, ok := ctx.Value(attemptKey{}).(int)
-	return n, ok
+func withAttempt(ctx context.Context, a attempt) context.Context {
+	return context.WithValue(ctx, attemptKey{}, a)
+}
+
+// attemptFromContext returns the attempt recorded by the retry transport,
+// reporting whether one is present.
+func attemptFromContext(ctx context.Context) (attempt, bool) {
+	a, ok := ctx.Value(attemptKey{}).(attempt)
+	return a, ok
 }
 
 func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -142,9 +158,10 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// as-is.
 	replayable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
 
-	for attempt := 1; ; attempt++ {
-		attemptReq := req.Clone(withAttempt(ctx, attempt))
-		if attempt > 1 && req.GetBody != nil {
+	var wait time.Duration
+	for n := 1; ; n++ {
+		attemptReq := req.Clone(withAttempt(ctx, attempt{n: n, wait: wait}))
+		if n > 1 && req.GetBody != nil {
 			body, err := req.GetBody()
 			if err != nil {
 				// The previous attempt's response is already discarded;
@@ -155,18 +172,72 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 
 		resp, err := t.base.RoundTrip(attemptReq)
-		if !replayable || attempt >= t.cfg.MaxAttempts || !t.cfg.RetryIf(req, resp, err) {
+		if !replayable || n >= t.cfg.MaxAttempts || !t.cfg.RetryIf(req, resp, err) {
 			return resp, err
 		}
 
+		wait = backoffDelay(t.cfg, n)
+		if asked, ok := retryAfter(resp); ok {
+			if !t.fits(ctx, asked) {
+				// The server is not back within the bound: the response is
+				// the last one, as an exhausted retry returns it.
+				return resp, nil
+			}
+			wait = asked
+		}
+
 		// This attempt is discarded — drain and close its body so the
-		// connection can be reused, then back off.
+		// connection can be reused, then wait.
 		drainAndClose(resp)
-		if werr := sleepBackoff(ctx, backoffDelay(t.cfg, attempt)); werr != nil {
+		if werr := sleepBackoff(ctx, wait); werr != nil {
 			return nil, werr
 		}
 	}
 }
+
+// fits reports whether a Retry-After wait is within MaxDelay and ends before
+// the context's deadline, if it has one.
+func (t *retryTransport) fits(ctx context.Context, wait time.Duration) bool {
+	if wait > t.cfg.MaxDelay {
+		return false
+	}
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) > wait
+}
+
+// retryAfter returns the wait the Retry-After of a 503 or 429 response asks
+// for (RFC 9110 §10.2.3, RFC 6585 §4), reporting whether it has a valid one.
+func retryAfter(resp *http.Response) (time.Duration, bool) {
+	if resp == nil || (resp.StatusCode != http.StatusServiceUnavailable &&
+		resp.StatusCode != http.StatusTooManyRequests) {
+		return 0, false
+	}
+	return parseRetryAfter(resp.Header, time.Now())
+}
+
+// parseRetryAfter reads a Retry-After header as delay seconds or an HTTP
+// date, relative to now; a date in the past is no wait. A missing, negative
+// or malformed value reports false.
+func parseRetryAfter(h http.Header, now time.Time) (time.Duration, bool) {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+		if secs < 0 || secs > maxRetryAfterSeconds {
+			return 0, false
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	if when, err := http.ParseTime(v); err == nil {
+		return max(when.Sub(now), 0), true
+	}
+	return 0, false
+}
+
+// maxRetryAfterSeconds keeps a delay-seconds value from overflowing a
+// time.Duration; any value near it is beyond every MaxDelay anyway.
+const maxRetryAfterSeconds = int64(time.Duration(1<<63-1) / time.Second)
 
 // backoffCeiling returns the exclusive upper bound of the full-jitter window
 // for the given failed attempt (1-based): min(MaxDelay, MinDelay·2^(attempt-1)).

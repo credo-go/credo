@@ -196,7 +196,7 @@ max(HTTP drain, WebSocket drain, slowest other ingress component)
 
 If HTTP and WebSocket can take 20 seconds, the internal tier takes 5 seconds, and the deployment needs 5 seconds of margin, use at least 30 seconds.
 
-A WebSocket drain that consumes the whole budget leaves the internal tier an expired deadline: no teardown starts after it, and the built components it did not reach are reported. Explicit `app.Shutdown(ctx)` ignores `WithShutdownTimeout` and uses the caller's deadline exactly.
+A WebSocket drain that consumes the whole budget leaves the internal tier an expired deadline: no teardown starts after it, and the built components it did not reach are reported. Explicit `app.Shutdown(ctx)` ignores `WithShutdownTimeout` and uses the caller's deadline; an HTTP request that outlives it is cancelled and given a one-second grace before its connection is closed ([lifecycle spec](../specs/lifecycle.md#shutdown-in-tiers)).
 
 A nil result is error-free graceful completion. A non-nil result has two possible shapes: teardown may have completed with a close or hook error, or the owner context may have ended while work was still pending. Only the latter is an incomplete drain:
 

@@ -8,9 +8,13 @@ import (
 	"unicode/utf8"
 )
 
-// Level maps an HTTP status code to the structured log level Credo uses.
+// Level maps an HTTP status code to the structured log level Credo uses. A
+// 499, a client that went away before its response, is Info: nothing on the
+// server failed.
 func Level(status int) slog.Level {
 	switch {
+	case status == 499:
+		return slog.LevelInfo
 	case status >= 500:
 		return slog.LevelError
 	case status >= 400:

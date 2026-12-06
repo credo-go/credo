@@ -446,8 +446,10 @@ func WithMaxBodyBytes(n int64) Option {
 // signal-aware Run and by context-cancellation-triggered RunContext, and for
 // the rollback of a failed or interrupted start. The HTTP drain, the ingress
 // tier and the internal tier share this one absolute budget, spent in order;
-// a component or hook that has not returned by its end is abandoned. Zero (the default) applies a
-// 30s budget. An explicit Shutdown(ctx) call ignores this and honours the
+// a component or hook that has not returned by its end is abandoned, and a
+// request still running is cancelled with [ErrShutdownDeadline], then closed
+// one second later (see [App.Shutdown]). Zero (the default) applies a 30s
+// budget. An explicit Shutdown(ctx) call ignores this and honours the
 // caller's context deadline instead. Can also be set via the
 // server.shutdown_timeout config key.
 func WithShutdownTimeout(d time.Duration) Option {

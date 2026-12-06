@@ -1,6 +1,7 @@
 package credo
 
 import (
+	"context"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -40,6 +41,16 @@ const (
 	// bind — a developer error, reported without client-facing detail and
 	// logged with the reason.
 	CodeInvalidBindTarget = "invalid_bind_target"
+
+	// CodeShuttingDown is the 503 code for a request whose handler returned
+	// the cancellation of its context, caused by [ErrShutdownDeadline], before
+	// its response was committed: the drain deadline passed while it ran.
+	CodeShuttingDown = "shutting_down"
+
+	// CodeClientClosedRequest is the code of the 499 a request answers when
+	// its handler returns the cancellation of its context after the client
+	// went away. No body is written, and the pipeline writes no record.
+	CodeClientClosedRequest = "client_closed_request"
 )
 
 // codeContentTypeRequired is the code for a request that must carry a
@@ -74,6 +85,8 @@ var builtInMessages = map[string]string{
 	codeInvalidPathEncoding:  "Request path contains an invalid percent-encoded value.",
 
 	CodeUnsupportedContentEncoding: "Unsupported Content-Encoding.",
+	CodeShuttingDown:               "The server is shutting down.",
+	CodeClientClosedRequest:        "Client Closed Request",
 
 	// middleware.ContractGuard's rejections; their values are in the details.
 	"content_type_not_accepted":        "Content-Type is not accepted.",
@@ -414,11 +427,64 @@ func (app *App) handleError(err error, ctx *Context) {
 		return
 	}
 
-	info := app.classifyError(err, ctx)
+	info, ended := app.classifyError(err, ctx)
 	info.Err = err
 	ctx.exec.code = info.Code
-	app.logError(err, info.Status, ctx)
+	switch ended {
+	case requestLive:
+		app.logError(err, info.Status, ctx)
+	case requestDrainDeadline:
+		// Reported by the drain's error and by the access record, not as a
+		// handler failure.
+	case requestClientGone:
+		// Nobody reads the response: the status is for the access record and
+		// the observers, and no body is shaped or written.
+		_ = ctx.Response().NoContent(info.Status)
+		return
+	}
 	app.renderError(ctx, info)
+}
+
+// statusClientClosedRequest is the status of a request whose client went
+// away before its response: the convention proxies and load balancers use.
+const statusClientClosedRequest = 499
+
+// requestEnd tells whether a handler's error is the end of the request's own
+// context, which no handler failed at.
+type requestEnd uint8
+
+const (
+	// requestLive: the error is the handler's own.
+	requestLive requestEnd = iota
+	// requestDrainDeadline: the drain deadline cancelled the request's
+	// context (ErrShutdownDeadline) and the handler returned the cancellation.
+	requestDrainDeadline
+	// requestClientGone: the client went away, which cancelled the request's
+	// context, and the handler returned the cancellation.
+	requestClientGone
+)
+
+// requestEndOf tells whether err is the cancellation of the request's own
+// context. Only a context cancelled, not past a deadline, is one: by the drain
+// deadline when its cause is ErrShutdownDeadline, by its client otherwise —
+// net/http cancels it when the connection closes. An error that is a
+// cancellation while the request's context is live is the handler's own (an
+// errgroup that cancels its siblings), and so is a deadline.
+func requestEndOf(err error, c *Context) requestEnd {
+	ctx := c.Context()
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		return requestLive
+	}
+	if errors.Is(context.Cause(ctx), ErrShutdownDeadline) {
+		if errors.Is(err, context.Canceled) || errors.Is(err, ErrShutdownDeadline) {
+			return requestDrainDeadline
+		}
+		return requestLive
+	}
+	if errors.Is(err, context.Canceled) {
+		return requestClientGone
+	}
+	return requestLive
 }
 
 func (app *App) recoverErrorPipelinePanic(err error, ctx *Context) {
@@ -599,26 +665,29 @@ func writeRenderedError(ctx *Context, status int, body any) error {
 //     resolution; invalid stored fields fail closed to a generic 500.
 //     - *fault.Error → status from its kind, its code and details; an
 //     undeclared kind or an invalid code fails closed to a generic 500.
-//  2. validation.Violations or a single *validation.Violation → 422
+//  2. the cancellation of the request's own context (see requestEndOf): by
+//     the drain deadline → 503 Service Unavailable with CodeShuttingDown;
+//     by a client that went away → 499 with CodeClientClosedRequest
+//  3. validation.Violations or a single *validation.Violation → 422
 //     Unprocessable Entity with field violations
-//  3. *BindError → 400 Bad Request with a typed decode-reason violations entry
-//  4. any other fault.Provider → the status for its kind, with the kind as
+//  4. *BindError → 400 Bad Request with a typed decode-reason violations entry
+//  5. any other fault.Provider → the status for its kind, with the kind as
 //     the code
-//  5. Any other error → 500 Internal Server Error (message not leaked)
+//  6. Any other error → 500 Internal Server Error (message not leaked)
 //
 // These are the only status channels: an error that merely has an
 // HTTPStatus() int method is "any other error".
 //
 // Every branch resolves its effective code and message through [codedErrorInfo],
 // so the default pipeline always emits a non-empty machine code.
-func (app *App) classifyError(err error, ctx *Context) *ErrorInfo {
+func (app *App) classifyError(err error, ctx *Context) (*ErrorInfo, requestEnd) {
 	he, fe := statusCarrier(err)
 	if he != nil {
 		// Fail closed on invalid directly constructed values: rebuild a
 		// generic internal-server problem and publish none of the invalid
 		// value's client-facing fields.
 		if !isValidHTTPStatus(he.Status) || (he.Code != "" && !isValidErrorCode(he.Code)) {
-			return app.codedErrorInfo(ctx, http.StatusInternalServerError, "", "")
+			return app.codedErrorInfo(ctx, http.StatusInternalServerError, "", ""), requestLive
 		}
 		var info *ErrorInfo
 		if he.Message != "" {
@@ -627,44 +696,51 @@ func (app *App) classifyError(err error, ctx *Context) *ErrorInfo {
 			info = app.codedErrorInfo(ctx, he.Status, he.Code, he.MessageKey)
 		}
 		info.Details = he.Details
-		return info
+		return info, requestLive
 	}
 
 	if fe != nil {
 		status, known := internalfaultstatus.HTTP(fe.Kind)
 		if !known || !isValidErrorCode(fe.Code) {
-			return app.codedErrorInfo(ctx, http.StatusInternalServerError, "", "")
+			return app.codedErrorInfo(ctx, http.StatusInternalServerError, "", ""), requestLive
 		}
 		info := app.codedErrorInfo(ctx, status, fe.Code, "")
 		info.Details = fe.Details
-		return info
+		return info, requestLive
+	}
+
+	switch ended := requestEndOf(err, ctx); ended {
+	case requestDrainDeadline:
+		return app.codedErrorInfo(ctx, http.StatusServiceUnavailable, CodeShuttingDown, ""), ended
+	case requestClientGone:
+		return app.codedErrorInfo(ctx, statusClientClosedRequest, CodeClientClosedRequest, ""), ended
 	}
 
 	if ve, ok := errors.AsType[validation.Violations](err); ok {
-		return app.validationErrorInfo(ctx, ve)
+		return app.validationErrorInfo(ctx, ve), requestLive
 	}
 	if ve, ok := errors.AsType[*validation.Violation](err); ok {
-		return app.validationErrorInfo(ctx, validation.Violations{*ve})
+		return app.validationErrorInfo(ctx, validation.Violations{*ve}), requestLive
 	}
 
 	if be, ok := errors.AsType[*BindError](err); ok {
 		info := app.codedErrorInfo(ctx, http.StatusBadRequest, CodeBindFailed, "")
 		info.Violations = []validation.Violation{app.bindProblemError(ctx, be)}
-		return info
+		return info, requestLive
 	}
 
 	if provider, ok := fault.ProviderOf(err); ok {
 		kind := provider.FaultKind()
 		status, known := internalfaultstatus.HTTP(kind)
 		if !known {
-			return app.codedErrorInfo(ctx, http.StatusInternalServerError, "", "")
+			return app.codedErrorInfo(ctx, http.StatusInternalServerError, "", ""), requestLive
 		}
 		// The kind is the code, so a duplicate stays distinguishable from a
 		// retryable serialization or deadlock failure under the same 409.
-		return app.codedErrorInfo(ctx, status, string(kind), "")
+		return app.codedErrorInfo(ctx, status, string(kind), ""), requestLive
 	}
 
-	return app.codedErrorInfo(ctx, http.StatusInternalServerError, "", "")
+	return app.codedErrorInfo(ctx, http.StatusInternalServerError, "", ""), requestLive
 }
 
 // validationErrorInfo is the 422 validation_failed classification.

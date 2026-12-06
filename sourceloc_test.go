@@ -150,3 +150,85 @@ func TestDuplicateRoute_PanicNamesBothLocations(t *testing.T) {
 	secondLoc = here(1)
 	app.GET("/dup", func(c *credo.Context) error { return nil })
 }
+
+// panicOf runs f and returns the string it panicked with, failing the test
+// when it did not panic with one.
+func panicOf(t *testing.T, f func()) (msg string) {
+	t.Helper()
+	defer func() {
+		v := recover()
+		s, ok := v.(string)
+		if !ok {
+			t.Fatalf("panic = %#v, want a string", v)
+		}
+		msg = s
+	}()
+	f()
+	return ""
+}
+
+// registerFirst and registerSecond register in two functions of their own, as
+// two modules would.
+func registerFirst(app *credo.App, pattern string) (site string) {
+	site = here(1)
+	app.GET(pattern, func(*credo.Context) error { return nil })
+	return site
+}
+
+func registerSecond(app *credo.App, pattern string, site *string) {
+	*site = here(1)
+	app.GET(pattern, func(*credo.Context) error { return nil })
+}
+
+// TestRouteConflict_PanicNamesBothSites: a route that cannot share its path
+// level with a route registered before it — a second regex matcher, or a
+// parameter that ends at another delimiter — panics naming where each of the
+// two routes was registered.
+func TestRouteConflict_PanicNamesBothSites(t *testing.T) {
+	cases := map[string][2]string{
+		"a second regex matcher":  {"/r/{id:[0-9]+}", "/r/{id:[a-z]+}"},
+		"another delimiter":       {"/d/{name}", "/d/{name}.json"},
+		"another delimiter first": {"/e/{name}.json", "/e/{name}"},
+	}
+	for name, patterns := range cases {
+		t.Run(name, func(t *testing.T) {
+			app := mustNew(t)
+			first := registerFirst(app, patterns[0])
+			var second string
+			msg := panicOf(t, func() { registerSecond(app, patterns[1], &second) })
+			for _, want := range []string{
+				patterns[0] + " registered at " + first,
+				patterns[1] + " registered at " + second,
+			} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("panic = %q\n  missing %q", msg, want)
+				}
+			}
+		})
+	}
+}
+
+// TestDuplicateRouteName_PanicNamesBothSites: a route name given twice panics
+// naming the route that has it and where each of the two names was given.
+func TestDuplicateRouteName_PanicNamesBothSites(t *testing.T) {
+	app := mustNew(t)
+	first := here(1)
+	app.GET("/a", func(*credo.Context) error { return nil }).Name("orders")
+	route := app.GET("/b", func(*credo.Context) error { return nil })
+
+	var second string
+	msg := panicOf(t, func() {
+		second = here(1)
+		route.Name("orders")
+	})
+	for _, want := range []string{
+		`duplicate route name "orders"`,
+		`GET "/a"`,
+		"first named at " + first,
+		"now named at " + second,
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("panic = %q\n  missing %q", msg, want)
+		}
+	}
+}

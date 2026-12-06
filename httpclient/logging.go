@@ -10,7 +10,8 @@ import (
 // NewLoggingTransport wraps base with structured outbound logging: one slog
 // line per attempt with method, URL (query string and userinfo stripped —
 // they routinely carry secrets), status or transport error, duration, the
-// attempt number when the retry transport is active, and the trace ID when
+// attempt number when the retry transport is active (and, on a retry, the
+// wait that preceded it), and the trace ID when
 // the request context carries one (see [SetTraceContext]).
 //
 // Levels follow Credo's access-log convention: Error for transport errors
@@ -39,7 +40,7 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	resp, err := t.base.RoundTrip(req)
 	duration := time.Since(start)
 
-	attrs := make([]slog.Attr, 0, 7)
+	attrs := make([]slog.Attr, 0, 8)
 	attrs = append(attrs,
 		slog.String("method", req.Method),
 		slog.String("url", redactURL(req.URL)),
@@ -58,8 +59,11 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		}
 	}
 	attrs = append(attrs, slog.Duration("duration", duration))
-	if n, ok := attemptFromContext(req.Context()); ok {
-		attrs = append(attrs, slog.Int("attempt", n))
+	if a, ok := attemptFromContext(req.Context()); ok {
+		attrs = append(attrs, slog.Int("attempt", a.n))
+		if a.n > 1 {
+			attrs = append(attrs, slog.Duration("wait", a.wait))
+		}
 	}
 	if tc, ok := GetTraceContext(req.Context()); ok {
 		if id := tc.traceID(); id != "" {

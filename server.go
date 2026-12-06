@@ -158,6 +158,15 @@ func (app *App) ServeContext(ctx context.Context, l net.Listener) error {
 // reload's and a *LifecycleError, joined, when a step fails or remains
 // incomplete.
 //
+// A request that a managed server (Run, RunContext, ServeContext) is still
+// serving at the deadline is ended rather than abandoned: its context is
+// cancelled with the cause [ErrShutdownDeadline], so its handler can roll back
+// and return — an uncommitted response then answers 503 with the code
+// [CodeShuttingDown] — and its connection is closed one second later if the
+// handler has not returned. The HTTP drain's error then matches
+// ErrShutdownDeadline and counts the requests it cancelled; such a drain
+// returns up to that second after its deadline.
+//
 // Shutdown is also accepted on an App that was never run: bootstrap teardown
 // closes route and DI registration, runs the same drain with no managed
 // server, and tears down every singleton that exists — including values

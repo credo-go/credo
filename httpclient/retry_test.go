@@ -418,3 +418,158 @@ func TestRetry_PartialConfigFillsDefaults(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// retryAfterServer answers the first request with status and the given
+// Retry-After value, and every later one with 200.
+func retryAfterServer(t *testing.T, status int, retryAfter string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	hits := new(atomic.Int32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			w.Header().Set("Retry-After", retryAfter)
+			w.WriteHeader(status)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, hits
+}
+
+// TestRetry_RetryAfter: a retried 503 (or a 429 a custom RetryIf retries)
+// that carries Retry-After waits as long as it asks when that fits within
+// MaxDelay, in either of its forms.
+func TestRetry_RetryAfter(t *testing.T) {
+	retry429 := func(_ *http.Request, resp *http.Response, err error) bool {
+		return err == nil && resp.StatusCode == http.StatusTooManyRequests
+	}
+	cases := []struct {
+		name       string
+		status     int
+		retryAfter func() string
+		retryIf    func(*http.Request, *http.Response, error) bool
+		atLeast    time.Duration
+	}{
+		{"seconds", http.StatusServiceUnavailable, func() string { return "1" }, nil, 900 * time.Millisecond},
+		{"an HTTP date", http.StatusServiceUnavailable, func() string {
+			// The date has a resolution of one second, so the wait is
+			// between one and two seconds.
+			return time.Now().Add(2 * time.Second).UTC().Format(http.TimeFormat)
+		}, nil, 900 * time.Millisecond},
+		{"a 429 a custom RetryIf retries", http.StatusTooManyRequests, func() string { return "1" }, retry429, 900 * time.Millisecond},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv, hits := retryAfterServer(t, tc.status, tc.retryAfter())
+			cfg := RetryConfig{MaxAttempts: 3, MinDelay: time.Millisecond, MaxDelay: 3 * time.Second, RetryIf: tc.retryIf}
+			client := &http.Client{Transport: NewRetryTransport(nil, cfg)}
+
+			start := time.Now()
+			resp, err := client.Get(srv.URL)
+			if err != nil {
+				t.Fatalf("Get() error = %v", err)
+			}
+			resp.Body.Close()
+			if took := time.Since(start); took < tc.atLeast {
+				t.Errorf("the retry came after %v, want at least %v as Retry-After asks", took, tc.atLeast)
+			}
+			if resp.StatusCode != http.StatusOK || hits.Load() != 2 {
+				t.Errorf("status = %d after %d hits, want 200 after 2", resp.StatusCode, hits.Load())
+			}
+		})
+	}
+}
+
+// TestRetry_RetryAfterBeyondTheBound: a Retry-After longer than MaxDelay, or
+// one that ends after the request's deadline, is not waited for — the 503 is
+// returned at once as the last response, its body readable.
+func TestRetry_RetryAfterBeyondTheBound(t *testing.T) {
+	cases := []struct {
+		name     string
+		retryAf  string
+		deadline time.Duration
+	}{
+		{"longer than MaxDelay", "10", 0},
+		{"after the request's deadline", "1", 300 * time.Millisecond},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, hits := retryAfterServer(t, http.StatusServiceUnavailable, tc.retryAf)
+			cfg := RetryConfig{MaxAttempts: 3, MinDelay: time.Millisecond, MaxDelay: 2 * time.Second}
+			client := &http.Client{Transport: NewRetryTransport(nil, cfg)}
+			ctx := t.Context()
+			if tc.deadline > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.deadline)
+				defer cancel()
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			start := time.Now()
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("Do() error = %v, want the 503 as the last response", err)
+			}
+			defer resp.Body.Close()
+			if took := time.Since(start); took > 200*time.Millisecond {
+				t.Errorf("Do() took %v, want the 503 returned without waiting", took)
+			}
+			if resp.StatusCode != http.StatusServiceUnavailable || hits.Load() != 1 {
+				t.Errorf("status = %d after %d hits, want 503 after 1", resp.StatusCode, hits.Load())
+			}
+			if _, err := io.ReadAll(resp.Body); err != nil {
+				t.Errorf("ReadAll(body) error = %v, want the last response readable", err)
+			}
+		})
+	}
+}
+
+// TestRetry_429NotRetriedByDefault: DefaultRetryIf leaves a 429 alone, a
+// Retry-After on it included.
+func TestRetry_429NotRetriedByDefault(t *testing.T) {
+	srv, hits := retryAfterServer(t, http.StatusTooManyRequests, "1")
+	client := &http.Client{Transport: NewRetryTransport(nil, fastRetry(3))}
+
+	resp, err := client.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests || hits.Load() != 1 {
+		t.Errorf("status = %d after %d hits, want 429 after 1", resp.StatusCode, hits.Load())
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		value string
+		want  time.Duration
+		ok    bool
+	}{
+		{"", 0, false},
+		{"0", 0, true},
+		{"5", 5 * time.Second, true},
+		{" 5 ", 5 * time.Second, true},
+		{"-1", 0, false},
+		{"1.5", 0, false},
+		{"soon", 0, false},
+		{"99999999999999999999", 0, false},
+		{now.Add(3 * time.Second).Format(http.TimeFormat), 3 * time.Second, true},
+		{now.Add(-time.Minute).Format(http.TimeFormat), 0, true},
+	}
+	for _, tc := range cases {
+		h := http.Header{}
+		if tc.value != "" {
+			h.Set("Retry-After", tc.value)
+		}
+		got, ok := parseRetryAfter(h, now)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("parseRetryAfter(%q) = %v, %v; want %v, %v", tc.value, got, ok, tc.want, tc.ok)
+		}
+	}
+}

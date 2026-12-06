@@ -564,10 +564,18 @@ func (app *App) deregisterName(name string) {
 	delete(app.namedRoutes, name)
 }
 
-// registerName registers a named route. Panics on duplicate names.
+// registerName registers a named route. Panics on duplicate names, naming
+// the route that has the name and where each of the two names was given.
 func (app *App) registerName(name string, route *Route) {
 	if existing, exists := app.namedRoutes[name]; exists && existing != route {
-		panic(fmt.Sprintf("credo: duplicate route name %q", name))
+		msg := fmt.Sprintf("credo: duplicate route name %q: %s %q already has it", name, existing.method, existing.pattern)
+		if loc := existing.nameLoc.String(); loc != "" {
+			msg += "\n  first named at " + loc
+		}
+		if loc := callerLocation().String(); loc != "" {
+			msg += "\n  now named at " + loc
+		}
+		panic(msg)
 	}
 	app.namedRoutes[name] = route
 }
