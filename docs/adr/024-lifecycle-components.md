@@ -180,6 +180,7 @@ The log attribute `component` names the application part a framework record come
 - **Telling a `Manage` constructor whose result type is bound to drop the `Manage` call, as the one remedy.** A bound component whose type shows `Shutdown` alone is built when something resolves it, not by the start walk, so where nothing resolves the type the remedy would stop the value from being built. **Having the start walk build every bound component**, so that the one remedy holds: it changes when the values of every application are built, for the sake of one message. **Leaving a `Manage` constructor unchecked**: the second value stays silent until an effect is seen twice.
 - **Skipping a capability the binding's type hides.** A component that ran unstarted, or a readiness entry that was never asked, was found only once the defect had shipped; the refusal names the binding and the remedy at the call or at the start. **A warning in its place** is read once the defect has shipped as well.
 - **Calling a `Start` found on the built value.** It would make the plan depend on a value, while the start walk, the tiers and the `Finalize` checks are planned from types before anything is built.
+- **Background work a request starts, detached from it and awaited at shutdown.** It would be a second kind of work with a lifetime of its own beside the components, outside their order and their deadline; work that outlives its request belongs to a component with `Start` and `Shutdown`, a worker or, once it lands, the outbox.
 
 ## Consequences
 
