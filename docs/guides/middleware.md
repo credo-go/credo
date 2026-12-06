@@ -616,14 +616,14 @@ app, err := credo.New(credo.WithTrustedProxies("10.0.0.0/8"))
 
 ### Timeout
 
-Sets a deadline on the request's context for the rest of the chain, through `c.Within`: the handler observes it through `c.Context()`, and a value set inside — the user, for one — stays the request's value after the timeout scope returns. If the handler does not complete in time, `context.DeadlineExceeded` is returned and converted to a 503 response.
+Sets a deadline on the request's context for the rest of the chain, through `c.Within`: the handler observes it through `c.Context()`, and a value set inside — the user, for one — stays the request's value after the timeout scope returns. If the handler does not complete in time, `context.DeadlineExceeded` is returned and converted to a 503 response. Only the middleware's own deadline does that: an error the handler returns before it expires — a database timeout (504), a shorter deadline the handler set itself — keeps its own status, and so does an error that is not a deadline error, such as a 403 returned as the deadline fires.
 
 ```go
 api := app.Group("/api")
 api.Middleware(middleware.Timeout(middleware.TimeoutConfig{Timeout: 5 * time.Second}))
 ```
 
-Custom error handling:
+Custom error handling — the handler is called only once this middleware's deadline expired, with the error the chain returned:
 
 ```go
 api.Middleware(middleware.Timeout(middleware.TimeoutConfig{
