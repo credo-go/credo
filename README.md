@@ -38,6 +38,7 @@ Credo is **Beta** overall. Shipped packages are usable for real development; the
 | Background workers + cron (`app.Workers()`) | Beta |
 | Data access — contracts (`store`) | Beta |
 | Data access — Bun SQL wrapper + migrations (`store/sqldb`) | Beta |
+| Data access — a test database that never commits (`store/sqldb/sqldbtest`) | Beta |
 | Pagination | Beta |
 | Outbound HTTP client (`httpclient`) | Beta |
 | Server WebSocket adapter (`websocket`) | Beta |

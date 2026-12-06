@@ -89,7 +89,17 @@ func runInTx(ctx context.Context, db *DB, opts *sql.TxOptions, fn func(ctx conte
 		}
 	}()
 
-	err := runTx(ctx, db, opts, fn, state)
+	err := func() error {
+		if outermost && db.pinned != nil {
+			// A test database: the application's transaction is a savepoint
+			// of the test's, which cannot take transaction options, and its
+			// transactions take turns on the one connection.
+			opts = nil
+			db.pinnedTx.Lock()
+			defer db.pinnedTx.Unlock()
+		}
+		return runTx(ctx, db, opts, fn, state)
+	}()
 	if err != nil {
 		return err
 	}
@@ -105,6 +115,9 @@ func runInTx(ctx context.Context, db *DB, opts *sql.TxOptions, fn func(ctx conte
 // ctx, with the given shared state.
 func runTx(ctx context.Context, db *DB, opts *sql.TxOptions, fn func(ctx context.Context) error, state *transactionState) error {
 	ambientTx, nested := db.txScope.GetTx(ctx)
+	if !nested && db.pinned != nil {
+		ambientTx, nested = db.pinned, true
+	}
 	if nested && state.rollbackOnly.Load() {
 		return ErrTxRollbackOnly
 	}

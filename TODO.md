@@ -557,7 +557,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [x] `LogBuffer` — injectable slog capture: `Handler()`, `Entries()`, `Reset()`, `AssertHas(tb, LogEntry)` (string levels, subset attribute matching, JSON-normalized numbers)
 - [x] Tests + testable examples (`app_test.go`, `internal_test.go`, `example_test.go`; 95.5% coverage)
 - [ ] `NewTraceExporter` — trace span capture and assertion (depends on Phase 3.5)
-- [ ] **A test database** (design question): a pool of one connection inside a transaction that never commits, so requests served in the test's process see the test's rows and nothing outlives the test.
+- [x] **A test database**: `sqldbtest.Begin(t, db)` — one connection inside a transaction rolled back at the test's end; the application's transactions become savepoints, so requests served in the test's process see the test's rows and nothing outlives the test
 
 ---
 

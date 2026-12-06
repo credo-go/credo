@@ -80,7 +80,7 @@ Progress is tracked by the boxes below.
   - **Tests:** runs after commit; dropped on rollback and on a savepoint's rollback; order; outside a transaction runs at once; a failing hook is logged and `InTx` returns nil.
   - **Docs:** ADR-015, the data-access spec; CHANGELOG under Added.
 
-- [ ] **B3. A test database that never commits.**
+- [x] **B3. A test database that never commits.**
   - **Problem:** a test that serves requests through the App against a real database has no way to undo what they wrote (`TODO.md`, design question).
   - **Fix:** a package `store/sqldb/sqldbtest` with `Begin(tb, db) *sqldb.DB`: a database whose pool is one connection inside a transaction rolled back at the test's cleanup. The application's `InTx` calls become savepoints, and B2's hooks run when the application's outermost savepoint is released, as they would after its commit.
   - **Decided:** *rollback at cleanup, savepoints inside.* Rejected: truncating tables after each test, which is slower and breaks tests that run in parallel.

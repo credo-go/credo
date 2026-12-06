@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -37,6 +38,13 @@ type DB struct {
 	// runLogger is the logger Start settled on, kept for what runs later
 	// outside a call of the App: the work run after a commit.
 	runLogger atomic.Pointer[slog.Logger]
+
+	// pinned is the transaction every piece of work of a test database runs
+	// in (sqldbtest.Begin), nil for a database of its own. pinnedTx
+	// serializes its outermost application transactions, which are
+	// savepoints of that one transaction.
+	pinned   bun.IDB
+	pinnedTx *sync.Mutex
 
 	// migrations is the set registered via RegisterMigrations; nil until then.
 	migrations   *migrate.Migrations
@@ -275,7 +283,14 @@ func (db *DB) Ping(ctx context.Context) error {
 // even when ctx is already canceled or past its deadline — because leaving it
 // open leaks connections; sql.DB.Close is a fast local operation that takes no
 // context. ctx is accepted only to satisfy the credo.Component interface.
+//
+// The database of a test (sqldbtest.Begin) shares its pool with the database
+// it was begun from, so its Shutdown leaves the pool open; the test's cleanup
+// rolls its transaction back.
 func (db *DB) Shutdown(_ context.Context) error {
+	if db.pinned != nil {
+		return nil
+	}
 	return db.db.Close()
 }
 

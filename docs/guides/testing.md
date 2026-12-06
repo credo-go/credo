@@ -406,6 +406,40 @@ func TestInvoiceStore_InTheApp(t *testing.T) {
 
 A handler test over the real repository binds the database this way in `WithWiring`, beside `WithModules`, where `newInvoicesApp` overrides the repository, and calls `testutil.Start` before its first request; the [dependency-injection guide](dependency-injection.md#testing) shows it, and the order in which a test server and the App stop. A database the tests of a package share is bound with `credo.Borrowed()` ([data-access guide](data-access.md#single-database-quick-start)): the App still reports it, so `testutil.Start` still comes first, and it leaves the database open.
 
+### A Test Database That Never Commits
+
+A suite that runs against a database server opens it once, migrates it once, and shares it between its tests; what one test writes must not reach the next. `sqldbtest.Begin(t, db)` begins a transaction on the database and returns a database whose work runs inside it, rolled back when the test ends. Bound in the App, it is the database the handlers use, so a request served in the test sees the rows the test wrote, and the test sees the request's:
+
+```go
+func TestInvoiceStore_InTheTestTransaction(t *testing.T) {
+    db := sqldbtest.Begin(t, testDatabase(t)) // a suite passes the database its tests share
+    repo := NewInvoiceStore(db)
+    app := testutil.NewApp(t, testutil.WithWiring(func(app *credo.App) {
+        app.ProvideValue(db) // the App's database is the test's transaction
+    }))
+    app.POST("/invoices", func(c *credo.Context) error {
+        return db.InTx(c.Context(), func(ctx context.Context) error {
+            return repo.Add(ctx, &Invoice{TenantID: "acme", Customer: "Initech", Amount: 1200})
+        })
+    })
+    testutil.Start(t, app)
+
+    rec := httptest.NewRecorder()
+    app.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/invoices", nil))
+    if rec.Code != http.StatusOK {
+        t.Fatalf("POST /invoices = %d %s", rec.Code, rec.Body)
+    }
+    if n, err := db.Select((*Invoice)(nil)).Count(t.Context()); err != nil || n != 1 {
+        t.Fatalf("invoices = %d (%v), want the request's one", n, err)
+    }
+}
+```
+
+- The application's `InTx`, `InTxWith` and `InTxRetry` calls become savepoints of the test's transaction. The outermost of them stands for the commit: its release runs the work registered with `db.AfterCommit`, as a commit would, and its rollback drops it. Isolation and read-only options are not applied, since a savepoint cannot take them.
+- The database works on one connection. Two application transactions take turns, so code that opens a transaction while another goroutine holds one, and waits for that one, blocks.
+- Work done through `db.Client()`, and `db.Migrate`, runs on the shared pool, outside the test's transaction: migrate before `Begin`.
+- Its `Shutdown` leaves the shared pool open, so the App may own the returned database; the shared one is closed by whoever opened it. Tests begun from one database see none of each other's uncommitted rows, so they may run in parallel where the database isolates transactions (PostgreSQL, MySQL, SQLite in WAL mode).
+
 ---
 
 ## Message Keys
