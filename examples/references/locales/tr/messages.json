@@ -14,6 +14,7 @@
   "in": "izin verilen değerlerden biri olmalıdır",
   "not_nil": "zorunludur",
   "not_empty": "boş olmamalıdır",
+  "count": "{{.min}} ile {{.max}} arasında öğe içermelidir",
   "date_before": "{{.threshold}} tarihinden önce olmalıdır",
   "date_after": "{{.threshold}} tarihinden sonra olmalıdır",
   "bad_request": "Geçersiz istek",

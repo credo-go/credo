@@ -44,6 +44,10 @@ The nested `error` object always has `code` and `message`, and carries `details`
 
 `success` is always present and false on the default error body. It is an error discriminator, not a promise that normal successes gain `success:true`. `Response.JSON` remains a raw payload API. Applications wanting a symmetric success envelope install `SuccessRenderer` and use `Context.Render`.
 
+`Render` exists so that a handler does not know whether an envelope is installed, so without a renderer it writes the data and drops the options. A dropped `RenderMeta` is data the handler meant to send — a paginated response loses its totals — and the drop is reported: one Warn record per route, naming the route and both remedies, a renderer or `Response.JSON`. The record is not tied to debug mode, since the loss is on every response of the route, in a test as in production. `RenderMessageKey` is not reported: it is a decoration whose loss changes no data.
+
+Rejected: a 500 for a `RenderMeta` without a renderer. A handler written against `Render` would fail in every application without an envelope. The refusals a 500 is compared with — `ContractGuard` without a route, a scope contract without a `ScopeChecker` — are controls whose silent absence is unsafe; here a response is incomplete and says so in the log.
+
 Validation uses top-level code `validation_failed`; bind/decode uses `bind_failed`. A bind entry in `violations[]` keeps its exact reason (`syntax`, `type_mismatch`, and so on). This deliberately separates the broad error class from the actionable per-violation cause.
 
 The array is named `violations` because its entries are rule violations of two kinds: field-scoped validation failures and document-scoped bind (body-contract) failures whose `field` may be empty (a JSON syntax error concerns the whole body). The name is honest for both (compare Google AIP-193 `field_violations`), and the Go type that carries an entry has it too: `validation.Violation`, in `ErrorInfo.Violations` ([ADR-011](011-validation-strategy.md#error-format)).

@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +128,55 @@ func TestContext_QueryParam(t *testing.T) {
 
 	if w.Body.String() != "q=hello page=2" {
 		t.Errorf("body = %q, want 'q=hello page=2'", w.Body.String())
+	}
+}
+
+func TestContext_QueryValues(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+		param string
+		want  []string
+	}{
+		{name: "repeated, in order", query: "tag=b&tag=a&tag=b", param: "tag", want: []string{"b", "a", "b"}},
+		{name: "single", query: "tag=a", param: "tag", want: []string{"a"}},
+		{name: "absent", query: "other=1", param: "tag", want: nil},
+		{name: "no query", query: "", param: "tag", want: nil},
+		{name: "empty value", query: "tag=", param: "tag", want: []string{""}},
+		{name: "empty among values", query: "tag=a&tag=&tag=c", param: "tag", want: []string{"a", "", "c"}},
+		{name: "decoded", query: "tag=a%20b&tag=c%2Bd", param: "tag", want: []string{"a b", "c+d"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := mustNew(t)
+			var got []string
+			var first string
+			app.GET("/search", func(ctx *credo.Context) error {
+				got = ctx.Request().QueryValues(tt.param)
+				first = ctx.Request().QueryParam(tt.param)
+				return ctx.Response().NoContent(http.StatusNoContent)
+			})
+
+			target := "/search"
+			if tt.query != "" {
+				target += "?" + tt.query
+			}
+			app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", target, nil))
+
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("QueryValues(%q) = %q, want %q", tt.param, got, tt.want)
+			}
+			if (got == nil) != (tt.want == nil) {
+				t.Errorf("QueryValues(%q) nil = %v, want nil = %v", tt.param, got == nil, tt.want == nil)
+			}
+			wantFirst := ""
+			if len(tt.want) > 0 {
+				wantFirst = tt.want[0]
+			}
+			if first != wantFirst {
+				t.Errorf("QueryParam(%q) = %q, want the first of QueryValues, %q", tt.param, first, wantFirst)
+			}
+		})
 	}
 }
 

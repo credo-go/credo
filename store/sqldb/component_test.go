@@ -20,6 +20,7 @@ import (
 	"github.com/uptrace/bun/dialect/sqlitedialect"
 
 	"github.com/credo-go/credo"
+	"github.com/credo-go/credo/store"
 	"github.com/credo-go/credo/store/sqldb"
 )
 
@@ -547,6 +548,91 @@ func TestComponent_DownDatabaseInReady(t *testing.T) {
 	}
 	if err := db.Ready(t.Context()); !errors.Is(err, errRefused) {
 		t.Errorf("Ready() = %v, want it to wrap the ping's cause", err)
+	}
+}
+
+// TestComponent_ReadyAgreesWithHealth: on every path by which Health reports
+// a status other than up, Ready's error names that status and wraps that
+// cause; when Health is up, Ready is nil. Ready pings once and reads nothing
+// else.
+func TestComponent_ReadyAgreesWithHealth(t *testing.T) {
+	tests := []struct {
+		name string
+		// fail puts the database into the failing state and returns the
+		// context the two calls take.
+		fail func(t *testing.T, g *gateConnector, db *sqldb.DB) context.Context
+		want error
+	}{
+		{
+			name: "connection refused",
+			fail: func(t *testing.T, g *gateConnector, db *sqldb.DB) context.Context {
+				g.mode.Store(gateRefuse)
+				db.Client().DB.SetMaxIdleConns(0) // the pooled connection goes; the next ping dials
+				return t.Context()
+			},
+			want: errRefused,
+		},
+		{
+			name: "closed database",
+			fail: func(t *testing.T, _ *gateConnector, db *sqldb.DB) context.Context {
+				if err := db.Shutdown(t.Context()); err != nil {
+					t.Fatalf("Shutdown() = %v", err)
+				}
+				return t.Context()
+			},
+		},
+		{
+			name: "deadline while dialing",
+			fail: func(t *testing.T, g *gateConnector, db *sqldb.DB) context.Context {
+				g.mode.Store(gateHang)
+				db.Client().DB.SetMaxIdleConns(0)
+				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+				t.Cleanup(cancel)
+				return ctx
+			},
+			want: context.DeadlineExceeded,
+		},
+		{
+			name: "canceled context",
+			fail: func(t *testing.T, _ *gateConnector, _ *sqldb.DB) context.Context {
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				return ctx
+			},
+			want: context.Canceled,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := newGateConnector(t, gateAccept)
+			db := openGateDB(t, g, sqldb.Config{MaxOpen: 2})
+			if err := db.Ready(t.Context()); err != nil {
+				t.Fatalf("Ready() on a database that answers = %v, want nil", err)
+			}
+			if h := db.Health(t.Context()); h.Status != store.StatusUp {
+				t.Fatalf("Health() on a database that answers = %v, want up", h.Status)
+			}
+
+			ctx := tt.fail(t, g, db)
+			h := db.Health(ctx)
+			if h.Status != store.StatusDown || h.Cause == nil {
+				t.Fatalf("Health() = %v with cause %v, want down with a cause", h.Status, h.Cause)
+			}
+			pings := g.pings.Load()
+			err := db.Ready(ctx)
+			if err == nil {
+				t.Fatal("Ready() = nil, want an error where Health is down")
+			}
+			if want := fmt.Sprintf("sqldb: database is %s: %s", h.Status, h.Cause); err.Error() != want {
+				t.Errorf("Ready() = %q, want %q", err, want)
+			}
+			if tt.want != nil && !errors.Is(err, tt.want) {
+				t.Errorf("Ready() = %v, want it to wrap %v", err, tt.want)
+			}
+			if got := g.pings.Load() - pings; got > 1 {
+				t.Errorf("Ready() sent %d pings, want at most one", got)
+			}
+		})
 	}
 }
 

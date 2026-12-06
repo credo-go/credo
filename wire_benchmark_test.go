@@ -311,6 +311,21 @@ func BenchmarkWireSuccess(b *testing.B) {
 			runWireBenchmark(b, app, http.MethodGet, "/bench")
 		})
 
+		// Render with options and no renderer installed: the options are
+		// dropped, and a dropped RenderMeta is reported once per route.
+		b.Run(mode+"/RenderOptionsNoRenderer", func(b *testing.B) {
+			app := newWireBenchmarkApp(b, coreOnly)
+			app.GET("/bench", func(ctx *Context) error {
+				return ctx.Render(
+					http.StatusOK,
+					wireBenchmarkPayload{Message: "hello", Count: 42},
+					RenderMessageKey("created"),
+					RenderMeta(map[string]any{"page": 1}),
+				)
+			})
+			runWireBenchmark(b, app, http.MethodGet, "/bench")
+		})
+
 		b.Run(mode+"/Text", func(b *testing.B) {
 			app := newWireBenchmarkApp(b, coreOnly)
 			app.GET("/bench", func(ctx *Context) error {

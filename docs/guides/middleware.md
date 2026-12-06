@@ -112,6 +112,14 @@ A middleware that acts before the match, or on a request no route matches, stays
 | `CSRF` | either | needs no route |
 | `auth.Middleware`, `ContractGuard` | routed, Group or Route | read the route and its meta |
 
+CORS on the wrong tier fails quietly: `app.Middleware(middleware.CORS())` adds the headers to a matched `GET`, a preflight gets the router's 405 without them, and the browser says only that the preflight failed. In debug mode (`credo.WithDebug()` or `server.debug`) the first preflight the router refuses with its own 404 or 405 is logged at Warn with its path, naming the remedy:
+
+```text
+credo: the router refused a CORS preflight that no middleware answered. The routed tier (app.Middleware, a group's or a route's middleware) does not run for the router's own 404 and 405, so CORS registered there never sees a preflight no route serves. Register it before routing: app.PreRouting(middleware.CORS(...))
+```
+
+The record is written once per App. An application that refuses cross-origin requests on purpose sees it in debug mode too, the first time a client sends a preflight, and may ignore it.
+
 ### Group Middleware
 
 Group middleware runs only on routes within that group. Apply it after creating the group:

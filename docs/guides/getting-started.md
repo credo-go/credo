@@ -14,6 +14,8 @@ go get github.com/credo-go/credo@latest
 
 Requires Go 1.27 or later.
 
+If a coding agent writes code in your application, give it the template in the [Coding Agents guide](coding-agents.md): it sends the agent to the documents of the Credo version you build against.
+
 ---
 
 ## Hello, Credo
@@ -56,7 +58,7 @@ func main() {
 Before going further, a few definitions:
 
 - **Handler**: `func(*credo.Context) error` — every handler returns an error. Returning `nil` means success; returning an error triggers the centralized error handler.
-- **Context**: request-scoped struct with `Request()` and `Response()` accessors. Pooled for zero allocation.
+- **Context**: request-scoped struct with `Request()` and `Response()` accessors. One allocation per request, not pooled.
 - **Middleware**: `func(credo.Handler) credo.Handler` — wraps handlers.
 - **Route**: returned by `app.GET(...)` etc. Fluent API for naming, metadata, and per-route middleware.
 
@@ -381,7 +383,7 @@ return credo.ErrForbidden       // 403
 return credo.ErrBadRequest      // 400
 ```
 
-Every default error response carries `success:false` at the top level and a nested `error` object with a stable machine-readable `code` and a resolved `message`. Attach an exact i18n key or literal text with `WithMessageKey`, configure a scope-aware resolver, or let the bare code fall back to built-in/HTTP status text. `WithDetails` adds structured client-safe data. RFC 9457 is available as an opt-in renderer; see the [error-handling guide](error-handling.md).
+Every default error response carries `success:false` at the top level and a nested `error` object with a stable machine-readable `code` and a resolved `message`. Attach an exact i18n key with `WithMessageKey` or literal text with `WithMessage`, configure a scope-aware resolver, or let the bare code fall back to built-in/HTTP status text. `WithDetails` adds structured client-safe data. RFC 9457 is available as an opt-in renderer; see the [error-handling guide](error-handling.md).
 
 Internal errors (5xx) are logged but never leaked to the client.
 
@@ -776,5 +778,7 @@ func main() {
 - [Worker Guide](worker.md) — continuous workers, schedules, shutdown, status snapshots
 - [Localization Guide](localization.md) — locale detection, translation
 - [Middleware Guide](middleware.md) — middleware tiers, framework features, custom middleware
+- [Testing Guide](testing.md) — handlers through the App, the requests an endpoint's tests cover, configuration, logs, time, a database
+- [Coding Agents](coding-agents.md) — instructions that send a coding agent to the documents of the version you build against
 - [Validation Spec](../specs/validation.md) — rule catalog, custom rules
 - [Router Spec](../specs/router.md) — regex constraints, named routes, URL generation
