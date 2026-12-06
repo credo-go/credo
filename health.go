@@ -125,16 +125,19 @@ func (app *App) UseHealth(cfgs ...HealthConfig) {
 	// meta is always set (not only when false) so an explicit true overrides a
 	// silenced parent group — GetMeta reads the route before its parents.
 	// SetMeta propagates to the auto-generated HEAD twin, so HEAD probes follow
-	// the same rule as GET.
+	// the same rule as GET. The probe body is the shape a load balancer reads,
+	// never an envelope, so both routes are raw responses (MetaRawResponse).
 	if !cfg.DisableLiveness {
 		registerGET(cfg.LivenessPath, app.livenessHandler).
 			Name("credo.health").
-			SetMeta(MetaAccessLog, cfg.LogRequests)
+			SetMeta(MetaAccessLog, cfg.LogRequests).
+			SetMeta(MetaRawResponse, true)
 	}
 	if !cfg.DisableReadiness {
 		registerGET(cfg.ReadinessPath, app.readinessHandler).
 			Name("credo.ready").
-			SetMeta(MetaAccessLog, cfg.LogRequests)
+			SetMeta(MetaAccessLog, cfg.LogRequests).
+			SetMeta(MetaRawResponse, true)
 	}
 	app.healthProbes = !cfg.DisableLiveness || !cfg.DisableReadiness
 }

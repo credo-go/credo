@@ -46,14 +46,39 @@ func (p *constructorProvider) build(c *Container, stack []reflect.Type, name str
 		params[i] = param
 	}
 
-	results := p.constructor.Call(params)
+	// A variadic constructor's last parameter is resolved as its collection,
+	// []I, and passed as the variadic slice, as the worker forms pass it.
+	var results []reflect.Value
+	if p.constructor.Type().IsVariadic() {
+		results = p.constructor.CallSlice(params)
+	} else {
+		results = p.constructor.Call(params)
+	}
 	instance := results[0].Interface()
 	if p.returnsError {
 		if errVal := results[1].Interface(); errVal != nil {
 			return nil, fmt.Errorf("di: constructing %s: %w", p.resultType, errVal.(error))
 		}
 	}
+	if unusableNil(instance) {
+		return nil, fmt.Errorf("di: constructing %s: the constructor returned a nil %s; return a value, or an error",
+			p.resultType, p.resultType)
+	}
 	return instance, nil
+}
+
+// unusableNil reports whether v is nil, or a nil pointer, func or chan: a
+// value no consumer can use, which a binding refuses. A nil slice or map is
+// an empty value that reads as one, and is accepted.
+func unusableNil(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch rv := reflect.ValueOf(v); rv.Kind() {
+	case reflect.Pointer, reflect.Func, reflect.Chan, reflect.UnsafePointer:
+		return rv.IsNil()
+	}
+	return false
 }
 
 // valueProvider returns a pre-built value (ProvideValue). It has no

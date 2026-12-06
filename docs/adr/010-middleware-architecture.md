@@ -100,6 +100,8 @@ Why not middleware: these features need to see the final response, the original 
 
 Timeout, CORS, CSRF, Secure, Rewrite, ContractGuard and rate limiting (`ratelimit.Middleware`) are user middleware because their route/group scope and their order relative to application policy are useful.
 
+`Timeout`'s `ErrorHandler` is the middleware's response to its own deadline, as `auth.Config.ErrorHandler` answers a failed authentication and nothing else: each `Timeout` call derives its context with a cause of its own, and the handler is called only when the context's cause is that one ([middleware spec](../specs/middleware.md)). Rejected: checking `ctx.Err()` alone, which cannot tell this deadline from a parent's, such as an outer `Timeout`; wrapping the error in an exported sentinel for the handler to test, which every custom handler would have to remember.
+
 `ContractGuard` stays among them. Rejected: deleting it and leaving each contract to a check inside its handler. Its contracts are declared on the route as meta, where route introspection (`app.Routes()`) and the routed tier read them; a check inside a handler is visible to neither.
 
 The key that restricts a request's media type is `MetaContentType`, named for the header it checks. `Accept` is the header that negotiates the response's media type, so a key of that name would say the opposite of what the contract does. Rejected: `MetaConsumes`, OpenAPI's word, which names no header.

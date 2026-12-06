@@ -31,3 +31,24 @@ func BenchmarkSecure(b *testing.B) {
 		app.ServeHTTP(w, r)
 	}
 }
+
+// BenchmarkCSRF_RequestID measures a same-origin POST through CSRF with the
+// request ID on, which sets a request value before the check.
+func BenchmarkCSRF_RequestID(b *testing.B) {
+	app := mustNewBench(b)
+	app.UseRequestID()
+	app.Middleware(middleware.CSRF())
+	app.POST("/", func(ctx *credo.Context) error {
+		return ctx.Response().NoContent(http.StatusNoContent)
+	})
+
+	w := newNoopResponseWriter()
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+
+	b.ReportAllocs()
+	for b.Loop() {
+		clear(w.h)
+		app.ServeHTTP(w, r)
+	}
+}

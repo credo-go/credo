@@ -31,12 +31,16 @@ The DI container lives in `internal/di` and is exposed as typed methods on `*App
 
 **`Finalize` drops what an override leaves unreached.** The type an overridden alias pointed at stays registered until `Finalize`, which drops it before validating the graph when no other alias, collection entry or constructor parameter — of a binding, a worker or a constructor handed to `app.Manage` — reaches it. A dropped type is never built or started, and `Resolve` of it reports the override that dropped it. A test that overrides an interface with a fake therefore does not build or start the real implementation behind it.
 
+**A binding holds a value its consumers can use.** `ProvideValue` and `Manage` panic for a nil interface, pointer, func or chan, and a constructor that returns one with no error fails its build, naming the binding; a nil slice or map is an empty value that reads as one and is accepted, and a worker follows the same rule. A variadic constructor is called with its last parameter as the collection `[]I`, as the worker forms call it.
+
 Rejected:
 
 - **Writing the type arguments and keeping `Provide[T]`** — the compiler cannot check a type argument against a constructor typed `any`, so the type argument repeats what the constructor says and can only disagree with it.
 - **Both forms side by side** — two spellings of one registration, and the old one keeps the unchecked repetition alive.
 - **Dropping the alias's target at the `Override` call** — the registrations that follow the override may still need the target, which only the whole graph shows at `Finalize`.
 - **Keeping the target built while the interface resolves the override** — the App would build and start an implementation nothing uses, which is what a test override is written to avoid.
+- **Refusing every nil value, a nil slice or map included** — an empty collection reads as one, and a consumer ranges over it without a check.
+- **Refusing a variadic constructor at `Provide`** — the worker forms accept one, and the two registration paths would disagree.
 
 ### Ordered Interface Collections
 

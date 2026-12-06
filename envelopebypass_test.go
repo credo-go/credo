@@ -1,6 +1,8 @@
 package credo_test
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -165,5 +167,29 @@ func TestEnvelopeBypass_NonJSONWritersExempt(t *testing.T) {
 	doGET(app, "/blob")
 	if out := logs.String(); strings.Contains(out, bypassWarn) {
 		t.Errorf("Text/Blob are never envelope targets, logs:\n%s", out)
+	}
+}
+
+// The health endpoints write the probe body a load balancer reads, never an
+// envelope: neither route warns, healthy or failing.
+func TestEnvelopeBypass_HealthRoutesAreRaw(t *testing.T) {
+	for _, failing := range []bool{false, true} {
+		logs := &syncBuffer{}
+		app := newBypassApp(t, logs)
+		app.UseHealth()
+		app.AddReadinessCheck("dep", func(context.Context) error {
+			if failing {
+				return errors.New("down")
+			}
+			return nil
+		})
+		for _, path := range []string{"/health", "/ready"} {
+			if w := doGET(app, path); w.Body.Len() == 0 {
+				t.Fatalf("GET %s: empty body, status %d", path, w.Code)
+			}
+		}
+		if out := logs.String(); strings.Contains(out, bypassWarn) {
+			t.Errorf("failing=%v: a health route warned, logs:\n%s", failing, out)
+		}
 	}
 }

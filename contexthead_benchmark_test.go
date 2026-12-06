@@ -62,3 +62,37 @@ func BenchmarkContextHead_NestedChain(b *testing.B) {
 	}
 	b.ReportMetric(float64(sawUser)/float64(b.N+1), "user-seen/op")
 }
+
+// BenchmarkContextHead_EmptyScopeThenStd prices a scope that sets nothing —
+// a deadline middleware's — followed by a handler that hands the request to
+// stdlib code.
+func BenchmarkContextHead_EmptyScopeThenStd(b *testing.B) {
+	app := mustNewBench(b)
+	scope := func(next credo.Handler) credo.Handler {
+		return func(c *credo.Context) error {
+			ctx, cancel := context.WithCancel(c.Context())
+			defer cancel()
+			return c.Within(ctx, next)
+		}
+	}
+	app.GET("/x", func(c *credo.Context) error {
+		return c.Response().NoContent(http.StatusNoContent)
+	}).Middleware(func(next credo.Handler) credo.Handler {
+		return func(c *credo.Context) error {
+			if err := next(c); err != nil {
+				return err
+			}
+			_ = c.Request().Std()
+			return nil
+		}
+	}, scope)
+
+	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	benchExpect(b, app, r, http.StatusNoContent, "")
+	w := newNoopResponseWriter()
+	b.ReportAllocs()
+	for b.Loop() {
+		clear(w.h)
+		app.ServeHTTP(w, r)
+	}
+}

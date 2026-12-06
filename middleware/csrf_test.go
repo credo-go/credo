@@ -222,3 +222,29 @@ func TestCSRF_InvalidBypassPatternPanics(t *testing.T) {
 		InsecureBypassPatterns: []string{"/x/{bad"}, // malformed wildcard
 	})
 }
+
+// CSRF reads only the request's method and headers, so it checks the
+// embedded request and leaves it in place: with the request ID on, the
+// handler sees the request the middleware before it saw.
+func TestCSRF_DoesNotCopyTheRequest(t *testing.T) {
+	app := mustNew(t)
+	app.UseRequestID()
+	var before *http.Request
+	app.Middleware(func(next credo.Handler) credo.Handler {
+		return func(c *credo.Context) error {
+			before = c.Request().Request
+			return next(c)
+		}
+	}, middleware.CSRF())
+	app.POST("/x", func(c *credo.Context) error {
+		if c.Request().Request != before {
+			t.Error("CSRF replaced the embedded request")
+		}
+		return c.Response().NoContent(http.StatusNoContent)
+	})
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/x", nil))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", w.Code)
+	}
+}

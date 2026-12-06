@@ -2,6 +2,7 @@ package credo_test
 
 import (
 	"compress/gzip"
+	"compress/zlib"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -50,6 +51,49 @@ func TestCompress_Gzip(t *testing.T) {
 	}
 	if got := gunzipBody(t, w.Body); got != body {
 		t.Fatalf("body = %q, want %q", got, body)
+	}
+}
+
+// A deflate response is the zlib format RFC 9110 §8.4.1.2 names, streamed
+// across a flush as well as written whole.
+func TestCompress_DeflateIsZlib(t *testing.T) {
+	const part1, part2 = "hello deflated ", "world"
+	app := mustNew(t)
+	app.UseCompress()
+	app.GET("/whole", func(ctx *credo.Context) error {
+		return ctx.Response().Text(http.StatusOK, part1+part2)
+	})
+	app.GET("/flushed", func(ctx *credo.Context) error {
+		res := ctx.Response()
+		res.Header().Set("Content-Type", "text/plain")
+		if _, err := io.WriteString(res, part1); err != nil {
+			return err
+		}
+		res.Flush()
+		_, err := io.WriteString(res, part2)
+		return err
+	})
+
+	for _, path := range []string{"/whole", "/flushed"} {
+		t.Run(path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, path, nil)
+			r.Header.Set("Accept-Encoding", "deflate")
+			app.ServeHTTP(w, r)
+
+			if got := w.Header().Get("Content-Encoding"); got != "deflate" {
+				t.Fatalf("Content-Encoding = %q, want deflate", got)
+			}
+			zr, err := zlib.NewReader(w.Body)
+			if err != nil {
+				t.Fatalf("zlib.NewReader: %v", err)
+			}
+			defer zr.Close()
+			b, err := io.ReadAll(zr)
+			if err != nil || string(b) != part1+part2 {
+				t.Fatalf("body = %q, %v; want %q", b, err, part1+part2)
+			}
+		})
 	}
 }
 
