@@ -172,6 +172,10 @@
 // nested call with non-default options returns ErrNestedTxOptions instead of
 // silently ignoring them. From a handler, pass the request context:
 // db.InTx(c.Context(), fn).
+//
+// InTxRetry runs the transaction again, in a new one and after a jittered
+// wait, when it fails with store.ErrDeadlock or store.ErrSerialization; only
+// the outermost call retries.
 // Nested savepoint creation and cleanup are cancellation-safe and bounded:
 // callback queries retain their original context, while savepoint operations
 // use an internal context controlled by Credo. An uncertain begin/release/

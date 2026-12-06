@@ -62,7 +62,7 @@ Progress is tracked by the boxes below.
 
 ## Part B: Transactions in `store/sqldb`
 
-- [ ] **B1. A retrying transaction.**
+- [x] **B1. A retrying transaction.**
   - **Problem:** `ErrDeadlock` and `ErrSerialization` tell a caller the transaction may be run again, and nothing runs it again (`TODO.md`, design question).
   - **Fix:** `db.InTxRetry(ctx, sqldb.RetryConfig{Attempts, MinDelay, MaxDelay}, fn)` runs `fn` in a transaction and runs it again, after a jittered delay, when it fails with `ErrDeadlock` or `ErrSerialization`, up to `Attempts` (zero: 3). It stops at the context's cancellation. Inside an outer transaction it runs once, as a savepoint, and returns the error to the outermost call, which is the one that can retry: a deadlock aborts the whole transaction on MySQL.
   - **Decided:** *the two retryable kinds only, the outermost transaction only.* Rejected: `ErrTimeout`, which also covers a statement timeout that a retry repeats; retrying a savepoint, which the database has already rolled back with its transaction.

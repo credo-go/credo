@@ -65,6 +65,7 @@ The transaction boundary fails loud and closed rather than guessing ([store spec
 - **No silent option loss.** Bun implements a nested transaction as a savepoint and ignores `sql.TxOptions` there, so non-default options on a nested call return `ErrNestedTxOptions`; the owner of the outer transaction chooses isolation and read-only mode.
 - **Rollback-only instead of a commit race.** An uncertain savepoint operation synchronously marks the shared transaction state rollback-only before its bounded asynchronous abort, and every outer level checks that state before commit. Whether the transaction commits never depends on how the abort goroutine is scheduled, even when a nested error is swallowed.
 - **Commit errors are outcome-ambiguous.** A commit failure does not prove that the transaction was not applied; its classification describes the driver cause, and callers must not turn it into a blind retry.
+- **A retry runs the whole transaction again, for the two kinds that ask for it.** `db.InTxRetry(ctx, cfg, fn)` runs the callback again, in a new transaction and after a jittered wait, when a run fails with `ErrDeadlock` or `ErrSerialization`: the database rolled that transaction back, and the same work may succeed once the transaction it collided with is done. Only the outermost call retries; nested, it runs once and returns the error to it, since a deadlock rolls back the whole transaction on MySQL and a savepoint cannot be run again on its own. `RetryConfig` carries the transaction options, since a serialization failure is the answer to an isolation level. Rejected: retrying `ErrTimeout`, which also covers a statement timeout that a retry repeats; retrying a savepoint, which the database has already rolled back with its transaction; a commit error of another kind, whose outcome is unknown.
 
 Rejected:
 
@@ -76,7 +77,7 @@ Rejected:
 Each data-access operation has one exported spelling before v1 freezes the surface:
 
 - **One transaction scope API.** The `TxScope` methods — `WithTx`, `GetTx`, `RequireTx` and `Conn`, whose `T` the scope fixes — are the one transaction API, and `sqldb` uses it. No free function keyed by the type alone exists beside them: separate call sites could choose different concrete or interface forms of one transaction, and a type-only key cannot isolate two logical connections that share `T`.
-- **One way to run a transaction.** `db.InTx(ctx, fn)` and `db.InTxWith(ctx, opts, fn)` put the operation on the database the caller holds, and no free function runs a transaction beside them.
+- **One way to run a transaction.** `db.InTx(ctx, fn)`, `db.InTxWith(ctx, opts, fn)` and its retrying form `db.InTxRetry(ctx, cfg, fn)` put the operation on the database the caller holds, and no free function runs a transaction beside them.
 - **The exact sentinels are the error contract.** No alias names a sentinel twice, and no umbrella sentinel matches several kinds: each sentinel matches its own kind only. `fault.KindConflict` is a kind an adapter may return, which `store.KindOf` reports and the root maps to 409; no sentinel stands for it, and none of the constraint and concurrency sentinels matches it.
 
 Kept: `store.Health`, the type `sqldb`'s `Health` returns (`Ready` pings and builds none) ([A Database Is a Component](#a-database-is-a-component)).

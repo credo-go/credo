@@ -431,6 +431,19 @@ func (db *DB) InTx(ctx context.Context, fn func(ctx context.Context) error) erro
 // InTxWith applies sql.TxOptions to an outer transaction. Non-default
 // options on a nested savepoint return ErrNestedTxOptions.
 func (db *DB) InTxWith(ctx context.Context, opts *sql.TxOptions, fn func(ctx context.Context) error) error
+
+// InTxRetry runs fn in a transaction, as InTxWith with cfg.TxOptions, and
+// runs it again in a new one when it fails with ErrDeadlock or
+// ErrSerialization, up to cfg.Attempts runs. Nested, it runs once.
+func (db *DB) InTxRetry(ctx context.Context, cfg RetryConfig, fn func(ctx context.Context) error) error
+
+// A zero field selects its default.
+type RetryConfig struct {
+    Attempts  int            // runs, the first included; default 3
+    MinDelay  time.Duration  // ceiling of the first wait; default 20ms
+    MaxDelay  time.Duration  // cap of the ceiling; default 1s
+    TxOptions *sql.TxOptions // each run's options; nil = driver default
+}
 ```
 
 **Semantics:**
@@ -447,6 +460,8 @@ Only begin/commit/rollback driver errors pass through `mapError`. If rollback al
 The callback is the transaction lifetime boundary: it must not retain its transaction context or launch nested/transaction work that outlives the callback return. The rollback-only state machine guarantees supported sequential/nested use; detached concurrent work is outside the contract.
 
 **Commit outcome:** a commit error does not universally prove that the transaction was not applied. The mapped error describes the driver cause, not a definite rollback result. Calling code must not retry blindly from the mere presence of a commit error; retry policy requires a driver/state classification whose outcome is known.
+
+**Retrying transaction:** `InTxRetry` runs the callback again, in a new transaction, when a run fails with `store.ErrDeadlock` or `store.ErrSerialization` — the kinds whose transaction the database rolled back and that may succeed when run again. Between two runs it waits a random duration in `[ceiling/2, ceiling]`, the ceiling starting at `MinDelay` and doubling up to `MaxDelay`, so the transactions that collided do not collide again. The last run's error, any other error and a panic come back as `InTx` returns them; `store.ErrTimeout` is not retried, since a statement timeout repeats. A context that ends stops the retry without waiting, and the error carries the cancellation and the last run's error. The kinds are read with `errors.Is`, so an error from a query run through `Conn` or `Client` takes part once mapped. Inside a transaction of the same DB, `InTxRetry` runs once, as a savepoint, and returns its error to the outermost call, which is the one that can retry: MySQL rolls back the whole transaction on a deadlock, and a savepoint cannot be run again on its own. The callback runs again from the start, so work it does outside the transaction is done again.
 
 **Nested TX:** When `InTx` is called within an existing transaction for the same `DB`, Bun creates a `SAVEPOINT`. Bun's savepoint implementation cannot change isolation or read-only mode. A nil or zero-valued `TxOptions` is accepted; a nested non-default option returns `ErrNestedTxOptions` before the savepoint and callback rather than being silently ignored. Bun also stores the context used to create a savepoint and reuses it for `RELEASE` / `ROLLBACK TO SAVEPOINT`; Credo therefore controls a cancellation-detached savepoint context while callback queries keep the original context. Savepoint creation observes callback cancellation and the cleanup budget; the callback does not run if creation becomes uncertain. If a callback returns nil after cancellation, Credo rolls back and returns the context error; a canceled nested callback rolls back only its savepoint, and a healthy outer transaction stays usable. Creation, release/rollback, and fail-safe ambient abort each have a five-second default wait budget, configurable with `WithTxCleanupTimeout`; callback execution time is not counted. Before an uncertain savepoint operation starts its asynchronous ambient abort, Credo synchronously marks shared transaction state rollback-only. Every outer level checks that state before commit; a level that would otherwise commit returns `ErrTxRollbackOnly`, while an existing callback or context error remains the more specific rollback result. This prevents abort goroutine scheduling from creating a commit race, and further nested calls fail immediately without invoking their callback. Panic cleanup follows the same fail-safe path while re-raising the original panic value. A driver that ignores cancellation can retain its goroutine/connection until it returns, but the caller path is bounded and the transaction remains fail-closed.
 

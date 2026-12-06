@@ -466,7 +466,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
   - [x] Multi-replica production contract: one-shot pre-deploy job first, `OnStart` for dev/single-replica convenience, expand-contract and replay-safe/idempotent retry guidance
   - [x] `.tx.up.sql` commit-error → unapplied-marker correctness: fixed upstream in Bun v1.3.0 ([Bun #1389](https://github.com/uptrace/bun/issues/1389)), pinned by a conformance test on SQLite and PostgreSQL
 - [x] Tests (`migrate_test.go` + `InTx` cases in `integration_test.go`)
-- [ ] **A retrying transaction** (design question): `ErrDeadlock` and `ErrSerialization` tell a caller that a transaction may be run again, and nothing runs it again. Decide whether `sqldb` offers a retrying form of `InTx`, with its attempt limit and a delay between attempts, for the outermost transaction only.
+- [x] **A retrying transaction**: `db.InTxRetry(ctx, sqldb.RetryConfig{Attempts, MinDelay, MaxDelay, TxOptions}, fn)` runs the transaction again after `ErrDeadlock` or `ErrSerialization`, with a jittered wait, for the outermost call only (ADR-015).
 
 ### 3.4 Health Checks (root package)
 
