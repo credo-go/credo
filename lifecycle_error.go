@@ -86,9 +86,10 @@ func (e LifecycleEntry) String() string {
 // LifecycleError reports a failed start, or a start or drain that did not
 // complete. It names each component that failed, panicked, was abandoned at
 // the deadline or was kept open by an abandoned consumer, with its tier and
-// phase. It is an immutable snapshot taken at the boundary: a call returning
-// later, or the late cleanup of a construction that completed after the
-// deadline, is logged and never written back. Obtain it with
+// phase. A construction still running at the deadline, or completed after
+// it, is abandoned. It is an immutable snapshot taken at the boundary: a call
+// returning later, or the outcome of the late cleanup a construction completed
+// after the deadline receives, is logged and never written back. Obtain it with
 // errors.AsType[*credo.LifecycleError]; Unwrap exposes each failure and the
 // context cause, so errors.Is and errors.As traverse it.
 type LifecycleError struct {
@@ -154,7 +155,7 @@ func (r *lifecycleReport) setCause(err error) {
 
 // addShutdown converts the container's teardown report into entries.
 // Outcomes that are not failures — succeeded, shared, retired, never built,
-// a construction that failed earlier, a late cleanup — are left out.
+// a construction that failed earlier — are left out.
 func (r *lifecycleReport) addShutdown(report *di.ShutdownError) {
 	if report == nil {
 		return
@@ -170,7 +171,10 @@ func (r *lifecycleReport) addShutdown(report *di.ShutdownError) {
 			entry.Outcome = OutcomeFailed
 		case di.ShutdownPanicked:
 			entry.Outcome = OutcomePanicked
-		case di.ShutdownRunning, di.ShutdownConstructing, di.ShutdownUnattempted:
+		case di.ShutdownRunning, di.ShutdownConstructing, di.ShutdownUnattempted, di.ShutdownLateCleanup:
+			// A construction that completed after the deadline is abandoned
+			// too: its teardown did not run within the deadline. The late
+			// attempt still runs and is logged.
 			entry.Outcome = OutcomeAbandoned
 		case di.ShutdownStartRunning:
 			// Reported by the start walk, which abandoned it.

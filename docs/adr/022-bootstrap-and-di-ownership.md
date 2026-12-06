@@ -59,7 +59,7 @@ Teardown follows the static dependency graph — constructor parameters, aliases
 
 ### One late attempt
 
-An instance whose construction completes after the drain deadline would otherwise never be torn down, so it alone gets one separate, fixed five-second best-effort cleanup attempt, on a helper goroutine with its own deadline, logged and never reported. It has no configuration option and is never granted to an ordinary teardown that missed the deadline; it is best effort because the process may exit once `Shutdown` returns.
+An instance whose construction completes after the drain deadline would otherwise never be torn down, so it alone gets one separate, fixed five-second best-effort cleanup attempt, on a helper goroutine with its own deadline. The construction is reported as abandoned, with the deadline as the cause; the attempt's outcome is logged and never written back. It has no configuration option and is never granted to an ordinary teardown that missed the deadline; it is best effort because the process may exit once `Shutdown` returns.
 
 ### One immutable report
 

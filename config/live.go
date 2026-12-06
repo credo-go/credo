@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/credo-go/credo/internal/startbuild"
 )
 
 // Live is the handle of a live section: a section whose value each reload
@@ -36,10 +38,20 @@ import (
 // A Live is created by [Section.Live] over a *Config, or by [Fixed] for a
 // consumer's unit test. A Live is safe for concurrent use.
 type Live[T any] struct {
+	// The start walk builds a binding of a *Live it marks even when nothing
+	// has resolved it, so that every reload validates its section. First, so
+	// the empty field adds no padding.
+	startBuildMarker
+
 	state *liveState // nil for Fixed
 	index int        // the handle's slot in each generation
 	fixed T          // the value of a Fixed handle
 }
+
+// startBuildMarker is the mark the container plans by: unexported, so the
+// field is neither reachable nor documented, and the type gains no exported
+// method.
+type startBuildMarker = startbuild.Marker
 
 // Load returns the section's current value with one atomic load. Once a Load
 // returns a reload's value for one section, every later Load of a live
@@ -96,6 +108,9 @@ func Fixed[T any](v T) *Live[T] {
 // handle:
 //
 //	app.Provide(Limits.Live) // a *config.Live[LimitsConfig] in DI
+//
+// The App's start builds such a binding when nothing has resolved it, so
+// every reload validates the section, and an invalid section fails the start.
 //
 // src must be a *Config built by [Load] or [LoadBytes]; any other
 // [RawConfig] cannot reload, and Live fails naming its type. A section is

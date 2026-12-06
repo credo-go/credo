@@ -139,7 +139,7 @@ Behavior contract:
 ```go
 var Limits = config.Section[LimitsConfig]("limits")
 
-app.Provide(Limits.Live) // decoded and validated when built, replaced whole by each reload that changes it
+app.Provide(Limits.Live) // decoded and validated when built — at the start at the latest — replaced whole by each reload that changes it
 
 func NewOrderService(limits *config.Live[LimitsConfig]) *OrderService // the signature says the value is live
 
@@ -156,6 +156,7 @@ l := s.limits.Load() // once per operation: a value no reload changes
 | `config.Fixed(v T) *config.Live[T]` | A handle whose value is `v` and never changes, and which runs no callback; for a consumer's unit test |
 
 - **Static by default, live by declaration.** A section bound through `Decode` is a snapshot: a reload does not change it, and a change to it is reported as needing a restart. Each reload that changes a key under a live section replaces the handle's value whole. No other binding changes at a reload, and no singleton is rebuilt.
+- **A bound handle is built at start.** `Live` registers its section with the configuration when it is called, and `app.Provide(S.Live)` calls it when the binding is built. The start walk therefore builds a `*config.Live[T]` binding that nothing has resolved, after `Finalize` and before the listener accepts, so every reload decodes and validates its section. An invalid section fails the start, naming the binding and the section's error. The start walk calls nothing on the handle, so a live binding is no start work: an App served through `ServeHTTP` without `App.Start` builds it at its first `Resolve`, and needs it no sooner, since `Reload` is accepted only from a running App. A binding an override replaced or `Finalize` dropped is never built, and a `config.Fixed` handle bound as a value is already built. The planner reads the binding's type: `Live` embeds an unexported mark from an internal package, which adds no method to its documented API. Three alternatives were rejected. A `Ready` method on `Live` was rejected because it would add an entry to `/ready`. Recognizing `*config.Live` by its reflected type name was rejected. Building every binding at start was rejected because it would change when every application's values are built ([ADR-024](../adr/024-lifecycle-components.md)).
 - **One nature per section.** A section is static or live within one configuration. Every read through its descriptor records the section's nature in the `*config.Config` it reads — `Decode`, `App.GetConfig` and `App.MustGetConfig` as static, `Live` as live — and the framework's read of `server` counts as static. A read of the other nature fails, naming the section and both reads: a constructor at its construction, the composition root at its call. A section nested in another, or one that contains it, counts as the same section. Two `Decode` reads of one section, and two `Live` reads, do not fail. A raw `Unmarshal` with a string key is outside the check.
 - **What the type does not enforce.** `Load` in each operation rather than once at construction; derived state in `OnChange` rather than computed from a value read once; and a value's slices and maps read, never written, since every `Load` of one reload shares them.
 

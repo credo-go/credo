@@ -242,6 +242,8 @@ workers.Continuous("outbox-relay", (*OutboxRelay).Run)                    // the
 
 The last line is a run function too: a method expression's first parameter is its receiver, so `(*OutboxRelay).Run` is a `func(*OutboxRelay, context.Context) error`, and the container supplies the receiver ([A worker that other code uses](#a-worker-that-other-code-uses)). A function that takes two contexts, or takes a context and returns anything but a lone `error`, panics at registration, naming the run function's shape; any other shape panics naming the three forms.
 
+A worker value you hand in stays yours: Credo runs it and never calls its `Shutdown`, `Start` or `Ready`. A value with `Shutdown` that also has `Start` or `Ready` therefore panics at registration. Bind it and register its run function, `(*T).Run`, or register a constructor that returns it. Either way it is started before its loop, asked for readiness, and torn down after its loop stops.
+
 ### Resources come in as parameters
 
 A worker gets the components it uses — a database, a client, a queue — as parameters of its constructor or its run function, so the App sees its dependencies: it starts the worker after them and stops it before them, and the database a consumer writes to is still open while the consumer flushes its last batch. A run function's parameters are resolved once, after their components have started, and every run receives them with its own context. A constructor is called once in the start phase, after its parameters' components have started:

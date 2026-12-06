@@ -2,6 +2,7 @@ package credo
 
 import (
 	"maps"
+	"net/http"
 	"reflect"
 	"testing"
 )
@@ -185,4 +186,35 @@ func TestRoute_resolveAllMeta_RealApp(t *testing.T) {
 		"group": "G",
 		"route": "R",
 	})
+}
+
+// TestRouteSeal_BuildsTheViewOnce: a mount's route is compiled through two
+// handlers, its prefix and its catch-all, so seal runs twice on it. The second
+// call must not rebuild the view: a reader outside a request (App.Routes)
+// copies it without a lock once sealed is set, and a rebuild is a write that
+// races with that copy.
+func TestRouteSeal_BuildsTheViewOnce(t *testing.T) {
+	app, err := New(WithRawConfig(stubServerRC{fields: map[string]any{}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Mount("/legacy", http.NotFoundHandler())
+	route := app.mounts[0]
+	handlers := 0
+	for _, rh := range app.mux.handlers {
+		if rh.route == route {
+			handlers++
+		}
+	}
+	if handlers < 2 {
+		t.Fatalf("the mount's route has %d handlers; the test needs a route compiled through two", handlers)
+	}
+
+	route.seal()
+	route.info.Name = "sealed once"
+	app.compileRoutes(app.mux)
+
+	if route.info.Name != "sealed once" {
+		t.Errorf("compiling the mount's handlers rebuilt its sealed view (Name = %q)", route.info.Name)
+	}
 }

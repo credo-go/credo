@@ -97,7 +97,7 @@ func (app *App) recoverPanic(c *Context, rec *recoverFeature, rvr any) {
 	if logger == nil {
 		logger = c.Logger()
 	}
-	logger.LogAttrs(r.Context(), slog.LevelError, "panic recovered", attrs...)
+	logger.LogAttrs(c.Context(), slog.LevelError, "panic recovered", attrs...)
 
 	// The response below is the request's final state: the observers see it
 	// rather than the escaped-panic fallback.

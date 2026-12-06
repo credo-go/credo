@@ -191,6 +191,25 @@ func (e *HTTPError) Unwrap() error {
 	return e.Internal
 }
 
+// Is reports whether target is an HTTPError with the same status and the same
+// effective code — its Code, or the default code for its status when Code is
+// empty. A copy derived with a With method therefore matches the error it was
+// derived from, and an equal error built elsewhere matches too:
+// errors.Is(ErrNotFound.WithInternal(err), ErrNotFound) and
+// errors.Is(NewHTTPError(404), ErrNotFound) are true. The message, its key, the
+// details and the internal error do not count, and an error with another code,
+// such as NewHTTPError(404, "user_not_found"), is not ErrNotFound.
+func (e *HTTPError) Is(target error) bool {
+	t, ok := target.(*HTTPError) //nolint:errorlint // Is compares this node only.
+	if !ok || t == nil || e == nil || e.Status != t.Status {
+		return false
+	}
+	if e.Code == t.Code {
+		return true
+	}
+	return effectiveCode(e.Status, e.Code) == effectiveCode(t.Status, t.Code)
+}
+
 // clone returns a shallow copy, backing the copy-on-write With* methods so
 // shared sentinels are never mutated.
 func (e *HTTPError) clone() *HTTPError {
@@ -240,7 +259,8 @@ func (e *HTTPError) WithDetails(v any) *HTTPError {
 // would silently change the behavior of every handler in the process.
 // To attach context, derive a copy instead — [HTTPError.WithInternal]
 // for a wrapped cause, or [NewHTTPError] for a different status or
-// message key.
+// code. A copy derived with a With method is its sentinel to errors.Is
+// ([HTTPError.Is]); an error with another code is not.
 var (
 	ErrNotFound             = NewHTTPError(http.StatusNotFound)
 	ErrMethodNotAllowed     = NewHTTPError(http.StatusMethodNotAllowed)

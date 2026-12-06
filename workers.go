@@ -60,7 +60,11 @@ func (app *App) Workers() *Workers {
 //   - a worker: a value whose type implements [Worker], or a
 //     func(context.Context) error, named function types of that signature
 //     included. It has no edges the dependency graph can see and takes its
-//     place in its tier by registration order.
+//     place in its tier by registration order. It stays the caller's: the
+//     App runs it and never calls a Shutdown it has, and a value with
+//     Shutdown that also has Start or Ready is refused, since neither would
+//     be called — bind it and register its run function, or register a
+//     constructor that returns it.
 //   - a run function: a function that takes exactly one context.Context, in
 //     any position, and returns only an error, such as
 //     func(ctx context.Context, db *sqldb.DB) error or the method expression
@@ -86,7 +90,8 @@ func (app *App) Workers() *Workers {
 // and stops before what its parameters depend on.
 //
 // Continuous takes at most one configuration and panics on misuse: a nil
-// worker, a w of none of the three forms, an invalid or duplicate name, more
+// worker, a w of none of the three forms, a worker value with Shutdown and
+// Start or Ready, an invalid or duplicate name, more
 // than one configuration, a rejected value, or a call after Finalize.
 // Finalize reports a missing parameter and a constructor whose result type
 // is bound, and the start a constructor's error, panic or nil worker.
@@ -111,7 +116,7 @@ func (s *Workers) Continuous(name string, w any, cfg ...ContinuousConfig) {
 // the HTTP drain. Every replica runs every schedule.
 //
 // Scheduled panics on misuse — a nil worker, a w of none of the three forms,
-// an invalid or duplicate name, more than one configuration, a rejected
+// a worker value with Shutdown and Start or Ready, an invalid or duplicate name, more than one configuration, a rejected
 // value, an expression that does not parse ([ParseSchedule] returns that
 // error instead), a call after Finalize. Finalize reports a missing
 // parameter and a constructor whose result type is bound, as for
@@ -176,6 +181,7 @@ func workerFormOf(call string, w any) workerForm {
 		panic(fmt.Sprintf("credo: %s: the worker is nil; pass a value with a Run method", call))
 	}
 	if wk, ok := w.(Worker); ok {
+		refuseLifecycleValue(call, w)
 		return workerForm{worker: wk}
 	}
 	v := reflect.ValueOf(w)
@@ -198,6 +204,7 @@ func workerFormOf(call string, w any) workerForm {
 		panic(fmt.Sprintf("credo: %s: %s takes a context.Context and returns %s; %s", call, t, results(t),
 			runShape))
 	case contexts == 1 && t.NumIn() == 1:
+		refuseLifecycleValue(call, w)
 		return workerForm{worker: funcWorker(v.Convert(workerFuncType).Interface().(func(context.Context) error))}
 	case contexts == 1:
 		return workerForm{run: v, runCtx: ctxAt}
@@ -212,6 +219,38 @@ func workerFormOf(call string, w any) workerForm {
 		panic(noFormMessage(call, t))
 	}
 	return workerForm{ctor: v}
+}
+
+// refuseLifecycleValue panics, naming call, for a worker value handed in that
+// is a component with Start or Ready. The value stays the caller's, so the
+// App would run it and never call either; bound, or built by a constructor,
+// it is started and asked. A value with Start and no Shutdown is no
+// component anywhere in the App and is accepted.
+func refuseLifecycleValue(call string, w any) {
+	if _, ok := w.(Component); !ok {
+		return
+	}
+	_, starts := w.(Starter)
+	_, readies := w.(Readier)
+	var has string
+	switch {
+	case starts && readies:
+		has = "Start and Ready"
+	case starts:
+		has = "Start"
+	case readies:
+		has = "Ready"
+	default:
+		return
+	}
+	t := reflect.TypeOf(w)
+	run := t.String() + ".Run"
+	if t.Kind() == reflect.Pointer {
+		run = "(" + t.String() + ").Run"
+	}
+	panic(fmt.Sprintf("credo: %s: %s has %s, which the App calls only on a component it owns, and a worker "+
+		"value handed in stays the caller's; bind it and register its run function %s, or register a "+
+		"constructor that returns it", call, t, has, run))
 }
 
 // noFormMessage is the panic of a w of none of the forms, which names them.

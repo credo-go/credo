@@ -240,6 +240,24 @@ func TestMiddleware_ErrorWrapsInternal(t *testing.T) {
 	}
 }
 
+// The default failure response is ErrUnauthorized to errors.Is, with the
+// authenticator's error still in its chain.
+func TestMiddleware_DefaultErrorIsErrUnauthorized(t *testing.T) {
+	authErr := errors.New("token expired")
+	h := auth.Middleware[*testUser](&mockAuthenticator[*testUser]{err: authErr})(func(*credo.Context) error {
+		t.Fatal("handler should not be called")
+		return nil
+	})
+	c := credo.NewContext(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	err := h(c)
+	if !errors.Is(err, credo.ErrUnauthorized) {
+		t.Errorf("errors.Is(default error, ErrUnauthorized) = false; err = %v", err)
+	}
+	if !errors.Is(err, authErr) {
+		t.Errorf("errors.Is(default error, authenticator's error) = false; err = %v", err)
+	}
+}
+
 // A zero Config field selects its default: with no config, with the zero
 // config and with an ErrorHandler that returns nil, a failed authentication
 // is the default 401 and never reaches the handler. The handler takes the
