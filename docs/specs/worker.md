@@ -317,7 +317,7 @@ The registry reads no configuration section. An application that wants environme
 
 The two methods share one path. In order, a registration panics when:
 
-1. `w` is nil, a typed-nil pointer or function included (`the worker is nil; pass a value with a Run method`), or of none of the three [forms](#registration-forms), naming the forms accepted;
+1. `w` is nil, a typed-nil pointer, function or chan included (`the worker is nil; pass a value with a Run method`; a nil slice or map whose type has `Run` is an empty value and is accepted, as a binding accepts it), or of none of the three [forms](#registration-forms), naming the forms accepted;
 2. the name breaks a rule above;
 3. more than one configuration is given;
 4. a configuration value is rejected by the table above;

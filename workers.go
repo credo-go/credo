@@ -290,15 +290,16 @@ func asWorker(v any) Worker {
 	return funcWorker(reflect.ValueOf(v).Convert(workerFuncType).Interface().(func(context.Context) error))
 }
 
-// isNilValue reports whether v is nil or holds a nil value of a nilable
-// kind.
+// isNilValue reports whether v is nil, or a nil pointer, func or chan: a
+// worker nothing can run, as a binding refuses it. A nil slice or map whose
+// type has Run is an empty value and is accepted.
 func isNilValue(v any) bool {
 	if v == nil {
 		return true
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+	case reflect.Chan, reflect.Func, reflect.Pointer, reflect.UnsafePointer:
 		return rv.IsNil()
 	}
 	return false

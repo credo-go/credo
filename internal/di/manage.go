@@ -38,6 +38,10 @@ func (c *Container) Manage(v any, o Options) (*Unit, error) {
 		u.prov = reg
 		u.entry = &singletonEntry{}
 	} else {
+		if unusableNil(v) {
+			return nil, misuse("Manage", []reflect.Type{reflect.TypeOf(v)}, "the component is a nil %s; pass "+
+				"the value, or a constructor that builds it", reflect.TypeOf(v))
+		}
 		u.t = reflect.TypeOf(v)
 		u.prov = valueProvider{value: v}
 		u.entry = &singletonEntry{state: entryBuilt, value: v}

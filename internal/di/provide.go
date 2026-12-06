@@ -160,6 +160,10 @@ func (c *Container) ProvideValueWith[T any](value T, o Options) error {
 func (c *Container) provideValue[T any](op string, value T, o Options) error {
 	targetType := reflect.TypeFor[T]()
 	types := []reflect.Type{targetType}
+	if unusableNil(any(value)) {
+		return misuse(op, types, "the value is a nil %s, which no consumer can use; pass a value, or bind a "+
+			"constructor that builds one", targetType)
+	}
 	// The identity runs user code, so it is taken before the lock.
 	token, hasToken, idErr := identityToken(any(value))
 

@@ -186,6 +186,7 @@ Registration performs no I/O and panics on misuse known at the call site, with a
 | `Alias` or `BindMany` whose types do not fit (non-interface I, unregistered or non-implementing T, existing alias or pair) | `Alias`, `BindMany` |
 | A misused registration option (Registration Options) | `Provide`, `ProvideValue`, `Manage` |
 | A value handed in that claims a resource another registration owns (One Owner per Resource) | `ProvideValue`, `Manage` |
+| A nil value no consumer can use — a nil interface, pointer, func or chan; a nil slice or map is an empty value and is accepted | `ProvideValue`, `Manage` |
 | Any DI or component registration after the container is finalized — `Provide`, `ProvideValue`, `Alias`, `BindMany`, `Manage`, worker registrations | The call |
 | Any registration after the App is prepared or shut down | The call |
 
@@ -337,7 +338,7 @@ func NewUserRepo(db *sql.DB) (*UserRepo, error)
 func NewUserRepo(infra credo.Infra, db *sql.DB) (*UserRepo, error)
 ```
 
-Constructor parameter types are inspected via reflection at registration time and matched against registered types. The first construction of each singleton invokes the constructor with `reflect.Value.Call`. Resolving a built singleton afterwards is a map lookup with no `reflect.Value` call; `ResolveAll` assembles its slice with reflection on each call.
+Constructor parameter types are inspected via reflection at registration time and matched against registered types. The first construction of each singleton invokes the constructor with `reflect.Value.Call`; a variadic constructor is called with `CallSlice`, its last parameter resolved as the collection `[]I` (the `BindMany` entries of `I`, or none), as the worker forms call it. A constructor that returns a nil interface, pointer, func or chan, with no error, fails its build: `di: constructing *Mailer: the constructor returned a nil *Mailer; return a value, or an error`. Resolving a built singleton afterwards is a map lookup with no `reflect.Value` call; `ResolveAll` assembles its slice with reflection on each call.
 
 A constructor declared to return a concrete type binds that type, and the interfaces it serves are bound with `Alias`; one declared to return an interface binds the interface, and its value's `Start` and `Ready` must be shown by that interface (Registration Options). `ProvideValue[T]`, `Resolve[T]`, `Alias[I, T]` and `BindMany[I, T]` keep their type parameters. A message that names a binding keeps the form `App.Provide[*Mailer]`, the call with its binding's type, since a constructor written as a function literal has no useful name.
 
