@@ -42,3 +42,8 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    groups:
+      # Every step of a workflow must run one codeql-action version, so its
+      # init and analyze steps are bumped in one pull request.
+      codeql-action:
+        patterns: ["github/codeql-action*"]
