@@ -329,3 +329,34 @@ func TestHasNonDefaultTxOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestRetryDelay_Bounds(t *testing.T) {
+	cfg := RetryConfig{MinDelay: 10 * time.Millisecond, MaxDelay: 30 * time.Millisecond}.withDefaults()
+	for _, tc := range []struct {
+		attempt  int
+		low, top time.Duration
+	}{
+		{1, 5 * time.Millisecond, 10 * time.Millisecond},
+		{2, 10 * time.Millisecond, 20 * time.Millisecond},
+		{3, 15 * time.Millisecond, 30 * time.Millisecond},
+		{40, 15 * time.Millisecond, 30 * time.Millisecond},
+	} {
+		for range 200 {
+			if d := retryDelay(cfg, tc.attempt); d < tc.low || d > tc.top {
+				t.Fatalf("retryDelay(attempt %d) = %v, want within [%v, %v]", tc.attempt, d, tc.low, tc.top)
+			}
+		}
+	}
+	// A MinDelay above MaxDelay is capped from the first retry.
+	capped := RetryConfig{MinDelay: time.Second, MaxDelay: 4 * time.Millisecond}
+	if d := retryDelay(capped, 1); d > 4*time.Millisecond {
+		t.Errorf("retryDelay with MinDelay > MaxDelay = %v, want at most MaxDelay", d)
+	}
+}
+
+func TestRetryConfig_ZeroFieldsSelectDefaults(t *testing.T) {
+	got := RetryConfig{Attempts: 5}.withDefaults()
+	if got.Attempts != 5 || got.MinDelay != 20*time.Millisecond || got.MaxDelay != time.Second {
+		t.Errorf("withDefaults() = %+v, want 5 attempts, 20ms, 1s", got)
+	}
+}

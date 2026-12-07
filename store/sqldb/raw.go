@@ -11,10 +11,14 @@ import (
 
 // conn returns the active transaction from context, or the DB as fallback.
 func (db *DB) conn(ctx context.Context) bun.IDB {
-	if ctx == nil {
-		return db.db
+	base := bun.IDB(db.db)
+	if db.pinned != nil {
+		base = db.pinned
 	}
-	return db.txScope.Conn(ctx, db.db)
+	if ctx == nil {
+		return base
+	}
+	return db.txScope.Conn(ctx, base)
 }
 
 // Conn returns the active transaction for this DB from ctx, or the underlying

@@ -172,6 +172,15 @@
 // nested call with non-default options returns ErrNestedTxOptions instead of
 // silently ignoring them. From a handler, pass the request context:
 // db.InTx(c.Context(), fn).
+//
+// InTxRetry runs the transaction again, in a new one and after a jittered
+// wait, when it fails with store.ErrDeadlock or store.ErrSerialization; only
+// the outermost call retries. AfterCommit registers work that runs after the
+// outermost commit and is dropped on rollback; it is held in memory, so work
+// that must not be lost belongs in an outbox.
+// In a test, [github.com/credo-go/credo/store/sqldb/sqldbtest.Begin] returns
+// a database whose work runs in a transaction rolled back when the test ends;
+// the application's transactions become its savepoints.
 // Nested savepoint creation and cleanup are cancellation-safe and bounded:
 // callback queries retain their original context, while savepoint operations
 // use an internal context controlled by Credo. An uncertain begin/release/

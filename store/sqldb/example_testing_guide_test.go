@@ -20,6 +20,7 @@ import (
 	"github.com/credo-go/credo"
 	"github.com/credo-go/credo/store"
 	"github.com/credo-go/credo/store/sqldb"
+	"github.com/credo-go/credo/store/sqldb/sqldbtest"
 	"github.com/credo-go/credo/testutil"
 )
 
@@ -106,6 +107,29 @@ func TestInvoiceStore_InTheApp(t *testing.T) {
 	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ready", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /ready = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestInvoiceStore_InTheTestTransaction(t *testing.T) {
+	db := sqldbtest.Begin(t, testDatabase(t)) // a suite passes the database its tests share
+	repo := NewInvoiceStore(db)
+	app := testutil.NewApp(t, testutil.WithWiring(func(app *credo.App) {
+		app.ProvideValue(db) // the App's database is the test's transaction
+	}))
+	app.POST("/invoices", func(c *credo.Context) error {
+		return db.InTx(c.Context(), func(ctx context.Context) error {
+			return repo.Add(ctx, &Invoice{TenantID: "acme", Customer: "Initech", Amount: 1200})
+		})
+	})
+	testutil.Start(t, app)
+
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/invoices", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /invoices = %d %s", rec.Code, rec.Body)
+	}
+	if n, err := db.Select((*Invoice)(nil)).Count(t.Context()); err != nil || n != 1 {
+		t.Fatalf("invoices = %d (%v), want the request's one", n, err)
 	}
 }
 

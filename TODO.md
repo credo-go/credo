@@ -466,7 +466,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
   - [x] Multi-replica production contract: one-shot pre-deploy job first, `OnStart` for dev/single-replica convenience, expand-contract and replay-safe/idempotent retry guidance
   - [x] `.tx.up.sql` commit-error → unapplied-marker correctness: fixed upstream in Bun v1.3.0 ([Bun #1389](https://github.com/uptrace/bun/issues/1389)), pinned by a conformance test on SQLite and PostgreSQL
 - [x] Tests (`migrate_test.go` + `InTx` cases in `integration_test.go`)
-- [ ] **A retrying transaction** (design question): `ErrDeadlock` and `ErrSerialization` tell a caller that a transaction may be run again, and nothing runs it again. Decide whether `sqldb` offers a retrying form of `InTx`, with its attempt limit and a delay between attempts, for the outermost transaction only.
+- [x] **A retrying transaction**: `db.InTxRetry(ctx, sqldb.RetryConfig{Attempts, MinDelay, MaxDelay, TxOptions}, fn)` runs the transaction again after `ErrDeadlock` or `ErrSerialization`, with a jittered wait, for the outermost call only (ADR-015).
 
 ### 3.4 Health Checks (root package)
 
@@ -557,7 +557,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [x] `LogBuffer` — injectable slog capture: `Handler()`, `Entries()`, `Reset()`, `AssertHas(tb, LogEntry)` (string levels, subset attribute matching, JSON-normalized numbers)
 - [x] Tests + testable examples (`app_test.go`, `internal_test.go`, `example_test.go`; 95.5% coverage)
 - [ ] `NewTraceExporter` — trace span capture and assertion (depends on Phase 3.5)
-- [ ] **A test database** (design question): a pool of one connection inside a transaction that never commits, so requests served in the test's process see the test's rows and nothing outlives the test.
+- [x] **A test database**: `sqldbtest.Begin(t, db)` — one connection inside a transaction rolled back at the test's end; the application's transactions become savepoints, so requests served in the test's process see the test's rows and nothing outlives the test
 
 ---
 

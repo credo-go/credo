@@ -742,6 +742,33 @@ Nested calls use Bun savepoints. Savepoints cannot change isolation or read-only
 
 Treat commit errors carefully: they do not universally prove that the transaction was rolled back or that retrying is safe. Retry only when the particular driver/state classification provides a definite retry contract.
 
+A deadlock and a serialization failure are such a contract: the database rolled the transaction back, and the same work may succeed once the transaction it collided with is done. `db.InTxRetry` runs the callback again in a new transaction for those two kinds, after a short random wait, and returns every other error as `InTx` does:
+
+```go
+err := db.InTxRetry(ctx, sqldb.RetryConfig{
+    TxOptions: &sql.TxOptions{Isolation: sql.LevelSerializable},
+}, func(txCtx context.Context) error {
+    return s.ledger.Transfer(txCtx, from, to, amount)
+})
+```
+
+Work that belongs after the commit — a message to another service, a cache entry to clear — is registered with `db.AfterCommit` inside the callback. It runs once the outermost transaction has committed, and never when it rolls back:
+
+```go
+err := db.InTx(ctx, func(txCtx context.Context) error {
+    if err := s.orders.Create(txCtx, order); err != nil {
+        return err
+    }
+    return db.AfterCommit(txCtx, func(ctx context.Context) error {
+        return s.cache.Delete(ctx, "orders:"+order.CustomerID)
+    })
+})
+```
+
+A failure of that work is logged at Error and does not change what `InTx` returns, since the transaction has committed. The work is held in memory, so a process that exits right after the commit loses it; work that must not be lost is written in the transaction itself, as an outbox row, and delivered from there.
+
+The zero `RetryConfig` runs the transaction up to three times. Only the outermost call retries: inside another transaction `InTxRetry` runs once and returns the error to it. The callback runs again from the start, so it must not do work outside the database that a second run would repeat.
+
 Repository methods do not need a separate transaction parameter when they use `sqldb.DB` query proxies or raw helpers. The active transaction is picked up from `context.Context`.
 
 For multi-database applications, be careful:
