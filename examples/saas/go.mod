@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/credo-go/credo v0.0.0
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 )
 
 require (
