@@ -59,6 +59,32 @@ func TestProvideValue_RefusesUnusableNil(t *testing.T) {
 	})
 }
 
+// A typed nil constructor is refused at the call, as an untyped nil is,
+// rather than failing when the start or the first Resolve calls it.
+func TestProvideAndManage_RefuseTypedNilConstructor(t *testing.T) {
+	tests := []struct {
+		name string
+		bind func(app *credo.App)
+		want string
+	}{
+		{"Provide", func(app *credo.App) { app.Provide((func() *nilBuilt)(nil)) },
+			"credo: App.Provide[*credo_test.nilBuilt]: constructor must not be nil; " +
+				"want func(dependencies...) T or func(dependencies...) (T, error), which binds T"},
+		{"Manage", func(app *credo.App) { app.Manage((func() (*nilComponent, error))(nil)) },
+			"credo: App.Manage[func() (*credo_test.nilComponent, error)]: constructor must not be nil; " +
+				"want a component value, or func(dependencies...) C or func(dependencies...) (C, error) " +
+				"for a component type C"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := mustNew(t)
+			if got := mustPanicMessage(t, func() { tt.bind(app) }); got != tt.want {
+				t.Errorf("panic = %q\nwant    %q", got, tt.want)
+			}
+		})
+	}
+}
+
 type runSlice []string
 
 func (runSlice) Run(ctx context.Context) error {

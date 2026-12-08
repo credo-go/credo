@@ -189,8 +189,8 @@ func TestCompressResponseWriter_FlushAndInterfaces(t *testing.T) {
 	t.Run("push unavailable", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		cw := acquireCompressResponseWriter(rec, "gzip", 5, nil, nil)
-		if err := cw.Push("/asset.js", nil); err == nil {
-			t.Fatal("expected push unavailable error")
+		if err := cw.Push("/asset.js", nil); !errors.Is(err, http.ErrNotSupported) {
+			t.Fatalf("Push() = %v, want http.ErrNotSupported", err)
 		}
 	})
 
