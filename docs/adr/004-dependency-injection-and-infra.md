@@ -8,7 +8,7 @@ Dependency injection is a fundamental need for enterprise applications (ADR-001,
 
 1. **Business dependencies** (DB, repo, service): Each service requires different combinations. Must be explicit, mockable, and type-safe.
 
-2. **Infrastructure dependencies** (a logger today; metrics and tracing once they are designed): Nearly every service needs them. Passing each one as its own parameter to every constructor is verbose, but implicit injection — an embedded struct the framework populates by reflection — hides what a service depends on, which conflicts with Go's explicitness (Rejected Alternatives).
+2. **Infrastructure dependencies** (a logger): Nearly every service needs them. Passing each one as its own parameter to every constructor is verbose, but implicit injection — an embedded struct the framework populates by reflection — hides what a service depends on, which conflicts with Go's explicitness (Rejected Alternatives).
 
 ## Decision
 
@@ -58,7 +58,7 @@ Nothing framework-owned is bound in the container, so nothing needs protecting: 
 
 ### No Automatic Bindings
 
-Framework components are never bound in the container automatically; the one binding the framework makes is the `RawConfig` that `credo.New` loads or is given. A hidden binding collides with `credo.Override()` and with an application's second instance of the same type, and a binding is created where ownership is decided — by the application, at its registration call. Infrastructure that many constructors need is never a binding either: if the observability release gives constructors metrics or tracing, they arrive as `Infra` fields ([credo.Infra](#credoinfra-explicit-infrastructure-carrier)), not as types to resolve.
+Framework components are never bound in the container automatically; the one binding the framework makes is the `RawConfig` that `credo.New` loads or is given. A hidden binding collides with `credo.Override()` and with an application's second instance of the same type, and a binding is created where ownership is decided — by the application, at its registration call. Telemetry is not framework infrastructure in this sense: a service that measures a step takes OpenTelemetry's `trace.TracerProvider` or `metric.MeterProvider` as a constructor dependency, which the observability module binds as ordinary values when the application installs it ([ADR-014](014-observability.md#the-infra-shape-and-the-seams-v1-freezes)). The bindings are the application's, made by a module it chose, so nothing is bound automatically; the rule that telemetry would arrive as `Infra` fields was revised when an adapter and a service written against it showed that a constructor takes a provider as easily as any other dependency, while a field would put OpenTelemetry's API in the root graph or a Credo interface in front of it.
 
 ### Registration Options
 
@@ -121,7 +121,7 @@ The App's implementation, by contrast, is divided into internal parts, with no A
 
 ### credo.Infra: Explicit Infrastructure Carrier
 
-`credo.Infra` is a fixed struct defined by the framework; applications cannot add fields. It carries the component-scoped Logger. Metrics and tracing are deferred to the observability release, which decides whether and how they reach `Infra` ([ADR-014](014-observability.md)); the keyed-literal guard (`_ struct{}`) is deliberate, so that adding fields does not break existing `credo.Infra{Logger: ...}` literals.
+`credo.Infra` is a fixed struct defined by the framework; applications cannot add fields. It carries the component-scoped Logger, and v1 freezes it logger-only: telemetry reaches constructors as the observability module's bound providers ([ADR-014](014-observability.md#the-infra-shape-and-the-seams-v1-freezes)). The carrier is kept for what it does with one field: the scoped logger is produced for the constructor without taking `*slog.Logger` away from the application's own bindings, and the keyed-literal guard (`_ struct{}`) keeps a field added after v1 additive for every existing `credo.Infra{Logger: ...}` literal. It is not a promise that telemetry will fill it.
 
 When a constructor has a parameter of type `credo.Infra`, at any position, the container produces it instead of resolving a registration: a framework provider builds it from the App's logger (`credo.WithLogger`, else the one built from the `log` section, else the framework default stderr logger), scoped with a `component=<name>` attribute naming the binding the constructor builds ([One Key Names an Application Part](#one-key-names-an-application-part)). A constructor without such a parameter is pure constructor injection; the developer chooses per service, and `Infra` goes first by convention, like `context.Context`. The [container spec](../specs/container.md#credoinfra-----explicit-infrastructure-carrier) gives the struct, the detection rule and examples.
 
@@ -170,8 +170,8 @@ Rejected:
 | Container as parameter (service locator) | Dependencies not visible in signature, unclear what to mock in tests |
 | Struct tag injection (`credo:"inject"`) | Tag typos not caught at compile time, visual noise, field-scan reflection |
 | Setter injection (`SetLogger`, `SetTracer`) | Object returned from constructor is half-initialized, lifecycle problem, implicit |
-| Pure constructor params (each infra separate) | One parameter per infrastructure dependency in every constructor is verbose; `Infra` groups them into one |
-| A scoped `*slog.Logger` parameter in place of `Infra`, since the carrier holds one field | `Infra` forces keyed literals, so a field added later is additive for every constructor, while a carrier removed and needed again after v1 would break every constructor that takes a logger; a container that produced `*slog.Logger` by itself would take that type away from the application's own bindings; and the carrier pays on the day a second piece of infrastructure arrives, which the observability release decides ([ADR-014](014-observability.md)) |
+| Pure constructor params (each infra separate) | One parameter per infrastructure dependency in every constructor is verbose; `Infra` groups them into one. Telemetry providers are the exception: only a service that measures a step takes one, so they are ordinary dependencies ([ADR-014](014-observability.md#the-infra-shape-and-the-seams-v1-freezes)) |
+| A scoped `*slog.Logger` parameter in place of `Infra`, since the carrier holds one field | `Infra` forces keyed literals, so a field added later is additive for every constructor, while a carrier removed and needed again after v1 would break every constructor that takes a logger; a container that produced `*slog.Logger` by itself would take that type away from the application's own bindings; and the carrier keeps room for a field after v1 without promising one ([ADR-014](014-observability.md#the-infra-shape-and-the-seams-v1-freezes)) |
 | Container as separate public package | The API is a method of the App, the lifecycle runs on the DI graph, a package would export the framework-parameter hook, DI is already optional, and the root links only its allowlist (DI Stays in the Core) |
 | RequestScoped lifecycle | Go's `context.Context` + middleware pattern provides sufficient request-scoped dependency management without DI container complexity |
 | Hybrid embed (struct with embedded `credo.Infra` + resolved fields) | Reflective field population hides application boundaries. The Infra parameter beside visible constructor parameters is clearer and sufficient |
