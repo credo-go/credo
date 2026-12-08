@@ -155,6 +155,15 @@ type loopPolicy interface {
 	afterRun(ctx context.Context, res runResult) (wait time.Duration, stop bool)
 }
 
+// failedEventName is the event name the terminal "worker failed" line carries,
+// as OpenTelemetry's otel.event.name: it is the one worker record a machine
+// reads, and the observability module's log export maps the attribute to the
+// record's event name. Diagnostics carry none.
+const (
+	eventNameKey    = "otel.event.name"
+	failedEventName = "credo.worker.failed"
+)
+
 // runResult is what driveLoop hands a policy after one run.
 type runResult struct {
 	outcome     runOutcome
@@ -372,6 +381,7 @@ func (c *continuousPolicy) afterRun(ctx context.Context, res runResult) (time.Du
 		if reason == "restart_limit" {
 			failed = append(failed, "limit", restart.Limit)
 		}
+		failed = append(failed, eventNameKey, failedEventName)
 		r.logger.ErrorContext(ctx, "worker failed", failed...)
 		return waitNone, true
 	}
@@ -526,6 +536,7 @@ func (p *scheduledPolicy) finishRun(ctx context.Context, res runResult) (stop bo
 			"kind", string(KindScheduled),
 			"reason", "failure_limit",
 			"limit", limit,
+			eventNameKey, failedEventName,
 		)
 		return true
 	}
@@ -593,5 +604,6 @@ func (p *scheduledPolicy) logExhausted(ctx context.Context) {
 		"kind", string(KindScheduled),
 		"reason", "schedule_exhausted",
 		"schedule", p.r.def.scheduleExpr(),
+		eventNameKey, failedEventName,
 	)
 }

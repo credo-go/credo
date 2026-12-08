@@ -399,7 +399,7 @@ ResultFilter: func(ex *credo.Exchange) bool {
 
 - **Logger** routes access records to a dedicated sink, for example a JSON logger on its own file. It receives the standard fields and an explicit request ID, but it is not derived from `c.Logger()` and therefore does not inherit attributes added with `c.AddLogAttrs` or `c.SetLogger`.
 
-When the final served path differs from the client path because of `middleware.Rewrite()`, the entry includes `path_original`. When a route matched, it also carries `route`, the registered pattern (`/v1/jobs/{job_id}`) rather than the concrete path. Credo does not transform log fields itself; a deployment that must not persist identifiers from paths keeps `route` and drops `path`/`path_original` in the configured logger, using `slog.HandlerOptions.ReplaceAttr`.
+When the final served path differs from the client path because of `middleware.Rewrite()`, the entry includes `path_original`. Every entry carries `otel.event.name=credo.http.access`, which names the record's class for a log pipeline. When a route matched, it also carries `route`, the registered pattern (`/v1/jobs/{job_id}`) rather than the concrete path. Credo does not transform log fields itself; a deployment that must not persist identifiers from paths keeps `route` and drops `path`/`path_original` in the configured logger, using `slog.HandlerOptions.ReplaceAttr`.
 
 The access log is one observer of the final response. `app.AddObserver(o)` adds another — a metrics exporter, an audit sink — that receives the same `*credo.Exchange`, with the classified error code and whether a panic was recovered besides the fields above; observers run in registration order, and one that panics is logged and skipped while the next one still runs:
 

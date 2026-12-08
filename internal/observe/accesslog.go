@@ -35,6 +35,14 @@ func BelowMinLevel(status int, minLevel slog.Leveler) bool {
 	return Level(status) < minLevel.Level()
 }
 
+// EventNameKey is the attribute that names the event class of a record a
+// machine reads, OpenTelemetry's otel.event.name; the observability module's
+// log export maps it to the record's event name.
+const EventNameKey = "otel.event.name"
+
+// AccessEventName is the event name of the access record.
+const AccessEventName = "credo.http.access"
+
 // EmitAccessLog writes the single "request completed" entry for rec at level,
 // the status-derived level the caller found the logger enabled for, with the
 // application's attributes app, when there are any, in the reserved
@@ -43,6 +51,8 @@ func BelowMinLevel(status int, minLevel slog.Leveler) bool {
 // package, so callers collect the per-request primitives).
 func EmitAccessLog(ctx context.Context, logger *slog.Logger, level slog.Level, rec AccessLogRecord, app []slog.Attr) {
 	attrs, n := AccessLogAttrs(rec)
+	attrs[n] = slog.String(EventNameKey, AccessEventName)
+	n++
 	if len(app) != 0 {
 		attrs[n] = slog.Attr{Key: AppAttrsKey, Value: slog.GroupValue(app...)}
 		n++
@@ -53,12 +63,12 @@ func EmitAccessLog(ctx context.Context, logger *slog.Logger, level slog.Level, r
 // AccessLogAttrs builds the common structured attributes for rec. path_original
 // is added only when the served path differs from the client path, route only
 // when a route matched (its registered pattern, never a concrete value), and
-// request_id only when rec.RequestID is non-empty. The array keeps one slot
-// free for the application's group.
-func AccessLogAttrs(rec AccessLogRecord) ([11]slog.Attr, int) {
+// request_id only when rec.RequestID is non-empty. The array keeps two slots
+// free, for the event name and the application's group.
+func AccessLogAttrs(rec AccessLogRecord) ([12]slog.Attr, int) {
 	const baseAccessLogAttrCount = 7
 
-	var attrs [11]slog.Attr
+	var attrs [12]slog.Attr
 	attrs[0] = slog.String("method", rec.Method)
 	attrs[1] = slog.String("path", rec.Path)
 	attrs[2] = slog.Int("status", rec.Status)

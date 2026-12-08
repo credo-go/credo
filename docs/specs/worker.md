@@ -534,7 +534,7 @@ All lines carry `component=worker:<name>`, the worker's component name — the k
 | `worker run failed` | Error | `worker`, `kind`, `error`, `run_id`, `duration`; continuous adds `restarts`, `next_restart_in` when a restart is planned and `unexpected_exit=true` for outcome 6; scheduled adds `scheduled_at`, `consecutive_failures` and `timed_out=true` for outcome 2; `stack` for a panic |
 | `worker run completed` | Debug | `worker`, `kind`, `run_id`, `scheduled_at`, `duration` (scheduled only) |
 | `worker activations skipped` | Warn | `worker`, `skipped`, `first_scheduled_at`, `last_scheduled_at` |
-| `worker failed` | Error | `worker`, `kind`, `reason`; `limit` for `restart_limit` and `failure_limit`; `schedule` for `schedule_exhausted` |
+| `worker failed` | Error | `worker`, `kind`, `reason`, `otel.event.name=credo.worker.failed`; `limit` for `restart_limit` and `failure_limit`; `schedule` for `schedule_exhausted` |
 | `worker stopped` | Info | `worker`, `kind`, `status`, `reason` (`shutdown` or `failed`) |
 
 `worker failed` is the single terminal line, written once when the worker becomes `failed`:
@@ -547,6 +547,7 @@ All lines carry `component=worker:<name>`, the worker's component name — the k
 | `schedule_exhausted` | the schedule has no future activation |
 
 - `next_restart_in` is the delay the [backoff](#restart-backoff) selected for the next restart. The restart decision is made before the line is written, so the attribute is omitted when the failure ended the worker and when shutdown was already observed; it is never written as zero to mean "no restart". Each failed run writes exactly one `worker run failed` line, followed by `worker failed` when it ended the worker. A cancellation that arrives after the line was written still ends the loop, so the attribute is a plan, not a promise.
+- `worker failed` is the one worker record a machine reads, so it carries `otel.event.name=credo.worker.failed`, the event class the observability module's log export maps to the record's event name; the other lines are diagnostics and carry none.
 - `reason=failed` on the stop line stays at Info: the preceding `worker failed` line is the alerting signal, one rule for every kind; the stop line is lifecycle bookkeeping.
 - A graceful stop writes no line of its own besides `worker stopped`.
 - Successful scheduled runs are logged at Debug only. Liveness is answered by `Snapshot()`, `Lookup()` and readiness; logs are the audit trail.

@@ -74,7 +74,7 @@ infra.Logger = appLogger.With("component", "primary")
 rbacMW := rbac.NewMiddleware(app.NewInfra("rbac")) // logs component=rbac
 ```
 
-A stable event identity for framework records is the observability release's; it adds a key and renames none.
+The framework's machine-read records name their event class with `otel.event.name` — the access record `credo.http.access`, the worker's `worker failed` line `credo.worker.failed` — and plain diagnostics carry none ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)).
 
 ### The Context Carrier
 
