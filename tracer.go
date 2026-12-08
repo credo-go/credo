@@ -2,6 +2,7 @@ package credo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -142,7 +143,7 @@ func (app *App) endTrace(c *Context, end func(*Exchange)) {
 // tracerPanicked logs a panic recovered from the request tracer as a
 // framework Error diagnostic. http.ErrAbortHandler is re-panicked.
 func (app *App) tracerPanicked(c *Context, rvr any) {
-	if err, ok := rvr.(error); ok && err == http.ErrAbortHandler {
+	if err, ok := rvr.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 		panic(rvr)
 	}
 	r := c.request.Request
