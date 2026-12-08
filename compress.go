@@ -266,7 +266,7 @@ func (w *compressResponseWriter) Push(target string, opts *http.PushOptions) err
 	if pusher, ok := w.ResponseWriter.(http.Pusher); ok {
 		return pusher.Push(target, opts)
 	}
-	return errors.New("credo: http.Pusher is unavailable")
+	return http.ErrNotSupported
 }
 
 func (w *compressResponseWriter) Unwrap() http.ResponseWriter {

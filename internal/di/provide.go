@@ -241,6 +241,9 @@ func inspectConstructor(constructor any) (*constructorProvider, error) {
 	if ct.Kind() != reflect.Func {
 		return nil, fmt.Errorf("constructor must be a function, got %s", ct.Kind())
 	}
+	if cv.IsNil() {
+		return nil, errors.New("constructor must not be nil")
+	}
 
 	numOut := ct.NumOut()
 	if numOut == 0 || numOut > 2 {
