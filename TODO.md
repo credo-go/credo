@@ -512,6 +512,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [x] **`Exchange` against OpenTelemetry's HTTP server conventions** (design question) — decided: the record gains read-only methods for what the conventions read ([ADR-014](docs/adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)); implemented under the [v1 Gate](#v1-gate) (2026-12-08)
 - [ ] Auto-wired on `app.New()` with zero-config defaults
 - [ ] No-op defaults, sampling config, and cost guardrails from day one
+- [ ] The module's features on the seams ADR-014 froze (`UseRequestTracer`, `Workers.UseRunTracer`, `UseLogHandler`, the bound providers): OTLP push beside the Prometheus pull endpoint, SQL statement spans with literal values written as placeholders, spans for outbound HTTP attempts (its transport passed with `httpclient.WithBaseTransport`), cache calls and mail, reload metrics ([ADR-020](docs/adr/020-reload-and-partial-config-reload.md)), and a test exporter that fails a test when a planted marker value reaches an exported span; may ship after v1.0.0
 - [ ] Tests
 - [ ] Update NOTICES
 
@@ -578,6 +579,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [ ] `app.Subscribe("topic", handler)` registration
 - [ ] Typed in-process events — generics sugar over the channel backend (absorbs the old `app.Emit()`/`app.On()` plan)
 - [ ] Outbox pattern for DB transaction safety (later — `store` + `pubsub` integration)
+- [ ] Span links for message consumers, following the rule [ADR-014](docs/adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes) records
 - [ ] Backend implementations (demand-driven, one at a time): `pubsub/redis/` first (shares the Redis story with store contracts), then NATS / Kafka
 - [ ] Tests
 - [ ] Update NOTICES
