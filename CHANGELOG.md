@@ -17,6 +17,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 ### Added
 
 - `App.UseRequestTracer` and `RequestTracer`: the one tracer, called at the executor's entry before the request ID, whose context the request's context starts from and whose end function sees the final `Exchange` after the observers; health probes are not traced.
+- `App.UseLogHandler`: one wrap over the handler the App's logger writes through, the live `log` section's and `WithLogger`'s included, applied to every logger already derived from it and kept across a reload.
 - `Workers.UseRunTracer` and `WorkerRunTracer`: one tracer around each scheduled run, whose context the run receives and the run's records are written with, and whose end function sees the run's error.
 - `Exchange.Scheme`, `Host`, `Proto`, `PeerAddr`, `RequestHeader` and `ResponseHeader`: what OpenTelemetry's HTTP server conventions read from the final exchange. `PeerAddr` is the transport peer, where `RemoteAddr` stays the client a trusted proxy forwarded for.
 

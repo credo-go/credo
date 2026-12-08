@@ -124,8 +124,8 @@ func TestLogSection_Absent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if _, ok := app.Logger().Handler().(*slog.TextHandler); !ok {
-		t.Fatalf("logger handler = %T, want the framework default text handler", app.Logger().Handler())
+	if credo.AppLogInner(app) != credo.DefaultLogHandler() {
+		t.Fatalf("logger writes through %T, want the framework default handler", credo.AppLogInner(app))
 	}
 	if out.String() != "" {
 		t.Fatalf("the section logger wrote without a section: %s", out.String())
@@ -192,8 +192,8 @@ func TestLogSection_WithLoggerWins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New with WithLogger read the log section: %v", err)
 	}
-	if app.Logger() != logger {
-		t.Fatal("App.Logger is not the logger given with WithLogger")
+	if credo.AppLogInner(app) != logger.Handler() {
+		t.Fatal("App.Logger does not write through the handler of the logger given with WithLogger")
 	}
 	app.Logger().Info("probe")
 	if out.String() != "" || !strings.Contains(own.String(), "probe") {

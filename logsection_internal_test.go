@@ -36,7 +36,7 @@ func (b *lockedBuffer) String() string {
 func TestSectionHandler_DerivedHandlersFollowASwap(t *testing.T) {
 	var buf lockedBuffer
 	out := newLogOutput(&buf, logConfig{})
-	root := slog.New(&sectionHandler{out: out})
+	root := slog.New(&appHandler{out: out})
 	before := root.With("a", 1).WithGroup("g").With("b", 2)
 
 	before.Info("text record", "c", 3)
@@ -76,7 +76,7 @@ func TestSectionHandler_DerivedHandlersFollowASwap(t *testing.T) {
 // under the race detector.
 func TestSectionHandler_ConcurrentSwap(t *testing.T) {
 	out := newLogOutput(io.Discard, logConfig{})
-	root := slog.New(&sectionHandler{out: out})
+	root := slog.New(&appHandler{out: out})
 	component := root.With("component", "orders")
 
 	var wg sync.WaitGroup

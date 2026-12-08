@@ -343,3 +343,20 @@ func BenchmarkServeHTTP_QueryParamMulti(b *testing.B) {
 		app.ServeHTTP(w, r)
 	}
 }
+
+// BenchmarkServeHTTP_AccessLog measures a request whose access record is
+// written through the App's logger, a text handler that discards.
+func BenchmarkServeHTTP_AccessLog(b *testing.B) {
+	app := mustNewBench(b)
+	app.UseAccessLog()
+	app.GET("/users/{id}", func(ctx *credo.Context) error {
+		return ctx.Response().Text(http.StatusOK, ctx.Request().RouteParam("id"))
+	})
+	w := newNoopResponseWriter()
+	r := httptest.NewRequest(http.MethodGet, "/users/42", nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		clear(w.h)
+		app.ServeHTTP(w, r)
+	}
+}
