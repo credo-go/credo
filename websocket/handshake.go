@@ -162,11 +162,14 @@ func (s *Server) acceptConn(ctx *credo.Context, selectedProtocol string) (*conne
 		return nil, credo.NewHTTPError(status).WithInternal(err)
 	}
 
-	connectionCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx.Context()))
+	// The connection outlives the upgrade request's cancellation but keeps
+	// its values, a span among them, which its records are written with.
+	logCtx := context.WithoutCancel(ctx.Context())
+	connectionCtx, cancel := context.WithCancelCause(logCtx)
 	conn := newConn(raw, connectionCtx, s.config.readLimit)
 	return &connectionRecord{
 		conn: conn, close: conn.Close, closeNow: raw.CloseNow,
-		cancel: cancel, logger: logger,
+		cancel: cancel, logger: logger, logCtx: logCtx,
 		connectionID: connectionID, requestID: ctx.RequestID(), route: route,
 		subprotocol: conn.Subprotocol(), startedAt: time.Now(), closeDone: make(chan struct{}),
 	}, nil

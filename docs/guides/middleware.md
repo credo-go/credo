@@ -194,7 +194,7 @@ func RequestTimer(next credo.Handler) credo.Handler {
         err := next(c)
 
         duration := time.Since(start)
-        slog.Info("request duration",
+        c.Logger().InfoContext(c.Context(), "request duration",
             "path", c.Request().URL.Path,
             "duration", duration,
         )
@@ -260,7 +260,7 @@ func ErrorEnricher(next credo.Handler) credo.Handler {
     return func(c *credo.Context) error {
         err := next(c)
         if err != nil {
-            slog.Error("handler failed",
+            c.Logger().ErrorContext(c.Context(), "handler failed",
                 "path", c.Request().URL.Path,
                 "error", err,
             )
@@ -348,7 +348,7 @@ app.UseRequestID(credo.RequestIDConfig{
 
 func myHandler(c *credo.Context) error {
     reqID := c.RequestID() // "" when UseRequestID is not installed
-    c.Logger().Info("processing")
+    c.Logger().InfoContext(c.Context(), "processing")
     return c.Response().JSON(200, map[string]string{"id": reqID})
 }
 ```
@@ -399,7 +399,7 @@ ResultFilter: func(ex *credo.Exchange) bool {
 
 - **Logger** routes access records to a dedicated sink, for example a JSON logger on its own file. It receives the standard fields and an explicit request ID, but it is not derived from `c.Logger()` and therefore does not inherit attributes added with `c.AddLogAttrs` or `c.SetLogger`.
 
-When the final served path differs from the client path because of `middleware.Rewrite()`, the entry includes `path_original`. When a route matched, it also carries `route`, the registered pattern (`/v1/jobs/{job_id}`) rather than the concrete path. Credo does not transform log fields itself; a deployment that must not persist identifiers from paths keeps `route` and drops `path`/`path_original` in the configured logger, using `slog.HandlerOptions.ReplaceAttr`.
+When the final served path differs from the client path because of `middleware.Rewrite()`, the entry includes `path_original`. Every entry carries `otel.event.name=credo.http.access`, which names the record's class for a log pipeline. When a route matched, it also carries `route`, the registered pattern (`/v1/jobs/{job_id}`) rather than the concrete path. Credo does not transform log fields itself; a deployment that must not persist identifiers from paths keeps `route` and drops `path`/`path_original` in the configured logger, using `slog.HandlerOptions.ReplaceAttr`.
 
 The access log is one observer of the final response. `app.AddObserver(o)` adds another — a metrics exporter, an audit sink — that receives the same `*credo.Exchange`, with the classified error code and whether a panic was recovered besides the fields above; observers run in registration order, and one that panics is logged and skipped while the next one still runs:
 
@@ -414,6 +414,8 @@ app.AddObserver(latency{hist: h})
 ```
 
 `ex.Context()` is the request's context as it stands when the response is final, with every value set during the request; it may be kept after `Observe` returns.
+
+Tracing encloses more than an observer sees. `app.UseRequestTracer(t)` installs the App's one tracer, which the observability module provides: it is called at the executor's entry, before the request ID and every middleware, returns the context the request's context starts from (a span, which the handler's records and `ex.Context()` carry) and an end function called after the observers with the final `Exchange`. Health probes are not traced.
 
 Turning access logging off does not silence anything else: panic records, server errors, lifecycle, health and application logs keep flowing through their normal loggers and levels.
 
@@ -547,7 +549,7 @@ Rejections return a centralized 403 error envelope; the detector's reason is log
 ```go
 middleware.CSRF(middleware.CSRFConfig{
     ErrorHandler: func(c *credo.Context, err error) error {
-        c.Logger().Warn("csrf rejected", "origin", c.Request().Header.Get("Origin"))
+        c.Logger().WarnContext(c.Context(), "csrf rejected", "origin", c.Request().Header.Get("Origin"))
         return credo.NewHTTPError(http.StatusForbidden)
     },
 })

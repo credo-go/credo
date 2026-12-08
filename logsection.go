@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/credo-go/credo/config"
@@ -77,22 +78,25 @@ const logSectionRemedy = `"log" is the framework's section, with the keys log.le
 // stderr, as the framework default logger does. Tests replace it.
 var logSectionOutput io.Writer = os.Stderr
 
-// resolveLogger returns the App's logger: the one given with [WithLogger],
-// else one built from the "log" section when the configuration has it, else
-// the framework default. With WithLogger the section is not read at all, as
-// the TLS files are not read with WithTLSConfig.
+// resolveLogger returns the output the App's logger writes through: the
+// handler of the logger given with [WithLogger], else one built from the
+// "log" section when the configuration has it, else the framework default's.
+// With WithLogger the section is not read at all, as the TLS files are not
+// read with WithTLSConfig. The App's logger is slog.New(&appHandler{out}),
+// so [App.UseLogHandler] can wrap the output for every logger derived from
+// it.
 //
 // The section follows the "server" section's path: read through its
 // descriptor when the configuration has the key, absent meaning the
 // defaults. A *config.Config holds it as a live section, so a reload applies
 // a new level and a new format; any other RawConfig cannot reload, and the
 // section is decoded once.
-func resolveLogger(o *appOptions) (*slog.Logger, error) {
+func resolveLogger(o *appOptions) (*logOutput, error) {
 	if o.logger != nil {
-		return o.logger, nil
+		return newHandlerOutput(o.logger.Handler()), nil
 	}
 	if !o.rawConfig.Exists(string(logSection)) {
-		return defaultLogger, nil
+		return newHandlerOutput(defaultLogger.Handler()), nil
 	}
 	if _, reloads := o.rawConfig.(*config.Config); !reloads {
 		cfg, err := logSection.Decode(o.rawConfig)
@@ -103,7 +107,7 @@ func resolveLogger(o *appOptions) (*slog.Logger, error) {
 		if err != nil {
 			return nil, fmt.Errorf("credo: invalid log config: %w; %s", err, logSectionRemedy)
 		}
-		return slog.New(&sectionHandler{out: newLogOutput(logSectionOutput, cfg)}), nil
+		return newLogOutput(logSectionOutput, cfg), nil
 	}
 	live, err := logSection.Live(o.rawConfig)
 	if err != nil {
@@ -114,34 +118,96 @@ func resolveLogger(o *appOptions) (*slog.Logger, error) {
 		out.apply(next)
 		return nil
 	})
-	return slog.New(&sectionHandler{out: out}), nil
+	return out, nil
 }
 
-// logOutput is what every logger derived from the section's logger shares:
-// the level, in a slog.LevelVar, and the handler the format selects, behind
-// one atomic pointer. A reload sets the first and swaps the second.
+// UseLogHandler wraps the handler the App's logger writes through: the
+// handler of the logger given with [WithLogger], else the "log" section's,
+// else the framework default's. The wrap applies to every logger derived
+// from the App's logger, those derived before the call included — the
+// components' scoped loggers, [Context.Logger] and the framework's own
+// records — and a reload of the "log" section re-applies it to the handler
+// the new format selects, so the new level and format reach the records it
+// passes on. An observability module installs it to add the span of a
+// record's context to the record.
+//
+// The wrap is called with the current handler and returns the one the App's
+// logger writes through; it must pass records on to it. A dedicated logger
+// given to a feature's configuration, such as [AccessLogConfig.Logger], is
+// not the App's and is not wrapped.
+//
+// UseLogHandler panics for a nil wrap or one that returns a nil handler,
+// when called twice, and after the App was prepared or shut down.
+func (app *App) UseLogHandler(wrap func(slog.Handler) slog.Handler) {
+	if wrap == nil {
+		panic("credo: App.UseLogHandler: nil wrap")
+	}
+	app.installFeature("App.UseLogHandler", func() {
+		if app.logWrapped {
+			panic("credo: App.UseLogHandler called twice; install one wrap")
+		}
+		app.logOut.setWrap(wrap)
+		app.logWrapped = true
+	})
+}
+
+// logOutput is what every logger derived from the App's logger shares: the
+// handler they write through, behind one atomic pointer, and for the "log"
+// section the level, in a slog.LevelVar. A reload of the section sets the
+// level and, for a new format, swaps the handler; [App.UseLogHandler] swaps
+// it for the wrapped one.
 type logOutput struct {
-	w     io.Writer
+	w     io.Writer // the section's output; nil for a given handler
 	level slog.LevelVar
-	base  atomic.Pointer[logBase]
+
+	mu   sync.Mutex // serializes apply and setWrap
+	wrap func(slog.Handler) slog.Handler
+	base atomic.Pointer[logBase]
 }
 
 // logBase is one generation of the output's handler.
 type logBase struct {
 	json    bool
-	handler slog.Handler
+	inner   slog.Handler // the handler the format selects, or the given one
+	handler slog.Handler // inner, wrapped when a wrap is installed
 }
 
-// newLogOutput builds the output for cfg, which has been validated.
+// newLogOutput builds the output of the "log" section for cfg, which has
+// been validated.
 func newLogOutput(w io.Writer, cfg logConfig) *logOutput {
 	o := &logOutput{w: w}
 	o.apply(cfg)
 	return o
 }
 
+// newHandlerOutput builds the output that writes through h, the handler of
+// the logger given with WithLogger or of the framework default.
+func newHandlerOutput(h slog.Handler) *logOutput {
+	o := &logOutput{}
+	o.base.Store(&logBase{inner: h, handler: h})
+	return o
+}
+
+// setWrap installs wrap over the current handler and every later one. It
+// panics, installing nothing, when wrap returns nil.
+func (o *logOutput) setWrap(wrap func(slog.Handler) slog.Handler) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	cur := o.base.Load()
+	h := wrap(cur.inner)
+	if h == nil {
+		panic("credo: App.UseLogHandler: the wrap returned a nil handler")
+	}
+	o.wrap = wrap
+	o.base.Store(&logBase{json: cur.json, inner: cur.inner, handler: h})
+}
+
 // apply sets the level and, when the format changed, swaps the handler. cfg
 // has been validated; a value that does not parse keeps what the output had.
+// A wrap that returns nil for the new handler leaves it unwrapped.
 func (o *logOutput) apply(cfg logConfig) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	if level, err := cfg.level(); err == nil {
 		o.level.Set(level)
 	}
@@ -153,19 +219,25 @@ func (o *logOutput) apply(cfg logConfig) {
 		return
 	}
 	opts := &slog.HandlerOptions{Level: &o.level}
-	base := &logBase{json: json, handler: slog.NewTextHandler(o.w, opts)}
+	var inner slog.Handler = slog.NewTextHandler(o.w, opts)
 	if json {
-		base.handler = slog.NewJSONHandler(o.w, opts)
+		inner = slog.NewJSONHandler(o.w, opts)
 	}
-	o.base.Store(base)
+	handler := inner
+	if o.wrap != nil {
+		if h := o.wrap(inner); h != nil {
+			handler = h
+		}
+	}
+	o.base.Store(&logBase{json: json, inner: inner, handler: handler})
 }
 
-// sectionHandler is the slog.Handler of the logger built from the "log"
-// section. It writes through the output's current handler, so a format
-// change reaches every logger derived from it: a handler derived with
-// WithAttrs or WithGroup keeps the steps that derived it and replays them on
-// the new handler the first time it is used after a swap.
-type sectionHandler struct {
+// appHandler is the slog.Handler of the App's logger. It writes through the
+// output's current handler, so a format change and a wrap reach every logger
+// derived from it: a handler derived with WithAttrs or WithGroup keeps the
+// steps that derived it and replays them on the new handler the first time
+// it is used after a swap.
+type appHandler struct {
 	out *logOutput
 	// steps are the WithAttrs and WithGroup calls that lead from the
 	// output's handler to this one, in order. Never modified.
@@ -188,24 +260,24 @@ func (s handlerStep) apply(h slog.Handler) slog.Handler {
 	return h.WithAttrs(s.attrs)
 }
 
-// derivedHandler is a sectionHandler's handler for one generation.
+// derivedHandler is an appHandler's handler for one generation.
 type derivedHandler struct {
 	base    *logBase
 	handler slog.Handler
 }
 
-// Enabled reports whether level is at or above the section's level.
-func (h *sectionHandler) Enabled(_ context.Context, level slog.Level) bool {
-	return level >= h.out.level.Level()
+// Enabled reports whether the current handler writes records of level.
+func (h *appHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.current().handler.Enabled(ctx, level)
 }
 
 // Handle writes the record with the output's current handler.
-func (h *sectionHandler) Handle(ctx context.Context, r slog.Record) error {
+func (h *appHandler) Handle(ctx context.Context, r slog.Record) error {
 	return h.current().handler.Handle(ctx, r)
 }
 
 // WithAttrs returns a handler whose records carry attrs.
-func (h *sectionHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+func (h *appHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	if len(attrs) == 0 {
 		return h
 	}
@@ -213,7 +285,7 @@ func (h *sectionHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 }
 
 // WithGroup returns a handler whose later attributes are in the group name.
-func (h *sectionHandler) WithGroup(name string) slog.Handler {
+func (h *appHandler) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
 	}
@@ -223,11 +295,11 @@ func (h *sectionHandler) WithGroup(name string) slog.Handler {
 // derive returns the handler one step after h. The step is applied to h's
 // current handler at once, so a With call costs what it costs slog's own
 // handlers, and is replayed only after a format change.
-func (h *sectionHandler) derive(step handlerStep) *sectionHandler {
+func (h *appHandler) derive(step handlerStep) *appHandler {
 	steps := make([]handlerStep, len(h.steps)+1)
 	copy(steps, h.steps)
 	steps[len(h.steps)] = step
-	child := &sectionHandler{out: h.out, steps: steps}
+	child := &appHandler{out: h.out, steps: steps}
 	cur := h.current()
 	child.derived.Store(&derivedHandler{base: cur.base, handler: step.apply(cur.handler)})
 	return child
@@ -236,7 +308,7 @@ func (h *sectionHandler) derive(step handlerStep) *sectionHandler {
 // current returns h's handler for the output's current generation, deriving
 // it when the output's handler was swapped since h last wrote. Two goroutines
 // that derive at once store equal handlers.
-func (h *sectionHandler) current() *derivedHandler {
+func (h *appHandler) current() *derivedHandler {
 	base := h.out.base.Load()
 	if d := h.derived.Load(); d != nil && d.base == base {
 		return d

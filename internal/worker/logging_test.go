@@ -482,6 +482,14 @@ func TestLogging_WorkerFailedLine(t *testing.T) {
 					}
 				}
 				loggingAssertAbsent(t, line, tc.absent...)
+				// The terminal line is a machine-read record and names its
+				// event; the run's failure line is a diagnostic and does not.
+				if got := line.Attrs["otel.event.name"]; got != "credo.worker.failed" {
+					t.Errorf("otel.event.name = %v, want credo.worker.failed", got)
+				}
+				for _, entry := range loggingLines(logs, "w", "worker run failed") {
+					loggingAssertAbsent(t, entry, "otel.event.name")
+				}
 
 				// The terminal line precedes the stop line and, when a run ended
 				// the worker, follows that run's failure line.

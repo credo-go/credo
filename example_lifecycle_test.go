@@ -208,3 +208,29 @@ func ExampleApp_AddObserver() {
 	// GET /orders/{id} 409 conflict req-1 acme
 	// 409 req-1
 }
+
+// The request tracer opens a scope at the executor's entry and ends it with
+// the final Exchange, after the observers; a health probe is not traced.
+func ExampleApp_UseRequestTracer() {
+	type spanKey struct{}
+	app := newExampleApp()
+	app.UseHealth()
+	app.UseRequestTracer(func(r *http.Request) (context.Context, func(*credo.Exchange)) {
+		ctx := context.WithValue(r.Context(), spanKey{}, "span-1")
+		return ctx, func(ex *credo.Exchange) {
+			fmt.Println("end", ex.Context().Value(spanKey{}), ex.Route().Pattern, ex.Status())
+		}
+	})
+	app.GET("/orders/{id}", func(c *credo.Context) error {
+		fmt.Println("handler", c.Context().Value(spanKey{}))
+		return c.Response().NoContent(http.StatusNoContent)
+	})
+
+	for _, path := range []string{"/orders/7", "/missing", "/health"} {
+		app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	}
+	// Output:
+	// handler span-1
+	// end span-1 /orders/{id} 204
+	// end span-1  404
+}

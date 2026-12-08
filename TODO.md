@@ -512,6 +512,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [x] **`Exchange` against OpenTelemetry's HTTP server conventions** (design question) — decided: the record gains read-only methods for what the conventions read ([ADR-014](docs/adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)); implemented under the [v1 Gate](#v1-gate) (2026-12-08)
 - [ ] Auto-wired on `app.New()` with zero-config defaults
 - [ ] No-op defaults, sampling config, and cost guardrails from day one
+- [ ] The module's features on the seams ADR-014 froze (`UseRequestTracer`, `Workers.UseRunTracer`, `UseLogHandler`, the bound providers): OTLP push beside the Prometheus pull endpoint, SQL statement spans with literal values written as placeholders, spans for outbound HTTP attempts (its transport passed with `httpclient.WithBaseTransport`), cache calls and mail, reload metrics ([ADR-020](docs/adr/020-reload-and-partial-config-reload.md)), and a test exporter that fails a test when a planted marker value reaches an exported span; may ship after v1.0.0
 - [ ] Tests
 - [ ] Update NOTICES
 
@@ -578,6 +579,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [ ] `app.Subscribe("topic", handler)` registration
 - [ ] Typed in-process events — generics sugar over the channel backend (absorbs the old `app.Emit()`/`app.On()` plan)
 - [ ] Outbox pattern for DB transaction safety (later — `store` + `pubsub` integration)
+- [ ] Span links for message consumers, following the rule [ADR-014](docs/adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes) records
 - [ ] Backend implementations (demand-driven, one at a time): `pubsub/redis/` first (shares the Redis story with store contracts), then NATS / Kafka
 - [ ] Tests
 - [ ] Update NOTICES
@@ -669,11 +671,10 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 
 > Outbound HTTP with retry/timeout/logging/trace propagation is universal in enterprise services. Built as a composable `http.RoundTripper` chain — works with existing stdlib tooling. **The lean core ships independently of Phase 3.5**; tracing/metrics hooks land when observability does. No `app.HTTPClient()` sugar — plain DI at application boundaries.
 
-- [x] `httpclient.New(opts...)` — `*http.Client` factory with canonical RoundTripper chain: Client.Timeout → retry → logging → trace → base; composable `NewRetryTransport`/`NewLoggingTransport`/`NewTraceTransport` exports; spec: [`docs/specs/httpclient.md`](docs/specs/httpclient.md)
+- [x] `httpclient.New(opts...)` — `*http.Client` factory with canonical RoundTripper chain: Client.Timeout → retry → logging → base; composable `NewRetryTransport`/`NewLoggingTransport` exports; spec: [`docs/specs/httpclient.md`](docs/specs/httpclient.md)
 - [x] `WithTimeout`, `WithRetry(cfg ...RetryConfig)` — full-jitter backoff; `DefaultRetryIf` never retries POST/429/context cancellation; GetBody-only body replay; exhaustion returns the last response unchanged
 - [x] RFC 10008 QUERY outbound semantics — default retry recognizes QUERY; `New` preserves replayable QUERY across 301/302, returns non-replayable 3xx unchanged, and leaves 303/307/308 to stdlib behavior
 - [x] Structured request/response logging via `WithLogging(*slog.Logger)` — package is stdlib-only; one line per attempt, query string + userinfo stripped, 5xx→Error / 4xx→Warn / else Info
-- [x] W3C `traceparent` propagation via `WithTracePropagation()` + `TraceContextFromRequest`/`SetTraceContext`/`GetTraceContext`; child span ID per attempt, invalid inbound → new root
 - [ ] Request/response metrics — duration histogram, status counter (depends on Phase 3.5)
 - [ ] Circuit breaker — deferred (keep the core lean; revisit on demand)
 - [x] Tests _(33 tests + 32 subtests across 4 files: retry/backoff/replay, level mapping + redaction, W3C parse/derive table, chain-order integration)_
@@ -736,13 +737,13 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 **Must land before v1** (each touches a surface that v1 freezes):
 
 - [x] **Phase 3.5 observability — the `Infra` shape decision** — `credo.Infra` stays logger-only for v1; telemetry reaches a constructor as OpenTelemetry's `trace.TracerProvider` and `metric.MeterProvider`, which the observability module binds as ordinary values; the root package takes no OpenTelemetry type; the tracing wrap is one root hook with two ends at the executor's entry; an unconfigured module installs no hook. Decided by an adapter module and a service written against it, with the evidence in [ADR-014](docs/adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes); ADR-004, ADR-010 and ADR-023 record their part (2026-12-08). The root surface it requires:
-  - [ ] The tracing hook: one registration, called at the executor's entry before the request ID, returning the request's starting context and an end function called after the observers with the final `Exchange`; a panic in either end contained; health probes not passed to it ([ADR-010](docs/adr/010-middleware-architecture.md#framework-features-around-the-user-chain))
-  - [ ] `Exchange` gains the scheme, the host, the protocol version, the transport peer's address and port, and request and response header values by name, as read-only methods; `error.type` comes from `ErrorCode`, else the status
-  - [ ] `httpclient`'s manual `traceparent` API (`TraceContext`, `TraceContextFromRequest`, `SetTraceContext`, `GetTraceContext`, `NewTraceTransport`, `WithTracePropagation`) is removed in favour of the module's propagating transport, under its own **BREAKING** heading
-  - [ ] The access record and the worker's `worker failed` record carry `otel.event.name` (`credo.http.access`, `credo.worker.failed`); plain diagnostics none
-  - [ ] A registration on the App that wraps the handler its logger writes through, the live `log` section's included, applied to every logger already derived from it
-  - [ ] A hook around each scheduled worker run on the worker registry, and the run's records written with the run's context ([ADR-023](docs/adr/023-worker-system.md#a-hook-around-each-scheduled-run))
-  - [ ] The framework's records about a request or a run written with its context (`contractguard`'s scope warning, the WebSocket server's records); the guides, `examples/saas` and `coding-agents.md` write application records with `InfoContext(c.Context(), …)`; the linter configuration gains `sloglint`'s context rule
+  - [x] The tracing hook: one registration, called at the executor's entry before the request ID, returning the request's starting context and an end function called after the observers with the final `Exchange`; a panic in either end contained; health probes not passed to it ([ADR-010](docs/adr/010-middleware-architecture.md#framework-features-around-the-user-chain))
+  - [x] `Exchange` gains the scheme, the host, the protocol version, the transport peer's address and port, and request and response header values by name, as read-only methods; `error.type` comes from `ErrorCode`, else the status
+  - [x] `httpclient`'s manual `traceparent` API (`TraceContext`, `TraceContextFromRequest`, `SetTraceContext`, `GetTraceContext`, `NewTraceTransport`, `WithTracePropagation`) is removed in favour of the module's propagating transport, under its own **BREAKING** heading
+  - [x] The access record and the worker's `worker failed` record carry `otel.event.name` (`credo.http.access`, `credo.worker.failed`); plain diagnostics none
+  - [x] A registration on the App that wraps the handler its logger writes through, the live `log` section's included, applied to every logger already derived from it
+  - [x] A hook around each scheduled worker run on the worker registry, and the run's records written with the run's context ([ADR-023](docs/adr/023-worker-system.md#a-hook-around-each-scheduled-run))
+  - [x] The framework's records about a request or a run written with its context (`contractguard`'s scope warning, the WebSocket server's records); the guides, `examples/saas` and `coding-agents.md` write application records with `InfoContext(c.Context(), …)`; the linter configuration gains `sloglint`'s context rule
 - [x] **json/v2 output profile** (`Response.JSON`, default error bodies, renderer bodies, `WithJSONOptions`, [ADR-021](docs/adr/021-json-output-profile.md)) — shipped in v0.7.0.
 - [x] **`http.Server` escape hatch** (`WithHTTPServer`, `ErrorLog` → slog bridge, `server.max_header_value_count`, [ADR-006](docs/adr/006-application-lifecycle.md)) — shipped in v0.8.0; closes the class "stdlib added a field, Credo needs a release" permanently.
 - [x] **Typed endpoint / operation model decision** — out of the pre-v1 reshaping (2026-10-02); reopened once the architecture has settled and real applications have run on it. v1 keeps `func(*Context) error` and `app.POST(...)` as its single canonical authoring surface, and until the question reopens the root adds no package-level non-generic route verbs, so an additive typed layer stays possible. Decided for v1 in its own right: `Validatable.Validate` takes no `context.Context` ([ADR-011](docs/adr/011-validation-strategy.md#validatable-interface)); a context-taking interface would be additive, added beside it.

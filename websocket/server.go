@@ -34,6 +34,7 @@ type connectionRecord struct {
 	closeNow         func() error
 	cancel           context.CancelCauseFunc
 	logger           *slog.Logger
+	logCtx           context.Context // the upgrade request's values, without its cancellation
 	connectionID     string
 	requestID        string
 	route            string

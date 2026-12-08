@@ -417,7 +417,7 @@ func NewUserService(infra credo.Infra, repo *UserRepository) *UserService {
 }
 ```
 
-`credo.Infra` is injected automatically. Today it carries a `Logger` scoped to the binding the constructor builds (`component=*app.UserService`); tracing and metrics carriers are planned for the observability release.
+`credo.Infra` is injected automatically. It carries a `Logger` scoped to the binding the constructor builds (`component=*app.UserService`); a service that measures a step takes OpenTelemetry's providers as ordinary constructor dependencies.
 
 A Credo application is built in one order — `New`, the registrations, `Run` — with `Resolve` in between when routes need a service from the container:
 
@@ -726,7 +726,7 @@ func (s *ItemService) Create(c *credo.Context) error {
     if err := c.Request().BindBody(&req); err != nil {
         return err
     }
-    s.infra.Logger.Info("item created", "name", req.Name)
+    s.infra.Logger.InfoContext(c.Context(), "item created", "name", req.Name)
     return c.Response().JSON(http.StatusCreated, req)
 }
 

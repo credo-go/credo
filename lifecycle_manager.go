@@ -600,7 +600,7 @@ func (lm *lifecycleManager) serve(
 	}
 
 	// Phase 6: serve until something ends the session.
-	lm.deps.logger.Info("credo: server started",
+	lm.deps.logger.InfoContext(ctx, "credo: server started",
 		"label", label, "addr", l.Addr().String(), "features", lm.deps.features())
 	return lm.awaitServe(ctx, label, srv, l, serveFn, redirectErrCh)
 }

@@ -1,7 +1,6 @@
 // Package httpclient provides outbound HTTP for Credo applications:
-// timeout, retry with backoff, structured logging, and W3C trace context
-// propagation — composed as an http.RoundTripper chain on a plain
-// *http.Client.
+// timeout, retry with backoff and structured logging — composed as an
+// http.RoundTripper chain on a plain *http.Client.
 //
 // The package is stdlib-only: it imports neither the root credo package nor
 // any third-party library, so it can be used in any Go program. The logger
@@ -13,7 +12,6 @@
 //		httpclient.WithTimeout(10*time.Second),
 //		httpclient.WithRetry(),
 //		httpclient.WithLogging(infra.Logger),
-//		httpclient.WithTracePropagation(),
 //	)
 //
 // New returns a *http.Client — anything that accepts one (SDKs, generated
@@ -26,11 +24,10 @@
 // # Chain Order
 //
 // Options compose in a canonical order regardless of the order they are
-// passed: Client.Timeout (total budget) → retry → logging → trace → base
-// transport. Retry sits outermost, so every attempt gets its own log line
-// and its own traceparent span ID. The individual transports are exported
-// ([NewRetryTransport], [NewLoggingTransport], [NewTraceTransport]) for
-// composing onto an existing client.
+// passed: Client.Timeout (total budget) → retry → logging → base transport.
+// Retry sits outermost, so every attempt gets its own log line. The
+// individual transports are exported ([NewRetryTransport],
+// [NewLoggingTransport]) for composing onto an existing client.
 //
 // # Safe-by-Default Retry
 //
@@ -49,11 +46,14 @@
 //
 // # Trace Propagation
 //
-// Tracing here is manual W3C traceparent header propagation — enough for
-// log/trace correlation across services without an OTel SDK. Forward the
-// inbound request's trace context to outbound calls with
-// [TraceContextFromRequest] and [SetTraceContext]. OTel propagators, span
-// creation, and request metrics land with the observability phase.
+// The package writes no traceparent of its own. Tracing an outbound call is
+// the observability module's: its OpenTelemetry transport, passed with
+// [WithBaseTransport], sits inside retry and logging, so each attempt gets a
+// span of its own and propagates the request context's trace. With
+// propagation configured and nothing exported, OpenTelemetry's no-op tracer
+// still continues the inbound trace. The logging transport writes each line
+// with the request's context, so a log handler that reads the span adds the
+// trace.
 //
 // Maturity: beta
 package httpclient

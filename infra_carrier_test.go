@@ -65,24 +65,24 @@ type carrierComponent struct {
 }
 
 func (c *carrierComponent) Start(ctx context.Context) error {
-	credo.InfraFrom(ctx).Logger.Info("in Start")
+	credo.InfraFrom(ctx).Logger.InfoContext(ctx, "in Start")
 	bg := context.WithoutCancel(ctx)
 	c.done = make(chan struct{})
 	go func() {
 		defer close(c.done)
-		credo.InfraFrom(bg).Logger.Info("in goroutine")
+		credo.InfraFrom(bg).Logger.InfoContext(bg, "in goroutine")
 	}()
 	return nil
 }
 
 func (c *carrierComponent) Ready(ctx context.Context) error {
-	credo.InfraFrom(ctx).Logger.Info("in Ready")
+	credo.InfraFrom(ctx).Logger.InfoContext(ctx, "in Ready")
 	return nil
 }
 
 func (c *carrierComponent) Shutdown(ctx context.Context) error {
 	<-c.done
-	credo.InfraFrom(ctx).Logger.Info("in Shutdown")
+	credo.InfraFrom(ctx).Logger.InfoContext(ctx, "in Shutdown")
 	return nil
 }
 
@@ -107,11 +107,11 @@ func TestInfraFrom_CarriesTheComponentScope(t *testing.T) {
 			app := mustNew(t, credo.WithLogger(slog.New(slog.NewJSONHandler(buf, nil))))
 			tc.register(app, &carrierComponent{})
 			app.OnStart(func(ctx context.Context) error {
-				credo.InfraFrom(ctx).Logger.Info("in OnStart")
+				credo.InfraFrom(ctx).Logger.InfoContext(ctx, "in OnStart")
 				return nil
 			})
 			app.OnStop(func(ctx context.Context) error {
-				credo.InfraFrom(ctx).Logger.Info("in OnStop")
+				credo.InfraFrom(ctx).Logger.InfoContext(ctx, "in OnStop")
 				return nil
 			})
 			app.UseHealth()
@@ -190,7 +190,7 @@ func TestInfra_ConstructorScopeNamesTheComponent(t *testing.T) {
 type carrierCloser struct{}
 
 func (*carrierCloser) Close(ctx context.Context) error {
-	credo.InfraFrom(ctx).Logger.Info("in Close")
+	credo.InfraFrom(ctx).Logger.InfoContext(ctx, "in Close")
 	return nil
 }
 

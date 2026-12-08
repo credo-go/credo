@@ -8,12 +8,21 @@ import (
 	"time"
 )
 
+// context returns the context the connection's records are written with:
+// the upgrade request's values without its cancellation.
+func (record *connectionRecord) context() context.Context {
+	if record.logCtx == nil {
+		return context.Background()
+	}
+	return record.logCtx
+}
+
 func logConnectionOpen(record *connectionRecord) {
 	if record.logger == nil {
 		return
 	}
 	record.logger.LogAttrs(
-		context.Background(),
+		record.context(),
 		slog.LevelDebug,
 		"websocket: connection opened",
 		connectionAttrs(record, "open", -1, 0)...,
@@ -54,7 +63,7 @@ func logConnectionTerminal(record *connectionRecord, handlerErr error, panicInfo
 	} else if handlerErr != nil && (classification == "application_error" || classification == "transport_error") {
 		attrs = append(attrs, slog.String("error_type", safeErrorType(handlerErr)))
 	}
-	record.logger.LogAttrs(context.Background(), level, message, attrs...)
+	record.logger.LogAttrs(record.context(), level, message, attrs...)
 }
 
 func logConnectionFailure(record *connectionRecord, classification string, err error) {
@@ -68,7 +77,7 @@ func logConnectionFailure(record *connectionRecord, classification string, err e
 	attrs := connectionAttrs(record, classification, record.closeCode, lifetime)
 	attrs = append(attrs, slog.String("error_type", safeErrorType(err)))
 	record.logger.LogAttrs(
-		context.Background(), slog.LevelError, "websocket: connection close failed", attrs...,
+		record.context(), slog.LevelError, "websocket: connection close failed", attrs...,
 	)
 }
 

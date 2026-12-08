@@ -1,6 +1,7 @@
 package credo_test
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -230,6 +231,40 @@ func BenchmarkServeHTTP_NotFound(b *testing.B) {
 	}
 }
 
+// BenchmarkServeHTTP_RequestTracer measures the request tracer seam: none
+// installed, a tracer that keeps the request's context and returns no end
+// function, and one that derives a context and ends with the Exchange.
+func BenchmarkServeHTTP_RequestTracer(b *testing.B) {
+	type spanKey struct{}
+	for _, tc := range []struct {
+		name   string
+		tracer credo.RequestTracer
+	}{
+		{"none", nil},
+		{"noop", func(r *http.Request) (context.Context, func(*credo.Exchange)) { return r.Context(), nil }},
+		{"span", func(r *http.Request) (context.Context, func(*credo.Exchange)) {
+			return context.WithValue(r.Context(), spanKey{}, 1), func(ex *credo.Exchange) { _ = ex.Status() }
+		}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			app := mustNewBench(b)
+			if tc.tracer != nil {
+				app.UseRequestTracer(tc.tracer)
+			}
+			app.GET("/users/{id}", func(ctx *credo.Context) error {
+				return ctx.Response().Text(http.StatusOK, ctx.Request().RouteParam("id"))
+			})
+			w := newNoopResponseWriter()
+			r := httptest.NewRequest(http.MethodGet, "/users/42", nil)
+			b.ReportAllocs()
+			for b.Loop() {
+				clear(w.h)
+				app.ServeHTTP(w, r)
+			}
+		})
+	}
+}
+
 // BenchmarkServeHTTP_Text measures Text() response with io.WriteString
 // optimization (avoids []byte conversion).
 func BenchmarkServeHTTP_Text(b *testing.B) {
@@ -302,6 +337,23 @@ func BenchmarkServeHTTP_QueryParamMulti(b *testing.B) {
 	r := httptest.NewRequest(http.MethodGet, "/q?page=1&sort=name&order=asc", nil)
 	benchExpect(b, app, r, http.StatusOK, "ok")
 
+	b.ReportAllocs()
+	for b.Loop() {
+		clear(w.h)
+		app.ServeHTTP(w, r)
+	}
+}
+
+// BenchmarkServeHTTP_AccessLog measures a request whose access record is
+// written through the App's logger, a text handler that discards.
+func BenchmarkServeHTTP_AccessLog(b *testing.B) {
+	app := mustNewBench(b)
+	app.UseAccessLog()
+	app.GET("/users/{id}", func(ctx *credo.Context) error {
+		return ctx.Response().Text(http.StatusOK, ctx.Request().RouteParam("id"))
+	})
+	w := newNoopResponseWriter()
+	r := httptest.NewRequest(http.MethodGet, "/users/42", nil)
 	b.ReportAllocs()
 	for b.Loop() {
 		clear(w.h)

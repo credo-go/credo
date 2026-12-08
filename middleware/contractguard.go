@@ -280,7 +280,8 @@ func checkAPIVersion(ctx *credo.Context, header string, allowed []string) error 
 // route that declares a scope requirement, the request is denied.
 func checkScope(ctx *credo.Context, checker func(*credo.Context, string) bool, required []string) error {
 	if checker == nil {
-		ctx.Logger().Warn("contractguard: route declares a scope contract but no ScopeChecker is configured; denying request",
+		ctx.Logger().WarnContext(ctx.Context(),
+			"contractguard: route declares a scope contract but no ScopeChecker is configured; denying request",
 			"scopes", required)
 		return credo.NewHTTPError(http.StatusForbidden)
 	}

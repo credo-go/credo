@@ -572,6 +572,8 @@ func (w *InvoiceWorker) Run(ctx context.Context) error {
 
 `CurrentWorkerRun` returns false for a context that is not a run context — in a unit test that calls `Run` directly, for example — so code that reads it works there too. The context is cancelled when the worker stops and, with `RunTimeout`, when the run's budget runs out; always watch `ctx.Done()` in long-running work. Restart and failure counters are not in the context; read them from the [snapshot](#observing-worker-state).
 
+Tracing a scheduled run takes no code in `Run`. The observability module installs the App's run tracer with `app.Workers().UseRunTracer`, which opens a span before each scheduled run, hands `Run` a context that carries it and ends it with the run's outcome; Credo's own records about the run are written with that context, so they carry the run's trace. Write your records with `InfoContext(ctx, …)`, as above, and they carry it too. A continuous worker's run is its lifetime and gets no span.
+
 ---
 
 ## Observing Worker State

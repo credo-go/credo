@@ -69,6 +69,37 @@ func (ex *Exchange) RemoteAddr() string { return ex.c.request.RealIP() }
 // UserAgent returns the request's User-Agent header.
 func (ex *Exchange) UserAgent() string { return ex.c.request.Request.UserAgent() }
 
+// Scheme returns the scheme the client used, "http" or "https", as
+// [Request.Scheme] reports it: a forwarded scheme is read only from a
+// trusted proxy.
+func (ex *Exchange) Scheme() string { return ex.c.request.Scheme() }
+
+// Host returns the host the request was sent to, the request's Host field.
+func (ex *Exchange) Host() string { return ex.c.request.Request.Host }
+
+// Proto returns the protocol the request arrived with, such as "HTTP/1.1"
+// or "HTTP/2.0".
+func (ex *Exchange) Proto() string { return ex.c.request.Request.Proto }
+
+// PeerAddr returns the address of the transport peer, "host:port" as
+// net/http reports it in the request's RemoteAddr: the immediate peer, a
+// proxy included, where [Exchange.RemoteAddr] is the client a trusted proxy
+// forwarded for.
+func (ex *Exchange) PeerAddr() string { return ex.c.request.Request.RemoteAddr }
+
+// RequestHeader returns the values of the request header name, nil when it
+// is absent. The slice belongs to the request and must not be modified.
+func (ex *Exchange) RequestHeader(name string) []string {
+	return ex.c.request.Request.Header.Values(name)
+}
+
+// ResponseHeader returns the values of the response header name as the
+// response was finalized, nil when it is absent. The slice belongs to the
+// response and must not be modified.
+func (ex *Exchange) ResponseHeader(name string) []string {
+	return ex.c.response.Header().Values(name)
+}
+
 // Status returns the final response status.
 func (ex *Exchange) Status() int { return ex.status }
 

@@ -4,8 +4,8 @@ import "fmt"
 
 // Built-in HTTP features are installed once, before the App prepares to
 // serve, through the App.Use* registrations in this package: UseRequestID,
-// UseAccessLog, UseCompress, UseDecompress, UseI18n, UseErrorRenderer and
-// UseSuccessRenderer. Recovery is the one feature that is on by default; it is
+// UseAccessLog, UseCompress, UseDecompress, UseI18n, UseErrorRenderer,
+// UseSuccessRenderer and UseRequestTracer. Recovery is the one feature that is on by default; it is
 // customized with WithRecoverConfig and disabled with WithoutRecover.
 //
 // Every feature has exactly one public path: a config-based Use* method takes
@@ -42,7 +42,7 @@ func oneConfig[C any](what string, cfgs []C) C {
 // result is never nil, so a JSON log renders "nothing on" as [] rather than
 // null.
 func (app *App) effectiveFeatures() []string {
-	features := make([]string, 0, 9)
+	features := make([]string, 0, 10)
 	for _, f := range [...]struct {
 		name string
 		on   bool
@@ -56,6 +56,7 @@ func (app *App) effectiveFeatures() []string {
 		{"error_renderer", app.errorRenderer != nil},
 		{"success_renderer", app.successRenderer != nil},
 		{"health", app.healthProbes},
+		{"request_tracer", app.requestTracer != nil},
 	} {
 		if f.on {
 			features = append(features, f.name)

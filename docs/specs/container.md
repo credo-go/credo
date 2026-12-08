@@ -34,7 +34,7 @@ type Infra struct {
 }
 ```
 
-Users cannot add fields to `Infra`. The framework defines the set. Metrics and tracing are deliberately not on `Infra`: they are deferred to the observability release, which decides whether and how they reach it ([ADR-014](../adr/014-observability.md)). The keyed-literal guard (`_ struct{}`) keeps adding fields compatible with existing `credo.Infra{Logger: ...}` literals.
+Users cannot add fields to `Infra`. The framework defines the set, and v1 freezes it logger-only. Metrics and tracing are not on `Infra`: a service that measures a step takes OpenTelemetry's `trace.TracerProvider` or `metric.MeterProvider` as a constructor dependency, bound by the observability module ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)). The keyed-literal guard (`_ struct{}`) keeps a field added after v1 compatible with existing `credo.Infra{Logger: ...}` literals.
 
 ### Always Available (Default-Logger Fallback)
 
@@ -68,13 +68,13 @@ infra.Logger = appLogger.With("component", "*users.Service")
 infra.Logger = appLogger.With("component", "primary")
 ```
 
-`appLogger` is the App's logger — the one `credo.WithLogger` configures, else the one built from the `log` section, else the framework default — captured at `credo.New`; a `*slog.Logger` binding in the container is never consulted. `*users.Service` and `*orders.Service` therefore stay apart, and a component's records from its constructor and the lifecycle's records about it share one key and value. For code outside the DI container — middleware factories, startup helpers, manually created workers — `app.NewInfra(name)` returns an Infra whose Logger is scoped with `component=name`; it is nil-safe, falling back to the framework default logger when the App has no logger configured:
+`appLogger` is the App's logger — writing through the handler of the one `credo.WithLogger` configures, else the one built from the `log` section, else the framework default's, wrapped by `App.UseLogHandler` when the observability module installs it — captured at `credo.New`; a `*slog.Logger` binding in the container is never consulted. `*users.Service` and `*orders.Service` therefore stay apart, and a component's records from its constructor and the lifecycle's records about it share one key and value. For code outside the DI container — middleware factories, startup helpers, manually created workers — `app.NewInfra(name)` returns an Infra whose Logger is scoped with `component=name`; it is nil-safe, falling back to the framework default logger when the App has no logger configured:
 
 ```go
 rbacMW := rbac.NewMiddleware(app.NewInfra("rbac")) // logs component=rbac
 ```
 
-A stable event identity for framework records is the observability release's; it adds a key and renames none.
+The framework's machine-read records name their event class with `otel.event.name` — the access record `credo.http.access`, the worker's `worker failed` line `credo.worker.failed` — and plain diagnostics carry none ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)).
 
 ### The Context Carrier
 
@@ -101,7 +101,7 @@ Config is not part of `credo.Infra`; typed config sections are constructor param
 | Domain services | Constructor param | Behavior-defining |
 | Typed config struct | Constructor param | Structural, read at startup |
 | Logger | `infra.Logger` (via `credo.Infra`) | Ubiquitous, cross-cutting |
-| Metrics / Tracer | Not available yet | Deferred to the observability release ([ADR-014](../adr/014-observability.md)) |
+| Metrics / Tracer | Constructor param (`trace.TracerProvider`, `metric.MeterProvider`) | Bound by the observability module ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)) |
 | i18n | App (`UseI18n`) | [ADR-013](../adr/013-internationalization.md) |
 | Request ID | Context | `ctx.RequestID()` --- per-request |
 

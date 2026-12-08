@@ -76,6 +76,7 @@ func (s *Workers) Continuous(name string, w any, cfg ...ContinuousConfig)
 func (s *Workers) Scheduled(name, expr string, w any, cfg ...ScheduledConfig)
 func (s *Workers) Snapshot() []WorkerInfo
 func (s *Workers) Lookup(name string) (WorkerInfo, bool)
+func (s *Workers) UseRunTracer(t WorkerRunTracer)
 
 // Worker
 type Worker interface{ Run(ctx context.Context) error }
@@ -96,6 +97,7 @@ type WorkerRun struct {
 	ScheduledAt time.Time // the intended activation; zero for continuous runs and the RunOnStart run
 }
 func CurrentWorkerRun(ctx context.Context) (WorkerRun, bool)
+type WorkerRunTracer func(ctx context.Context, run WorkerRun) (context.Context, func(err error))
 
 // Snapshot types
 type WorkerKind string   // WorkerKindContinuous, WorkerKindScheduled
@@ -516,6 +518,10 @@ The context passed to `Run` is derived from the worker's context (cancelled when
 
 `CurrentWorkerRun` returns `false` and a zero `WorkerRun` for a context that is not a run context.
 
+### Run tracer
+
+`app.Workers().UseRunTracer(t)` installs the App's one `WorkerRunTracer`, which the observability module provides; it panics on a nil tracer, on a second call (`credo: Workers.UseRunTracer called twice; install one tracer`) and after the App was prepared or shut down. It is called before each scheduled run with the run's context and its `WorkerRun`, and returns the context the run receives, which must derive from the one it was given (nil keeps the run's own), and an end function. The run timeout applies to the returned context. The records about the run — `worker run completed`, `worker run failed` and `worker failed` for `failure_limit` — are written with that context, so they carry the run's span; the loop's own records keep the loop's context, which still decides whether the worker is stopping. The end function is called with the run's recorded error once the outcome is recorded: nil for a success and for a run the worker's stop cut short, the failure wrapping `ErrWorkerRunTimeout` for a timed-out run, the error or the panic error otherwise. A continuous worker's run is its lifetime, so the tracer is not called for it. A panic in the tracer or its end function is logged at Error (`credo: worker run tracer panicked`, with `component` and `panic`) and the run goes on untraced, its outcome unchanged ([ADR-023](../adr/023-worker-system.md#a-hook-around-each-scheduled-run)).
+
 ## Logging Contract
 
 For every worker whose component started, the loop writes exactly one `worker started` and exactly one `worker stopped` line at Info, whatever path ends it; `worker started` is the worker's first line and `worker stopped` its last, so a schedule with no activation at start writes its `worker failed` between them. A worker whose component never started — the start phase failed or was interrupted before it — writes neither.
@@ -528,7 +534,7 @@ All lines carry `component=worker:<name>`, the worker's component name — the k
 | `worker run failed` | Error | `worker`, `kind`, `error`, `run_id`, `duration`; continuous adds `restarts`, `next_restart_in` when a restart is planned and `unexpected_exit=true` for outcome 6; scheduled adds `scheduled_at`, `consecutive_failures` and `timed_out=true` for outcome 2; `stack` for a panic |
 | `worker run completed` | Debug | `worker`, `kind`, `run_id`, `scheduled_at`, `duration` (scheduled only) |
 | `worker activations skipped` | Warn | `worker`, `skipped`, `first_scheduled_at`, `last_scheduled_at` |
-| `worker failed` | Error | `worker`, `kind`, `reason`; `limit` for `restart_limit` and `failure_limit`; `schedule` for `schedule_exhausted` |
+| `worker failed` | Error | `worker`, `kind`, `reason`, `otel.event.name=credo.worker.failed`; `limit` for `restart_limit` and `failure_limit`; `schedule` for `schedule_exhausted` |
 | `worker stopped` | Info | `worker`, `kind`, `status`, `reason` (`shutdown` or `failed`) |
 
 `worker failed` is the single terminal line, written once when the worker becomes `failed`:
@@ -541,6 +547,7 @@ All lines carry `component=worker:<name>`, the worker's component name — the k
 | `schedule_exhausted` | the schedule has no future activation |
 
 - `next_restart_in` is the delay the [backoff](#restart-backoff) selected for the next restart. The restart decision is made before the line is written, so the attribute is omitted when the failure ended the worker and when shutdown was already observed; it is never written as zero to mean "no restart". Each failed run writes exactly one `worker run failed` line, followed by `worker failed` when it ended the worker. A cancellation that arrives after the line was written still ends the loop, so the attribute is a plan, not a promise.
+- `worker failed` is the one worker record a machine reads, so it carries `otel.event.name=credo.worker.failed`, the event class the observability module's log export maps to the record's event name; the other lines are diagnostics and carry none.
 - `reason=failed` on the stop line stays at Info: the preceding `worker failed` line is the alerting signal, one rule for every kind; the stop line is lifecycle bookkeeping.
 - A graceful stop writes no line of its own besides `worker stopped`.
 - Successful scheduled runs are logged at Debug only. Liveness is answered by `Snapshot()`, `Lookup()` and readiness; logs are the audit trail.

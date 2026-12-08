@@ -36,8 +36,11 @@ type App struct {
 	// logger is the application-level logger, set via WithLogger.
 	// Used by framework internals (error pipeline, server lifecycle, i18n setup).
 	// Component-scoped loggers (Infra.Logger, component=<name>) are derived
-	// from this.
-	logger *slog.Logger
+	// from this. It writes through logOut, which UseLogHandler wraps once
+	// (logWrapped).
+	logger     *slog.Logger
+	logOut     *logOutput
+	logWrapped bool
 
 	// lifecycle owns the state machine, the start phase, the bound server and
 	// session context, the start and stop hooks, and the drain in tiers. The
@@ -106,12 +109,12 @@ func New(opts ...Option) (*App, error) {
 	// configuration, so a New that fails on a setting has already named the
 	// files the setting came from; when the setting is the logger's own, the
 	// record goes to the framework default logger.
-	logger, err := resolveLogger(&o)
+	logOut, err := resolveLogger(&o)
 	if err != nil {
 		logAutoLoad(defaultLogger, o.autoLoaded)
 		return nil, err
 	}
-	baseInfra := newInfra(logger)
+	baseInfra := newInfra(slog.New(&appHandler{out: logOut}))
 	logAutoLoad(baseInfra.Logger, o.autoLoaded)
 	serverCfg, err := resolveServerConfig(&o)
 	if err != nil {
@@ -122,7 +125,9 @@ func New(opts ...Option) (*App, error) {
 		return nil, fmt.Errorf("credo: invalid trusted proxies: %w", err)
 	}
 	c := buildContainer(o.rawConfig, baseInfra)
-	return assembleApp(&o, serverCfg, c, baseInfra.Logger, trustedProxies), nil
+	app := assembleApp(&o, serverCfg, c, baseInfra.Logger, trustedProxies)
+	app.logOut = logOut
+	return app, nil
 }
 
 // parseOptions applies the functional options and validates the values that

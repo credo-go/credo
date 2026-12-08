@@ -12,7 +12,6 @@ type options struct {
 	base    http.RoundTripper
 	retry   *RetryConfig
 	logger  *slog.Logger
-	trace   bool
 }
 
 // Option configures [New].
@@ -52,27 +51,20 @@ func WithLogging(logger *slog.Logger) Option {
 	return func(o *options) { o.logger = logger }
 }
 
-// WithTracePropagation enables W3C traceparent injection on outbound
-// requests. See [NewTraceTransport] for the derivation rules and
-// [TraceContextFromRequest] / [SetTraceContext] for the server-side wiring.
-func WithTracePropagation() Option {
-	return func(o *options) { o.trace = true }
-}
-
 // New returns a plain *http.Client with the configured RoundTripper chain —
 // everything that accepts an http.Client works unchanged.
 //
 // Options compose in a canonical order regardless of the order they are
 // passed:
 //
-//	http.Client.Timeout              ← total budget, incl. all retries
-//	└── retry                        ← outermost transport: drives attempts
-//	    └── logging                  ← one line per attempt
-//	        └── trace                ← fresh traceparent per attempt
-//	            └── base transport   ← cloned http.DefaultTransport (or WithBaseTransport)
+//	http.Client.Timeout          ← total budget, incl. all retries
+//	└── retry                    ← outermost transport: drives attempts
+//	    └── logging              ← one line per attempt
+//	        └── base transport   ← cloned http.DefaultTransport (or WithBaseTransport)
 //
-// Retry sits outermost so each attempt re-enters logging and trace: every
-// attempt gets its own log line and its own span ID.
+// Retry sits outermost so each attempt re-enters logging and the base
+// transport: every attempt gets its own log line, and a tracing transport
+// passed with WithBaseTransport its own span.
 //
 // The returned client preserves RFC 10008 QUERY across 301/302 redirects when
 // its body can be replayed. A non-replayable QUERY returns the 3xx response
@@ -91,10 +83,7 @@ func New(opts ...Option) *http.Client {
 	if rt == nil {
 		rt = defaultBaseTransport()
 	}
-	// Assemble the canonical chain inside-out: base ← trace ← logging ← retry.
-	if o.trace {
-		rt = NewTraceTransport(rt)
-	}
+	// Assemble the canonical chain inside-out: base ← logging ← retry.
 	if o.logger != nil {
 		rt = NewLoggingTransport(rt, o.logger)
 	}

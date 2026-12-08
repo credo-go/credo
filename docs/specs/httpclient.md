@@ -6,7 +6,7 @@
 
 ## Overview
 
-The `httpclient/` package provides outbound HTTP for Credo applications: timeout, retry with backoff, structured logging, and W3C trace context propagation — the cross-cutting concerns that every enterprise service re-implements around `http.Client`.
+The `httpclient/` package provides outbound HTTP for Credo applications: timeout, retry with backoff and structured logging — the cross-cutting concerns that every enterprise service re-implements around `http.Client`.
 
 It is built as a **composable `http.RoundTripper` chain**, not a custom client interface:
 
@@ -14,19 +14,18 @@ It is built as a **composable `http.RoundTripper` chain**, not a custom client i
 - Each concern is an `http.RoundTripper` wrapper, individually exported so users can compose them onto an existing transport.
 - The package is **stdlib-only**: it imports neither the root `credo` package nor any third-party library. The logger is a plain `*slog.Logger` (in app code, typically `infra.Logger`).
 
-[ADR-014](../adr/014-observability.md) records trace propagation and the planned OTel hooks; the package's own design rationale is in [Design Decisions](#design-decisions).
+[ADR-014](../adr/014-observability.md) records why tracing an outbound call is the observability module's transport; the package's own design rationale is in [Design Decisions](#design-decisions).
 
 ## Goals
 
 1. **One factory, stdlib shape**: `New(opts...) *http.Client`. No custom `Get`/`Post` wrapper methods, no new request type.
 2. **Safe-by-default retry**: full-jitter exponential backoff for idempotent methods on transport errors and 5xx ([retry semantics](#retry-semantics)).
 3. **Structured outbound logging**: one `slog` line per attempt, with secrets redacted ([logging semantics](#logging-semantics)).
-4. **Trace continuity without an OTel SDK**: the inbound W3C `traceparent` continues on outbound calls with a fresh span ID per attempt ([trace propagation semantics](#trace-propagation-semantics)).
-5. **Composability**: each transport is exported (`NewRetryTransport`, `NewLoggingTransport`, `NewTraceTransport`) for use on existing clients.
+4. **Composability**: each transport is exported (`NewRetryTransport`, `NewLoggingTransport`) for use on existing clients, and a tracing transport is the base transport ([trace propagation](#trace-propagation)).
 
 ## Non-Goals (deliberate)
 
-- **No OTel propagator / span creation / metrics** — they land as hooks with the observability release ([ADR-014](../adr/014-observability.md)).
+- **No trace propagation of its own** — no `traceparent` written, no span created: the observability module's OpenTelemetry transport does both, passed with `WithBaseTransport` ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)).
 - **No circuit breaker** — deferred until an application needs one; the core stays lean.
 - **No `app.HTTPClient()` sugar** — plain DI registration ([decision 7](#design-decisions)).
 - **No request hedging, no per-attempt timeout option** — `http.Client.Timeout` bounds the _total_ call including retries; per-call deadlines come from the request context.
@@ -43,7 +42,6 @@ func WithTimeout(d time.Duration) Option          // http.Client.Timeout (total,
 func WithBaseTransport(rt http.RoundTripper) Option // innermost transport; default: cloned http.DefaultTransport
 func WithRetry(cfg ...RetryConfig) Option         // zero args = the zero RetryConfig
 func WithLogging(logger *slog.Logger) Option      // per-attempt slog lines; nil logger panics
-func WithTracePropagation() Option                // W3C traceparent injection
 
 // A zero field selects its default, so a config that sets one field keeps
 // the others, and no config is the zero value.
@@ -63,17 +61,6 @@ func DefaultRetryIf(req *http.Request, resp *http.Response, err error) bool
 // http.DefaultTransport.
 func NewRetryTransport(base http.RoundTripper, cfg ...RetryConfig) http.RoundTripper
 func NewLoggingTransport(base http.RoundTripper, logger *slog.Logger) http.RoundTripper // nil logger panics
-func NewTraceTransport(base http.RoundTripper) http.RoundTripper
-
-// W3C trace context carriage (server inbound → client outbound).
-type TraceContext struct {
-    TraceParent string // "00-<32hex trace-id>-<16hex span-id>-<2hex flags>"
-    TraceState  string // optional vendor data; forwarded unchanged
-}
-
-func TraceContextFromRequest(r *http.Request) (TraceContext, bool) // read inbound headers
-func SetTraceContext(ctx context.Context, tc TraceContext) context.Context
-func GetTraceContext(ctx context.Context) (TraceContext, bool)
 ```
 
 ### Chain order (fixed)
@@ -81,15 +68,14 @@ func GetTraceContext(ctx context.Context) (TraceContext, bool)
 Options compose in this **canonical order regardless of the order they are passed**:
 
 ```text
-http.Client.Timeout                  ← total budget, incl. all retries
-└── retry                            ← outermost transport: drives attempts
-    └── logging                      ← one line per attempt
-        └── trace                    ← fresh traceparent per attempt
-            └── base transport       ← cloned http.DefaultTransport (or WithBaseTransport)
+http.Client.Timeout              ← total budget, incl. all retries
+└── retry                        ← outermost transport: drives attempts
+    └── logging                  ← one line per attempt
+        └── base transport       ← cloned http.DefaultTransport (or WithBaseTransport)
 ```
 
-- Retry outermost: each attempt re-enters logging and trace, so every attempt gets its own log line and its own span ID.
-- Logging above trace: the log line takes `trace_id` from the request context (`GetTraceContext`), not from the header, so ordering does not hide it.
+- Retry outermost: each attempt re-enters logging and the base transport, so every attempt gets its own log line, and a tracing base transport its own span.
+- The logging line is written with the request's context, so a log handler that reads the span from a record's context adds the trace.
 - The retry transport records the attempt number and the wait before it in the request context; the logging transport reads them (`attempt` and `wait` attributes) without coupling the two.
 
 ### Retry semantics
@@ -118,7 +104,7 @@ http.Client.Timeout                  ← total budget, incl. all retries
 - 307/308 remain under the stdlib behavior, which already preserves method and a replayable body.
 - The standard ten-redirect limit applies to every method.
 
-Each followed redirect hop traverses the configured transport chain, so retry, per-attempt logging, and trace propagation apply normally. Assigning `client.CheckRedirect` after `New` is the full-control escape hatch and replaces this QUERY policy entirely.
+Each followed redirect hop traverses the configured transport chain, so retry and per-attempt logging apply normally. Assigning `client.CheckRedirect` after `New` is the full-control escape hatch and replaces this QUERY policy entirely.
 
 ### Logging semantics
 
@@ -133,25 +119,17 @@ One line per attempt via the supplied `*slog.Logger`:
 | `duration` | attempt duration |
 | `attempt` | attempt number, when the retry transport is active |
 | `wait` | the wait before this attempt (backoff or `Retry-After`), on a retry |
-| `trace_id` | 32-hex trace ID from `GetTraceContext`, when present |
 
 Levels follow the access-log convention: `Error` for transport errors and 5xx, `Warn` for 4xx, `Info` otherwise. Headers and bodies are never logged. `WithLogging(nil)` and `NewLoggingTransport(base, nil)` panic at construction (config misuse — panic-vs-error policy).
 
-### Trace propagation semantics
+### Trace propagation
 
-Manual W3C Trace Context (version `00`) — no OTel types:
-
-- **Extract** (server side, user wiring): `TraceContextFromRequest(r)` reads `traceparent`/`tracestate` from the inbound request, and `SetTraceContext(ctx, tc)` attaches them to the context used for outbound calls; the godoc of `TraceContextFromRequest` shows the wiring in a handler.
-- **Inject** (transport): per attempt —
-  - outgoing request already carries `traceparent` → left untouched;
-  - context carries a _valid_ `TraceContext` → child derivation: same trace ID and flags, **new random 8-byte span ID** (`crypto/rand`), `tracestate` forwarded unchanged;
-  - otherwise (absent or invalid inbound) → new root: random trace ID + span ID, flags `01` (sampled), no `tracestate`. Invalid inbound values are discarded per the W3C restart guidance.
-- Derived span IDs do not correspond to recorded spans (there is no tracer yet) — the point is **trace-ID continuity** so logs and any downstream tracers correlate. With the observability release ([ADR-014](../adr/014-observability.md)), an OTel propagator supersedes this transport.
+The package writes no `traceparent` and creates no span. Tracing an outbound call is the observability module's OpenTelemetry transport, passed with `WithBaseTransport`: inside retry and logging, each attempt gets a span of its own, a child of the request context's span, and carries its `traceparent`. With propagation configured and nothing exported, OpenTelemetry's no-op tracer returns the parent's span context unchanged, so outbound calls still continue the inbound trace. One transport writes the header, so two propagators never disagree on the request's parent.
 
 ## Design Decisions
 
 1. **`RoundTripper` chain over custom client interface** — stdlib-composable; any SDK accepting `*http.Client` benefits without adaptation. A custom interface would fragment the ecosystem for zero expressive gain.
-2. **Fixed chain order** — retry→logging→trace→base is the only layering where per-attempt logs and per-attempt span IDs both fall out naturally. Making order configurable invites subtle misconfiguration (e.g. logging outside retry hides attempts).
+2. **Fixed chain order** — retry→logging→base is the only layering where per-attempt logs and, with a tracing base transport, per-attempt spans both fall out naturally. Making order configurable invites subtle misconfiguration (e.g. logging outside retry hides attempts).
 3. **POST not retried by default** — non-idempotent retries cause duplicate side effects (double payments). Users who have idempotency keys can opt in via `RetryIf`.
 4. **Returned response over wrapped error on exhaustion** — keeps stdlib semantics (`resp, nil` for HTTP-level failures); callers already must check status codes.
 5. **Query string, userinfo and fragment stripped from logs** — they routinely carry secrets (`?api_key=`, signed URLs, basic-auth credentials). Scheme, host and path are enough for diagnostics.

@@ -342,7 +342,7 @@ func TestAccessLog_RecordIsUnchanged(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/items/7", nil)
 	r.Header.Set("User-Agent", "probe/1")
 	observeOne(app, r)
-	want := `{"level":"INFO","msg":"request completed","method":"GET","path":"/items/7","status":200,"bytes":2,"remote_addr":"192.0.2.1","user_agent":"probe/1","route":"/items/{id}"}` + "\n"
+	want := `{"level":"INFO","msg":"request completed","method":"GET","path":"/items/7","status":200,"bytes":2,"remote_addr":"192.0.2.1","user_agent":"probe/1","route":"/items/{id}","otel.event.name":"credo.http.access"}` + "\n"
 	if buf.String() != want {
 		t.Fatalf("record =\n%s\nwant\n%s", buf.String(), want)
 	}
@@ -445,7 +445,7 @@ func TestAccessLog_Attrs(t *testing.T) {
 		})
 		app.GET("/x", okHandler)
 		observeOne(app, httptest.NewRequest(http.MethodGet, "/x", nil))
-		want := `{"level":"INFO","msg":"request completed","method":"GET","path":"/x","status":200,"bytes":2,"remote_addr":"192.0.2.1","user_agent":"","route":"/x"}` + "\n"
+		want := `{"level":"INFO","msg":"request completed","method":"GET","path":"/x","status":200,"bytes":2,"remote_addr":"192.0.2.1","user_agent":"","route":"/x","otel.event.name":"credo.http.access"}` + "\n"
 		if buf.String() != want {
 			t.Fatalf("record = %s, want the base record without the group", buf.String())
 		}

@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,18 +85,8 @@ func TestNew_TimeoutBoundsTotalCall(t *testing.T) {
 }
 
 func TestNew_ChainOrderIndependentOfOptionOrder(t *testing.T) {
-	const inboundParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
-	const inboundTraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
-
-	var (
-		mu      sync.Mutex
-		parents []string
-	)
 	hits := new(atomic.Int32)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		parents = append(parents, r.Header.Get("Traceparent"))
-		mu.Unlock()
 		if hits.Add(1) == 1 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -109,9 +98,8 @@ func TestNew_ChainOrderIndependentOfOptionOrder(t *testing.T) {
 	logger, buf := newLogRecorder()
 
 	// Options deliberately passed in a scrambled order — assembly is
-	// canonical: timeout → retry → logging → trace → base.
+	// canonical: timeout → retry → logging → base.
 	client := httpclient.New(
-		httpclient.WithTracePropagation(),
 		httpclient.WithLogging(logger),
 		httpclient.WithTimeout(30*time.Second),
 		httpclient.WithRetry(httpclient.RetryConfig{
@@ -121,8 +109,7 @@ func TestNew_ChainOrderIndependentOfOptionOrder(t *testing.T) {
 		}),
 	)
 
-	ctx := httpclient.SetTraceContext(t.Context(), httpclient.TraceContext{TraceParent: inboundParent})
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/orders?token=secret", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/orders?token=secret", nil)
 	if err != nil {
 		t.Fatalf("NewRequest() error = %v", err)
 	}
@@ -139,7 +126,7 @@ func TestNew_ChainOrderIndependentOfOptionOrder(t *testing.T) {
 	}
 
 	// Logging ran inside retry: one line per attempt, with attempt numbers,
-	// levels per status, the trace ID from the context, and the query
+	// levels per status, and the query
 	// string stripped from the URL.
 	lines := parseLogLines(t, buf)
 	if len(lines) != 2 {
@@ -159,32 +146,10 @@ func TestNew_ChainOrderIndependentOfOptionOrder(t *testing.T) {
 			t.Errorf("line %d = level %v status %v attempt %v, want %v %v %v",
 				i, line["level"], line["status"], line["attempt"], want.level, want.status, want.attempt)
 		}
-		if line["trace_id"] != inboundTraceID {
-			t.Errorf("line %d trace_id = %v, want %q", i, line["trace_id"], inboundTraceID)
-		}
 		url, _ := line["url"].(string)
 		if strings.Contains(url, "token") || strings.Contains(url, "?") {
 			t.Errorf("line %d url = %q leaks the query string", i, url)
 		}
-	}
-
-	// Trace ran inside retry: each attempt carried a child traceparent —
-	// same trace ID, fresh span ID per attempt.
-	mu.Lock()
-	defer mu.Unlock()
-	if len(parents) != 2 {
-		t.Fatalf("captured traceparents = %d, want 2", len(parents))
-	}
-	first := strings.Split(parents[0], "-")
-	second := strings.Split(parents[1], "-")
-	if len(first) != 4 || len(second) != 4 {
-		t.Fatalf("malformed traceparents: %q", parents)
-	}
-	if first[1] != inboundTraceID || second[1] != inboundTraceID {
-		t.Errorf("trace IDs = %q/%q, want inbound %q on both attempts", first[1], second[1], inboundTraceID)
-	}
-	if first[2] == second[2] {
-		t.Errorf("span ID %q repeated across attempts, want fresh per attempt", first[2])
 	}
 }
 

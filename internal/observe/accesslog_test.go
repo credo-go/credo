@@ -75,7 +75,7 @@ func TestEmitAccessLog(t *testing.T) {
 	out := buf.String()
 	for _, want := range []string{
 		"level=ERROR", "request completed", "method=GET", "path=/x", "status=503",
-		"bytes=42", "path_original=/orig", "request_id=req-9",
+		"bytes=42", "path_original=/orig", "request_id=req-9", "otel.event.name=credo.http.access",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("log line missing %q: %s", want, out)
@@ -89,7 +89,8 @@ func TestEmitAccessLog_AppAttrsGroup(t *testing.T) {
 	rec := AccessLogRecord{Method: "GET", Path: "/x", Status: 200}
 	EmitAccessLog(t.Context(), logger, Level(rec.Status), rec, []slog.Attr{slog.String("tenant", "acme"), slog.String("status", "shadow")})
 	out := buf.String()
-	if !strings.Contains(out, " status=200 ") || !strings.Contains(out, " attrs.tenant=acme attrs.status=shadow") {
+	if !strings.Contains(out, " status=200 ") ||
+		!strings.Contains(out, " otel.event.name=credo.http.access attrs.tenant=acme attrs.status=shadow") {
 		t.Fatalf("log line = %s, want the framework status and the application attributes under attrs", out)
 	}
 	buf.Reset()
