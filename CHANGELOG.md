@@ -14,6 +14,10 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ## [Unreleased]
 
+### Added
+
+- `Exchange.Scheme`, `Host`, `Proto`, `PeerAddr`, `RequestHeader` and `ResponseHeader`: what OpenTelemetry's HTTP server conventions read from the final exchange. `PeerAddr` is the transport peer, where `RemoteAddr` stays the client a trusted proxy forwarded for.
+
 ## [0.27.0] - 2026-12-08
 
 **Pre-v1 corrections and fixes.** This release corrects contracts v1 will freeze — one owner per resource, the drain deadline, client disconnects, parameter delimiters, nil and typed-nil registrations — fixes two security bugs, and adds retrying transactions, work after the commit and a test database that never commits to `store/sqldb`. The [migration guide](docs/guides/pre-v1-migration.md#v0270-at-a-glance) maps every change.
