@@ -22,6 +22,10 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - `Workers.UseRunTracer` and `WorkerRunTracer`: one tracer around each scheduled run, whose context the run receives and the run's records are written with, and whose end function sees the run's error.
 - `Exchange.Scheme`, `Host`, `Proto`, `PeerAddr`, `RequestHeader` and `ResponseHeader`: what OpenTelemetry's HTTP server conventions read from the final exchange. `PeerAddr` is the transport peer, where `RemoteAddr` stays the client a trusted proxy forwarded for.
 
+### Changed
+
+- The framework writes its records with the context in scope: `contractguard`'s scope warning with the request's, the WebSocket connection records with the upgrade request's values, and `sqldb`'s start records with the start's, so a log handler that reads the span from a record's context adds the trace.
+
 ### Removed
 
 - **BREAKING (Go API): `httpclient`'s manual `traceparent` API.** `TraceContext`, `TraceContextFromRequest`, `SetTraceContext`, `GetTraceContext`, `NewTraceTransport` and `WithTracePropagation` go, and the logging transport's `trace_id` attribute with them: the observability module's OpenTelemetry transport, passed with `WithBaseTransport`, propagates the trace, and the logging line is written with the request's context.

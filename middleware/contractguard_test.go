@@ -1,7 +1,9 @@
 package middleware_test
 
 import (
+	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -432,5 +434,43 @@ func TestContractGuard_LiftingAnInheritedScope(t *testing.T) {
 				t.Fatalf("status = %d, want %d", w.Code, tt.want)
 			}
 		})
+	}
+}
+
+type scopeSpanKey struct{}
+
+// spanOfRecord is a slog.Handler that keeps the scopeSpanKey value of the
+// context of the last record with the given message.
+type spanOfRecord struct {
+	msg  string
+	span *any
+}
+
+func (h spanOfRecord) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h spanOfRecord) Handle(ctx context.Context, r slog.Record) error {
+	if strings.HasPrefix(r.Message, h.msg) {
+		*h.span = ctx.Value(scopeSpanKey{})
+	}
+	return nil
+}
+
+func (h spanOfRecord) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h spanOfRecord) WithGroup(string) slog.Handler      { return h }
+
+// TestContractGuard_ScopeWarningCarriesTheRequestContext: the warning for a
+// scope contract without a checker is written with the request's context.
+func TestContractGuard_ScopeWarningCarriesTheRequestContext(t *testing.T) {
+	var span any = "unset"
+	app := mustNew(t, credo.WithLogger(slog.New(spanOfRecord{msg: "contractguard: route declares a scope contract", span: &span})))
+	app.UseRequestTracer(func(r *http.Request) (context.Context, func(*credo.Exchange)) {
+		return context.WithValue(r.Context(), scopeSpanKey{}, "span-1"), nil
+	})
+	app.Middleware(middleware.ContractGuard())
+	app.GET("/x", contractOK).SetMeta(middleware.MetaScope, []string{"admin"})
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if w.Code != http.StatusForbidden || span != "span-1" {
+		t.Fatalf("status %d, the warning carried %v, want 403 and the request's span", w.Code, span)
 	}
 }

@@ -194,7 +194,7 @@ func RequestTimer(next credo.Handler) credo.Handler {
         err := next(c)
 
         duration := time.Since(start)
-        slog.Info("request duration",
+        c.Logger().InfoContext(c.Context(), "request duration",
             "path", c.Request().URL.Path,
             "duration", duration,
         )
@@ -260,7 +260,7 @@ func ErrorEnricher(next credo.Handler) credo.Handler {
     return func(c *credo.Context) error {
         err := next(c)
         if err != nil {
-            slog.Error("handler failed",
+            c.Logger().ErrorContext(c.Context(), "handler failed",
                 "path", c.Request().URL.Path,
                 "error", err,
             )
@@ -348,7 +348,7 @@ app.UseRequestID(credo.RequestIDConfig{
 
 func myHandler(c *credo.Context) error {
     reqID := c.RequestID() // "" when UseRequestID is not installed
-    c.Logger().Info("processing")
+    c.Logger().InfoContext(c.Context(), "processing")
     return c.Response().JSON(200, map[string]string{"id": reqID})
 }
 ```
@@ -549,7 +549,7 @@ Rejections return a centralized 403 error envelope; the detector's reason is log
 ```go
 middleware.CSRF(middleware.CSRFConfig{
     ErrorHandler: func(c *credo.Context, err error) error {
-        c.Logger().Warn("csrf rejected", "origin", c.Request().Header.Get("Origin"))
+        c.Logger().WarnContext(c.Context(), "csrf rejected", "origin", c.Request().Header.Get("Origin"))
         return credo.NewHTTPError(http.StatusForbidden)
     },
 })

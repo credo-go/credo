@@ -16,6 +16,7 @@ linters:
     - ineffassign
     - misspell
     - nilerr
+    - sloglint
     - unconvert
     - whitespace
     # staticcheck, unused, and gosec are temporarily disabled on Go 1.27:
@@ -35,6 +36,10 @@ linters:
     gosec:
       excludes:
         - G104
+    sloglint:
+      # A record written where a context is in scope takes it, so a log
+      # handler that reads the span from a record's context adds the trace.
+      context: scope
     govet:
       enable-all: true
       disable:
@@ -51,6 +56,11 @@ linters:
         linters:
           - errcheck
           - gosec
+      # Benchmarks and tests format their records on io.Discard on purpose:
+      # slog.DiscardHandler would skip the formatting they measure.
+      - linters:
+          - sloglint
+        text: use slog.DiscardHandler instead
 
 issues:
   max-issues-per-linter: 50

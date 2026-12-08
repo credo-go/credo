@@ -726,7 +726,7 @@ func (s *ItemService) Create(c *credo.Context) error {
     if err := c.Request().BindBody(&req); err != nil {
         return err
     }
-    s.infra.Logger.Info("item created", "name", req.Name)
+    s.infra.Logger.InfoContext(c.Context(), "item created", "name", req.Name)
     return c.Response().JSON(http.StatusCreated, req)
 }
 

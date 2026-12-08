@@ -206,7 +206,7 @@ func (s *TenantStore) Ready(context.Context) error { return nil }
 // carries the component's scoped Infra, so the record names the component
 // (component=tenants-db), as a framework module such as sqldb logs.
 func (s *TenantStore) Shutdown(ctx context.Context) error {
-	credo.InfraFrom(ctx).Logger.Info("tenant store closed")
+	credo.InfraFrom(ctx).Logger.InfoContext(ctx, "tenant store closed")
 	return nil
 }
 
@@ -265,8 +265,8 @@ func (s *TenantService) List(context.Context) ([]Tenant, error) {
 
 // Shutdown makes TenantService a credo.Component: the App shuts it down
 // after its consumers (the HTTP drain) and before the store it uses.
-func (s *TenantService) Shutdown(context.Context) error {
-	s.infra.Logger.Info("TenantService shutting down")
+func (s *TenantService) Shutdown(ctx context.Context) error {
+	s.infra.Logger.InfoContext(ctx, "TenantService shutting down")
 	return nil
 }
 
@@ -625,12 +625,12 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("app config: %w", err)
 	}
-	app.OnStart(func(context.Context) error {
-		logger.Info("application started", "app", appCfg.Name, "addr", app.Addr().String())
+	app.OnStart(func(ctx context.Context) error {
+		logger.InfoContext(ctx, "application started", "app", appCfg.Name, "addr", app.Addr().String())
 		return nil
 	})
-	app.OnStop(func(context.Context) error {
-		logger.Info("application shutting down", "app", appCfg.Name)
+	app.OnStop(func(ctx context.Context) error {
+		logger.InfoContext(ctx, "application shutting down", "app", appCfg.Name)
 		return nil
 	})
 

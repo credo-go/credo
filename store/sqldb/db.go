@@ -106,9 +106,9 @@ func (db *DB) Start(ctx context.Context) error {
 			err = fmt.Errorf("sqldb: ping: %w", err)
 		}
 		if db.optionalStart {
-			logger.Warn("sqldb: ping failed; starting without the database, which gates readiness until it answers",
+			logger.WarnContext(ctx, "sqldb: ping failed; starting without the database, which gates readiness until it answers",
 				"ping_timeout", db.pingTimeout, "error", err)
-			db.logPoolWarnings(logger)
+			db.logPoolWarnings(ctx, logger)
 			return nil
 		}
 		if closeErr := db.db.Close(); closeErr != nil {
@@ -116,7 +116,7 @@ func (db *DB) Start(ctx context.Context) error {
 		}
 		return err
 	}
-	db.logPoolWarnings(logger)
+	db.logPoolWarnings(ctx, logger)
 	return nil
 }
 
@@ -151,9 +151,9 @@ func (db *DB) startLogger(ctx context.Context) *slog.Logger {
 }
 
 // logPoolWarnings logs each pool warning code once, at Warn.
-func (db *DB) logPoolWarnings(logger *slog.Logger) {
+func (db *DB) logPoolWarnings(ctx context.Context, logger *slog.Logger) {
 	for _, code := range db.poolWarningCodes() {
-		logger.Warn("credo: store configuration warning", "code", code)
+		logger.WarnContext(ctx, "credo: store configuration warning", "code", code)
 	}
 }
 

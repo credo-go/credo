@@ -1,12 +1,14 @@
 package websocket
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -341,4 +343,72 @@ func capturedLogsText(entries []conformanceCapturedLog) string {
 		}
 	}
 	return builder.String()
+}
+
+type requestSpanKey struct{}
+
+// ctxValueHandler records, by message, the requestSpanKey value of each
+// record's context.
+type ctxValueHandler struct {
+	mu   *sync.Mutex
+	seen map[string]any
+}
+
+func (h ctxValueHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h ctxValueHandler) Handle(ctx context.Context, r slog.Record) error {
+	h.mu.Lock()
+	h.seen[r.Message] = ctx.Value(requestSpanKey{})
+	h.mu.Unlock()
+	return nil
+}
+
+func (h ctxValueHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h ctxValueHandler) WithGroup(string) slog.Handler      { return h }
+
+// TestConnectionRecordsCarryTheRequestContext: the connection's records are
+// written with the upgrade request's context, so they carry what a request
+// tracer put there.
+func TestConnectionRecordsCarryTheRequestContext(t *testing.T) {
+	h := ctxValueHandler{mu: new(sync.Mutex), seen: map[string]any{}}
+	app, err := credo.New(credo.WithLogger(slog.New(h)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.UseRequestTracer(func(r *http.Request) (context.Context, func(*credo.Exchange)) {
+		return context.WithValue(r.Context(), requestSpanKey{}, "span-1"), nil
+	})
+	server := useTestServer(app, Config{})
+	app.GET("/events", server.Handler(func(_ *credo.Context, conn *Conn) error {
+		_, _, readErr := conn.Read(conn.Context())
+		return readErr
+	}))
+	startTestApp(t, app)
+	httpServer := httptest.NewServer(app)
+	defer httpServer.Close()
+	// coder/websocket owns and closes the HTTP response body on every path.
+	client, _, err := coderwebsocket.Dial(t.Context(), "ws"+strings.TrimPrefix(httpServer.URL, "http")+"/events", nil) //nolint:bodyclose
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Close(coderwebsocket.StatusNormalClosure, ""); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		h.mu.Lock()
+		opened, closed := h.seen["websocket: connection opened"], h.seen["websocket: connection closed"]
+		_, done := h.seen["websocket: connection closed"]
+		h.mu.Unlock()
+		if done {
+			if opened != "span-1" || closed != "span-1" {
+				t.Fatalf("records carried %v and %v, want the request's span", opened, closed)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no connection closed record")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
