@@ -47,12 +47,6 @@ Credo is **Beta** overall. Shipped packages are usable for real development; the
 | Observability — metrics (Prometheus) | Planned |
 | pubsub (incl. in-process events) · grpc · openapi · admin server · CLI | Planned |
 
-## Accepted Pre-v1 Changes
-
-**v0.25.0: a shorter composition root.** A bound store is an ordinary component: `app.ProvideValue(db)` alone pings it at start, reports it in `/ready`, with its latency, and shuts it down after its consumers, and `credo.OptionalReadiness()` reports a dependency without letting it gate readiness. The first `Resolve` finalizes the container. `Provide` takes its binding's type from the constructor, and an interface is bound with `Alias`. A WebSocket server declares its ingress tier, so `app.Manage(ws)` takes no option. Workers are registered through `app.Workers()` as a value, a run function or a constructor; the `worker` package is gone. Rate limiting moves to `middleware/ratelimit`, and `credo.Named` and `credo.Closer` are renamed `credo.ComponentName` and `credo.CloseOnShutdown`. The [migration guide](docs/guides/pre-v1-migration.md#v0250-at-a-glance) lists first what compiles unchanged but behaves differently.
-
-**v0.24.0: lifecycle components, sequential bootstrap and a seven-method DI surface.** Everything the App starts and stops is a component, stopped in two tiers after its consumers; registration panics on misuse and `Finalize` reports the whole graph; stores, the WebSocket server, i18n and workers run on the components. Earlier pre-v1 changes — bootstrap/DI, router parameter names, built-in HTTP features, URL round trips — shipped 2026-09-05. Every change is recorded in the [migration guide](docs/guides/pre-v1-migration.md), with [what an application keeps](docs/guides/pre-v1-migration.md#what-an-application-keeps-v0240) after v0.24.0, and in the ADRs and specs it links. The quick start and examples below use the shipped APIs, and the [example migration notes](examples/README.md) explain what changed in them.
-
 ## Installation
 
 ```bash
@@ -123,33 +117,31 @@ For explicit config control, load it first with `config.Load(...)` and pass it t
 
 Copyable YAML/JSON configuration and English/Turkish locale catalogs live in [`examples/references`](examples/references/README.md). Runnable applications remain separate under `examples/hello` and `examples/saas`.
 
-## Config: Typed Snapshot (Anti-Pattern-Free)
+## Config: Typed Sections
 
-Credo positions config as a startup-time snapshot, not a runtime service. String keys should appear only at module boundaries; everything beyond that boundary is typed.
+Credo reads configuration as a typed snapshot taken at start, not as a runtime service. A section is named once, by a descriptor that carries its key and its type; every read of the section takes the descriptor, so the string key never appears in business code.
 
 ```go
-type DatabaseConfig struct {
-    DSN string
+type OrderConfig struct {
+    MaxItems int
+    Currency string
 }
 
-func SetupDatabase(app *credo.App, rawCfg credo.RawConfig) error {
-    var cfg DatabaseConfig
-    if err := rawCfg.Unmarshal("databases.default", &cfg); err != nil {
-        return err
-    }
-    app.ProvideValue(&cfg) // panics on misuse, such as a second binding
-    return nil
-}
+// The key is spelled once, here.
+var OrderSection = config.Section[OrderConfig]("orders")
+
+app.Provide(OrderSection.Decode) // decoded and validated when first resolved
+app.Provide(NewOrderService)     // receives OrderConfig as a constructor parameter
 ```
 
-Field names map to snake_case config keys automatically, so struct tags are optional — add a `credo:"..."` tag only when the key differs from the field's snake_case name.
+A missing section or a failed `Validate()` is a constructor error at `Resolve` or at start that names the key. Field names map to snake_case config keys automatically (`MaxItems` → `max_items`), so struct tags are optional — add a `credo:"..."` tag only when the key differs from the field's snake_case name. A section that only one constructor reads, such as a database's, is decoded in that constructor and not bound, and `OrderSection.Live` gives a section that `app.Reload` updates while the App runs. The [configuration guide](docs/guides/configuration.md) covers both.
 
 ## Dependency Injection
 
 Credo uses generics-based DI. Cross-cutting infrastructure is carried explicitly via `credo.Infra`; business dependencies (including typed config) are normal constructor parameters. Single-interface wiring uses `Alias[I, T]`, and ordered interface collections use `BindMany[I, T]` + `ResolveAll[I]` or `[]I` constructor injection.
 
 ```go
-func NewOrderService(infra credo.Infra, cfg *OrderConfig, repo OrderRepo) *OrderService {
+func NewOrderService(infra credo.Infra, cfg OrderConfig, repo OrderRepo) *OrderService {
     infra.Logger.Info("order service initialized")
     return &OrderService{cfg: cfg, repo: repo}
 }
@@ -163,8 +155,9 @@ if err != nil {
     log.Fatal(err)
 }
 
-app.ProvideValue(db)                          // 2. Provide (db is a *sqldb.DB: pinged at start,
-                                              //    reported by /ready, shut down after its consumers)
+app.Provide(OrderSection.Decode)              // 2. Provide
+app.ProvideValue(db)                          //    db is a *sqldb.DB: pinged at start,
+                                              //    reported by /ready, shut down after its consumers
 app.Provide(NewPgOrderRepo)
 app.Alias[OrderRepo, *PgOrderRepo]()
 app.Provide(NewOrderService)
@@ -215,6 +208,7 @@ A value the App should start or ask for readiness is provided as its concrete ty
 - User guide: `docs/guides/testing.md`
 - User guide: `docs/guides/coding-agents.md`
 - Migration guide: `docs/guides/pre-v1-migration.md`
+- Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Architecture decisions: [`docs/adr/`](docs/adr/README.md)
 - Detailed specs: [`docs/specs/`](docs/specs/README.md)
 
