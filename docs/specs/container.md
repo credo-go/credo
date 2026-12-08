@@ -34,7 +34,7 @@ type Infra struct {
 }
 ```
 
-Users cannot add fields to `Infra`. The framework defines the set. Metrics and tracing are deliberately not on `Infra`: they are deferred to the observability release, which decides whether and how they reach it ([ADR-014](../adr/014-observability.md)). The keyed-literal guard (`_ struct{}`) keeps adding fields compatible with existing `credo.Infra{Logger: ...}` literals.
+Users cannot add fields to `Infra`. The framework defines the set, and v1 freezes it logger-only. Metrics and tracing are not on `Infra`: a service that measures a step takes OpenTelemetry's `trace.TracerProvider` or `metric.MeterProvider` as a constructor dependency, bound by the observability module ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)). The keyed-literal guard (`_ struct{}`) keeps a field added after v1 compatible with existing `credo.Infra{Logger: ...}` literals.
 
 ### Always Available (Default-Logger Fallback)
 
@@ -101,7 +101,7 @@ Config is not part of `credo.Infra`; typed config sections are constructor param
 | Domain services | Constructor param | Behavior-defining |
 | Typed config struct | Constructor param | Structural, read at startup |
 | Logger | `infra.Logger` (via `credo.Infra`) | Ubiquitous, cross-cutting |
-| Metrics / Tracer | Not available yet | Deferred to the observability release ([ADR-014](../adr/014-observability.md)) |
+| Metrics / Tracer | Constructor param (`trace.TracerProvider`, `metric.MeterProvider`) | Bound by the observability module ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)) |
 | i18n | App (`UseI18n`) | [ADR-013](../adr/013-internationalization.md) |
 | Request ID | Context | `ctx.RequestID()` --- per-request |
 

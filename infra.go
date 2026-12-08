@@ -24,8 +24,13 @@ var defaultLogger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 // they write.
 //
 // When no logger is configured via [WithLogger], Infra falls back to a
-// default stderr logger. Future infrastructure (metrics, tracing) will be
-// added as new fields by the observability release.
+// default stderr logger.
+//
+// Infra carries the logger alone. Telemetry is not on it: a service that
+// measures a step takes OpenTelemetry's trace.TracerProvider or
+// metric.MeterProvider as a constructor dependency, bound by the
+// observability module the application installs. The keyed-literal guard
+// keeps a field added later additive for existing literals.
 //
 // For testing, construct Infra directly:
 //

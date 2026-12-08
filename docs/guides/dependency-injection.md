@@ -326,7 +326,7 @@ Important rules:
 - the logger is scoped automatically: it writes `component=<name>`, the name of the binding the constructor builds (`*users.Service`)
 - services can still be tested by constructing `credo.Infra` directly or by using `app.NewInfra(name)` outside DI
 
-Tracing and metrics carriers are planned for the observability release. They are not part of the current `Infra` surface.
+`Infra` carries the logger alone. A service that measures a step takes OpenTelemetry's `trace.TracerProvider` or `metric.MeterProvider` as a constructor dependency, like any other, bound by the observability module the application installs ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)); its unit test passes OpenTelemetry's no-op providers.
 
 ---
 
