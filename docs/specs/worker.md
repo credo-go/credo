@@ -76,6 +76,7 @@ func (s *Workers) Continuous(name string, w any, cfg ...ContinuousConfig)
 func (s *Workers) Scheduled(name, expr string, w any, cfg ...ScheduledConfig)
 func (s *Workers) Snapshot() []WorkerInfo
 func (s *Workers) Lookup(name string) (WorkerInfo, bool)
+func (s *Workers) UseRunTracer(t WorkerRunTracer)
 
 // Worker
 type Worker interface{ Run(ctx context.Context) error }
@@ -96,6 +97,7 @@ type WorkerRun struct {
 	ScheduledAt time.Time // the intended activation; zero for continuous runs and the RunOnStart run
 }
 func CurrentWorkerRun(ctx context.Context) (WorkerRun, bool)
+type WorkerRunTracer func(ctx context.Context, run WorkerRun) (context.Context, func(err error))
 
 // Snapshot types
 type WorkerKind string   // WorkerKindContinuous, WorkerKindScheduled
@@ -515,6 +517,10 @@ The context passed to `Run` is derived from the worker's context (cancelled when
 | `ScheduledAt` | the intended activation time; zero for continuous workers and for the `RunOnStart` run |
 
 `CurrentWorkerRun` returns `false` and a zero `WorkerRun` for a context that is not a run context.
+
+### Run tracer
+
+`app.Workers().UseRunTracer(t)` installs the App's one `WorkerRunTracer`, which the observability module provides; it panics on a nil tracer, on a second call (`credo: Workers.UseRunTracer called twice; install one tracer`) and after the App was prepared or shut down. It is called before each scheduled run with the run's context and its `WorkerRun`, and returns the context the run receives, which must derive from the one it was given (nil keeps the run's own), and an end function. The run timeout applies to the returned context. The records about the run — `worker run completed`, `worker run failed` and `worker failed` for `failure_limit` — are written with that context, so they carry the run's span; the loop's own records keep the loop's context, which still decides whether the worker is stopping. The end function is called with the run's recorded error once the outcome is recorded: nil for a success and for a run the worker's stop cut short, the failure wrapping `ErrWorkerRunTimeout` for a timed-out run, the error or the panic error otherwise. A continuous worker's run is its lifetime, so the tracer is not called for it. A panic in the tracer or its end function is logged at Error (`credo: worker run tracer panicked`, with `component` and `panic`) and the run goes on untraced, its outcome unchanged ([ADR-023](../adr/023-worker-system.md#a-hook-around-each-scheduled-run)).
 
 ## Logging Contract
 

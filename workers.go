@@ -24,6 +24,7 @@ type Workers struct {
 
 	mu      sync.Mutex
 	workers []registeredWorker // registration order
+	traced  bool               // UseRunTracer installed a tracer
 }
 
 // registeredWorker is one registration: its component and the tier the
@@ -128,6 +129,71 @@ func (s *Workers) Scheduled(name, expr string, w any, cfg ...ScheduledConfig) {
 	c := oneWorkerConfig(call, cfg)
 	tier := resolveWorkerTier(call, c.Tier, TierIngress)
 	s.register(call, internalworker.NewScheduled(call, name, expr, c.engine()), tier, form)
+}
+
+// WorkerRunTracer opens the telemetry scope of one scheduled run: a span,
+// for an OpenTelemetry adapter. It is called before the run with the run's
+// context and its [WorkerRun], and returns the context the run receives —
+// it must derive from ctx, which carries the run's cancellation and
+// [CurrentWorkerRun]; nil keeps the run's own — and an end function, called
+// with the run's error once the outcome is recorded: nil for a success or a
+// run cut short by the worker stopping, a failure wrapping
+// [ErrWorkerRunTimeout] for a timed-out run. The records the worker writes
+// about the run — worker run completed, worker run failed and worker failed
+// — are written with the returned context, so they carry the span.
+//
+// A WorkerRunTracer is installed with [Workers.UseRunTracer].
+type WorkerRunTracer func(ctx context.Context, run WorkerRun) (context.Context, func(err error))
+
+// UseRunTracer installs t around every run of the App's scheduled workers.
+// A continuous worker's run is its lifetime, so t is not called for it.
+//
+// A panic in t or in its end function is logged as a framework Error
+// diagnostic, credo: worker run tracer panicked, and the run goes on
+// untraced; the run and its outcome are not affected.
+//
+// UseRunTracer panics for a nil tracer, when called twice, and after the
+// App was prepared or shut down.
+func (s *Workers) UseRunTracer(t WorkerRunTracer) {
+	if t == nil {
+		panic("credo: Workers.UseRunTracer: nil tracer")
+	}
+	s.app.checkFrozen("Workers.UseRunTracer")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.traced {
+		panic("credo: Workers.UseRunTracer called twice; install one tracer")
+	}
+	s.traced = true
+	logger := s.app.logger.With("module", "worker")
+	panicked := func(ctx context.Context, worker string, rvr any) {
+		logger.ErrorContext(ctx, "credo: worker run tracer panicked",
+			"component", internalworker.ComponentName(worker), "panic", fmt.Sprint(rvr))
+	}
+	s.engine.SetRunHook(func(ctx context.Context, info internalworker.RunInfo) (runCtx context.Context, end func(error)) {
+		defer func() {
+			if rvr := recover(); rvr != nil {
+				runCtx, end = nil, nil
+				panicked(ctx, info.Worker, rvr)
+			}
+		}()
+		runCtx, traceEnd := t(ctx, WorkerRun{Worker: info.Worker, ID: info.ID, ScheduledAt: info.ScheduledAt})
+		if traceEnd == nil {
+			return runCtx, nil
+		}
+		endCtx := ctx
+		if runCtx != nil {
+			endCtx = runCtx
+		}
+		return runCtx, func(err error) {
+			defer func() {
+				if rvr := recover(); rvr != nil {
+					panicked(endCtx, info.Worker, rvr)
+				}
+			}()
+			traceEnd(err)
+		}
+	})
 }
 
 // Snapshot returns one WorkerInfo per worker of the App, in registration

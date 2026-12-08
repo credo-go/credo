@@ -301,7 +301,7 @@ func TestRunLoop_CancellationObservedAtAdmission(t *testing.T) {
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					runLoop(ctx, r, policy)
+					runLoop(ctx, r, policy, nil)
 				}()
 
 				if tc.blockAt > 1 {

@@ -161,6 +161,19 @@ type runResult struct {
 	runID       string
 	scheduledAt time.Time
 	duration    time.Duration
+	// runCtx is the context the run hook returned, which the run's records
+	// are written with; nil without a hook. The loop's context still decides
+	// whether the worker is stopping.
+	runCtx context.Context
+}
+
+// logCtx returns the context the run's records are written with: the run
+// hook's, else the loop's.
+func (res runResult) logCtx(loop context.Context) context.Context {
+	if res.runCtx != nil {
+		return res.runCtx
+	}
+	return loop
 }
 
 // logAttrs returns the attributes every failed-run line carries: run_id
@@ -195,11 +208,18 @@ func (e *Engine) driveLoop(ctx context.Context, r *runner) {
 	if r.def.kind == KindScheduled {
 		policy = &scheduledPolicy{r: r}
 	}
-	runLoop(ctx, r, policy)
+	var hook RunHook
+	if r.def.kind == KindScheduled {
+		if h := e.runHook.Load(); h != nil {
+			hook = *h
+		}
+	}
+	runLoop(ctx, r, policy, hook)
 }
 
-// runLoop is driveLoop's skeleton under the given policy.
-func runLoop(ctx context.Context, r *runner, policy loopPolicy) {
+// runLoop is driveLoop's skeleton under the given policy. hook, when not
+// nil, wraps each run.
+func runLoop(ctx context.Context, r *runner, policy loopPolicy, hook RunHook) {
 	timer := time.NewTimer(time.Hour)
 	if !timer.Stop() {
 		<-timer.C
@@ -245,7 +265,16 @@ func runLoop(ctx context.Context, r *runner, policy loopPolicy) {
 		r.admitRun(startedAt, restart)
 
 		runID := newRunID()
-		runCtx := withRunInfo(ctx, RunInfo{Worker: name, ID: runID, ScheduledAt: scheduledAt})
+		info := RunInfo{Worker: name, ID: runID, ScheduledAt: scheduledAt}
+		runCtx := withRunInfo(ctx, info)
+		var hookCtx context.Context
+		var end func(error)
+		if hook != nil {
+			hookCtx, end = hook(runCtx, info)
+			if hookCtx != nil {
+				runCtx = hookCtx
+			}
+		}
 		cancel := context.CancelFunc(func() {})
 		if timeout > 0 {
 			runCtx, cancel = context.WithTimeoutCause(runCtx, timeout, ErrRunTimeout)
@@ -257,7 +286,7 @@ func runLoop(ctx context.Context, r *runner, policy loopPolicy) {
 		timedOut := errors.Is(context.Cause(runCtx), ErrRunTimeout)
 		cancel()
 
-		wait, stop = policy.afterRun(ctx, runResult{
+		res := runResult{
 			outcome: classifyRun(runInput{
 				kind:     kind,
 				err:      err,
@@ -268,7 +297,12 @@ func runLoop(ctx context.Context, r *runner, policy loopPolicy) {
 			runID:       runID,
 			scheduledAt: scheduledAt,
 			duration:    time.Since(startedAt),
-		})
+			runCtx:      hookCtx,
+		}
+		wait, stop = policy.afterRun(ctx, res)
+		if end != nil {
+			end(res.outcome.err)
+		}
 	}
 }
 
@@ -467,7 +501,7 @@ func (p *scheduledPolicy) finishRun(ctx context.Context, res runResult) (stop bo
 	case runSucceeded:
 		p.consecutiveFailures = 0
 		r.recordSuccess(time.Now())
-		r.logger.DebugContext(ctx, "worker run completed",
+		r.logger.DebugContext(res.logCtx(ctx), "worker run completed",
 			"kind", string(KindScheduled),
 			"run_id", res.runID,
 			"scheduled_at", res.scheduledAt,
@@ -477,7 +511,7 @@ func (p *scheduledPolicy) finishRun(ctx context.Context, res runResult) (stop bo
 	}
 
 	p.consecutiveFailures++
-	r.logger.ErrorContext(ctx, "worker run failed",
+	r.logger.ErrorContext(res.logCtx(ctx), "worker run failed",
 		append([]any{
 			"kind", string(KindScheduled),
 			"scheduled_at", res.scheduledAt,
@@ -488,7 +522,7 @@ func (p *scheduledPolicy) finishRun(ctx context.Context, res runResult) (stop bo
 
 	if limit := r.def.scheduled.MaxConsecutiveFailures; limit > 0 && p.consecutiveFailures >= int64(limit) {
 		r.setFailureOutcome(StatusFailed, p.consecutiveFailures, out.err)
-		r.logger.ErrorContext(ctx, "worker failed",
+		r.logger.ErrorContext(res.logCtx(ctx), "worker failed",
 			"kind", string(KindScheduled),
 			"reason", "failure_limit",
 			"limit", limit,

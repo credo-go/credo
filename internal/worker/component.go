@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -15,7 +16,22 @@ type Engine struct {
 	// jitter picks a restart delay in [lo, hi]; uniformJitter unless a test
 	// pins it to a bound.
 	jitter func(lo, hi time.Duration) time.Duration
+	// runHook wraps each scheduled run; nil until SetRunHook.
+	runHook atomic.Pointer[RunHook]
 }
+
+// RunHook opens the telemetry scope of one scheduled run. It is called with
+// the run's context before Run and returns the context Run receives and the
+// run's records are written with — nil keeps the run's own — and a function
+// called with the run's recorded error (nil for a success or a stop) once
+// the outcome is recorded; nil when none. A RunHook must not panic: the
+// caller contains its panics.
+type RunHook func(ctx context.Context, info RunInfo) (context.Context, func(err error))
+
+// SetRunHook installs h around every scheduled run the engine's loops start
+// from then on. A continuous worker's run is its lifetime: h is not called
+// for it.
+func (e *Engine) SetRunHook(h RunHook) { e.runHook.Store(&h) }
 
 // NewEngine returns an engine whose loops log through logger, each scoped to
 // its worker's component.
