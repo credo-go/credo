@@ -1,6 +1,6 @@
 # Built-in HTTP Features
 
-**Status:** Implemented (beta) **Package:** root package — `executor.go`, `features.go`, `recover.go`, `requestid.go`, `accesslog.go`, `compress.go`, `decompress.go`, `i18n.go` **ADR:** [ADR-010](../adr/010-middleware-architecture.md) **Guide:** [Middleware guide](../guides/middleware.md#framework-features-not-middleware) **Sources:** Chi (MIT), Echo (MIT)
+**Status:** Implemented (beta) **Package:** root package — `executor.go`, `features.go`, `tracer.go`, `recover.go`, `requestid.go`, `accesslog.go`, `compress.go`, `decompress.go`, `i18n.go` **ADR:** [ADR-010](../adr/010-middleware-architecture.md) **Guide:** [Middleware guide](../guides/middleware.md#framework-features-not-middleware) **Sources:** Chi (MIT), Echo (MIT)
 
 > **Contract.** Every section of this spec is normative — what a client sees on the wire or application code can observe, the error contract included — except [Current Behaviour](#current-behaviour), which describes the mechanisms behind that contract as they are now: not guaranteed, they may change in any release. The examples run as `Example*` tests in [`example_lifecycle_test.go`](../../example_lifecycle_test.go), so a drift fails the build.
 
@@ -20,6 +20,7 @@ Panic recovery, request IDs, access logging, response compression, request-body 
 | Custom error renderer | Default error rendering | `app.UseErrorRenderer(renderer)` |
 | Custom success renderer | Plain JSON through `Context.Render` | `app.UseSuccessRenderer(renderer)` |
 | Observers | None | `app.AddObserver(o)`, one `Observer` per call ([observers](#observers-of-the-final-response)) |
+| Request tracer | None | `app.UseRequestTracer(t)`, one `RequestTracer` ([request tracer](#request-tracer)) |
 
 - **Constructor settings.** Configuring recovery never re-enables it, and there is no separate activation helper.
 - **Optional features.** Calling `Use*` installs the feature and leaving it out leaves the feature off; the configs carry no `Enabled` switch, so application bootstrap evaluates external enable flags before making the call ([rationale](../adr/010-middleware-architecture.md#built-in-http-feature-configuration-criterion)).
@@ -35,7 +36,7 @@ Panic recovery, request IDs, access logging, response compression, request-body 
 
 ## Request execution
 
-`App.ServeHTTP` first applies the lifecycle admission gate: a request arriving after the App stopped, or while it is stopping without a prepared handler, takes the callback-free 503 branch and never reaches the executor. Admitted requests run through the request executor, which owns the following order:
+`App.ServeHTTP` first applies the lifecycle admission gate: a request arriving after the App stopped, or while it is stopping without a prepared handler, takes the callback-free 503 branch and never reaches the executor. Admitted requests run through the request executor, which owns the following order. A [request tracer](#request-tracer), when installed, is called before step 1 for every request that is not a health probe, and the context it returns is the one the request's context starts from; its end function runs after step 8.
 
 1. **RequestID** (when installed): validate the incoming header value against the limit and the allowed character set, or generate one; store it on the Context, echo it on the response header and enrich the request-scoped logger lazily on first `Context.Logger` use.
 2. **AccessLog selection** (when installed): the pre-dispatch `Skipper` decides whether the access log records the request; a skipped request still reaches every other observer. The duration clock starts at executor entry.
@@ -46,7 +47,7 @@ Panic recovery, request IDs, access logging, response compression, request-body 
 6. **Recovery** (unless `WithoutRecover`): a panic anywhere in steps 1–5 is logged through `RecoverConfig` (request-scoped logger by default, optional dedicated logger, stack capture on by default, bounded by `StackSize`) and rendered as a generic 500 unless the response was already committed or hijacked. `http.ErrAbortHandler` always propagates. With recovery disabled the panic propagates after the cleanup below. Central error handling is the exception: it guards its own panics — the error renderer's included — with or without recovery, and a panic in step 8 — in an observer, or in the access log's `ResultFilter` or `Attrs` — has its own rule ([callback failures](#callback-and-finalization-failures)).
 7. **Finalization:** close the compressor. A `Close` failure is a framework `Error` diagnostic; if no output was committed the request falls back to the central 500 with compression disabled, and if output had started the incomplete stream is aborted with `http.ErrAbortHandler` — never by appending a JSON body to a partial compressed stream.
 
-8. **Observation:** the final status (an escaped panic with recovery disabled uses the 500 fallback), byte count and duration are fixed on the `*Exchange`, and the observers run on it in registration order ([observers](#observers-of-the-final-response)). The access log, when installed, is one of them: `Skipper` selection → `MetaAccessLog` silence → `MinLevel` admission → `ResultFilter` → the logger's level → `Attrs` → emission through the selected logger.
+8. **Observation:** the final status (an escaped panic with recovery disabled uses the 500 fallback), byte count and duration are fixed on the `*Exchange`, and the observers run on it in registration order ([observers](#observers-of-the-final-response)). The access log, when installed, is one of them: `Skipper` selection → `MetaAccessLog` silence → `MinLevel` admission → `ResultFilter` → the logger's level → `Attrs` → emission through the selected logger. The request tracer's end function, when the tracer returned one, is called after the last observer with the same `Exchange`.
 
 9. **Cleanup:** the temporary files of multipart forms parsed during the request are removed in a defer, so cleanup runs on normal completion, fallback, escaping panic and abort alike.
 
@@ -73,6 +74,14 @@ Central error classification and rendering exist even when recovery and every op
 - **A panicking observer.** With recovery enabled, its panic is logged as a framework Error diagnostic, `credo: observer panicked` with the observer's type under `observer`, and that observer is skipped for the exchange, while the observers after it still run; the response is already final. `http.ErrAbortHandler`, and every panic under `WithoutRecover`, propagate.
 - **The access log as an observer.** `MinLevel`, `ResultFilter` and `Attrs` are options of the access-log observer, and its records stay byte for byte as above. `ResultFilter` is `func(ex *Exchange) bool` and reads from the `Exchange` each field the record is built from, and the request's values through `ex.Get`, `ex.GetUser` and `ex.Context()`. `Attrs` receives the `*Exchange` and returns application attributes for a record that is a candidate for emission — after `MetaAccessLog`, `MinLevel` and `ResultFilter`, and only when the logger is enabled for the record's level — so it is not called for a skipped, silenced, filtered or disabled record. The attributes are emitted inside one `attrs` group, on both logger paths, so an attribute never shadows a framework attribute, present or future; `attrs` is a reserved key on the access record. A panic in `Attrs` is logged (`credo: access-log attrs panicked`) and the record is emitted without the group. The returned slice passes to the framework and must not be reused.
 
+## Request tracer
+
+- **Registration.** `app.UseRequestTracer(t)` installs the App's one `RequestTracer`, `func(r *http.Request) (ctx context.Context, end func(ex *Exchange))`; the observability module installs it, and an application that installs none pays nothing for the seam. It panics on a nil tracer, on a second call (`credo: App.UseRequestTracer called twice; install one tracer`) and after preparation, as the other registrations do.
+- **What it encloses.** The executor calls the tracer once, at its entry, with the request as net/http delivered it — before the request ID, decompression and every middleware tier. The context it returns must derive from `r.Context()`; the request's context starts from it, so the handler, every record written with the request's context and `Exchange.Context()` carry what the tracer put there (a nil context keeps the request's own). The end function, when not nil, is called after the observers with the final `*Exchange`, valid only during the call, so it reads the matched route, the final status and the classified error code. Requests answered before routing, a 404, a 405 or a refused decompression, are enclosed like routed ones.
+- **Ordering.** The tracer returns a context and an end function and runs no code around the stages, so it cannot reorder the features, rewrite or reject a request ([ADR-010](../adr/010-middleware-architecture.md#framework-features-around-the-user-chain)).
+- **Health probes.** A GET or HEAD request for the static path of a route `UseHealth` registered, on its static host when the probes' group has one, is not passed to the tracer, as it gets no access record by default. A probe path with a parameter is traced. A request the lifecycle answers with its 503 before the executor is not passed either.
+- **A panicking tracer.** With recovery enabled, a panic in the tracer or in its end function is logged as a framework Error diagnostic, `credo: request tracer panicked`, and the request goes on untraced; the response is not affected. `http.ErrAbortHandler`, and every panic under `WithoutRecover`, propagate.
+
 ## Startup visibility
 
 The managed start line, `credo: server started` ([lifecycle spec](lifecycle.md#startup-record)), carries a `features` attribute listing the built-in features in effect:
@@ -92,6 +101,7 @@ The managed start line, `credo: server started` ([lifecycle spec](lifecycle.md#s
 | `error_renderer` | `UseErrorRenderer` installed a custom renderer |
 | `success_renderer` | `UseSuccessRenderer` installed a custom renderer |
 | `health` | `UseHealth` registered at least one probe route (liveness or readiness) |
+| `request_tracer` | `UseRequestTracer` installed a tracer |
 
 - **Order.** Names appear in the table's order, whatever the registration order. The order is for display; it is not the execution order of the request executor.
 - **Effective state, not registration calls.** The list is read from the App after the start walk. A `UseI18n` whose conventional discovery found no catalogs consumes its registration but is not listed. Likewise, `UseHealth` with `Disabled`, or with both `DisableLiveness` and `DisableReadiness`, mounts no probe route and is not listed. A missing renderer name means the default rendering is in use, not that error rendering or `Context.Render` is off. `health` means at least one probe is mounted, not that the application is healthy.
@@ -110,13 +120,14 @@ The managed start line, `credo: server started` ([lifecycle spec](lifecycle.md#s
 
 ## Callback and finalization failures
 
-Recovery configuration applies to the request-execution callbacks — feature selectors, locale detection, the success renderer, observers and the access log's callbacks — and with recovery disabled their panics propagate after mandatory cleanup. Central error handling guards itself instead: a panic while an error is classified, translated or rendered — in the error renderer, the message-key resolver, or a locale detection that error translation triggers — is logged (`credo: error pipeline panic`) and answered with the callback-free generic 500 unless the response was already committed or hijacked, whether or not recovery is enabled. Elsewhere, `http.ErrAbortHandler` always propagates as the transport-abort sentinel. Returned runtime errors use central error handling regardless of recovery.
+Recovery configuration applies to the request-execution callbacks — the request tracer, feature selectors, locale detection, the success renderer, observers and the access log's callbacks — and with recovery disabled their panics propagate after mandatory cleanup. Central error handling guards itself instead: a panic while an error is classified, translated or rendered — in the error renderer, the message-key resolver, or a locale detection that error translation triggers — is logged (`credo: error pipeline panic`) and answered with the callback-free generic 500 unless the response was already committed or hijacked, whether or not recovery is enabled. Elsewhere, `http.ErrAbortHandler` always propagates as the transport-abort sentinel. Returned runtime errors use central error handling regardless of recovery.
 
 | Failure with recovery enabled | Behavior |
 | --- | --- |
 | Feature/handler panic before commitment | Classified as 500 through request recovery; the failed callback is never retried |
 | Error renderer or error-rendering extension fails before commitment | The callback-free framework default 500 body/encoder is used, honoring HEAD/body rules; the failing extension is not invoked recursively |
 | Locale detector panics or re-enters | Default locale cached and the request takes the 500 path ([detector contract](i18n.md#detector-contract)) |
+| The request tracer panics, or its end function | Request served untraced, framework `Error` diagnostic (`credo: request tracer panicked`) emitted; the response is not affected |
 | An observer panics after finalization | Completed response kept, framework `Error` diagnostic (`credo: observer panicked`) emitted, that observer skipped for the exchange; the observers after it run |
 | `ResultFilter` panics after finalization | Completed response kept, framework `Error` diagnostic (`credo: access-log result filter panicked`) emitted, this access record skipped; the filter is never retried |
 | `Attrs` panics after finalization | Completed response kept, framework `Error` diagnostic (`credo: access-log attrs panicked`) emitted, the access record emitted without the `attrs` group |

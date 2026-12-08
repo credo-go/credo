@@ -53,6 +53,8 @@ func (app *App) compile() Handler {
 		app.compileRoutes(h.mux)
 	}
 
+	app.compileProbes()
+
 	// Build the pre-routing chain.
 	var handler Handler = app.dispatch
 	for i := len(app.preRoutingMW) - 1; i >= 0; i-- {

@@ -415,6 +415,8 @@ app.AddObserver(latency{hist: h})
 
 `ex.Context()` is the request's context as it stands when the response is final, with every value set during the request; it may be kept after `Observe` returns.
 
+Tracing encloses more than an observer sees. `app.UseRequestTracer(t)` installs the App's one tracer, which the observability module provides: it is called at the executor's entry, before the request ID and every middleware, returns the context the request's context starts from (a span, which the handler's records and `ex.Context()` carry) and an end function called after the observers with the final `Exchange`. Health probes are not traced.
+
 Turning access logging off does not silence anything else: panic records, server errors, lifecycle, health and application logs keep flowing through their normal loggers and levels.
 
 ### Compress

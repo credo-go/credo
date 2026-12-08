@@ -154,6 +154,12 @@ type appFeatures struct {
 	// observers run after each request's final response, in registration
 	// order; the access log is among them when installed.
 	observers []Observer
+
+	// requestTracer is the tracer UseRequestTracer installed, nil when none.
+	// probes are the health routes' paths it is not called for, computed
+	// when the App compiles.
+	requestTracer RequestTracer
+	probes        []probeRoute
 }
 
 // appRequest holds the settings every request reads: debug mode, strict
@@ -218,6 +224,10 @@ type appHealth struct {
 	// set included: a second call panics, and the start does not warn about
 	// checks that no endpoint runs.
 	healthMounted bool
+
+	// healthRoutes are the probe routes UseHealth registered, whose requests
+	// the request tracer is not called for.
+	healthRoutes []*Route
 
 	// healthProbes records that UseHealth registered at least one probe route.
 	// healthMounted alone is not enough: with health disabled, or with both

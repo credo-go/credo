@@ -128,16 +128,16 @@ func (app *App) UseHealth(cfgs ...HealthConfig) {
 	// the same rule as GET. The probe body is the shape a load balancer reads,
 	// never an envelope, so both routes are raw responses (MetaRawResponse).
 	if !cfg.DisableLiveness {
-		registerGET(cfg.LivenessPath, app.livenessHandler).
+		app.healthRoutes = append(app.healthRoutes, registerGET(cfg.LivenessPath, app.livenessHandler).
 			Name("credo.health").
 			SetMeta(MetaAccessLog, cfg.LogRequests).
-			SetMeta(MetaRawResponse, true)
+			SetMeta(MetaRawResponse, true))
 	}
 	if !cfg.DisableReadiness {
-		registerGET(cfg.ReadinessPath, app.readinessHandler).
+		app.healthRoutes = append(app.healthRoutes, registerGET(cfg.ReadinessPath, app.readinessHandler).
 			Name("credo.ready").
 			SetMeta(MetaAccessLog, cfg.LogRequests).
-			SetMeta(MetaRawResponse, true)
+			SetMeta(MetaRawResponse, true))
 	}
 	app.healthProbes = !cfg.DisableLiveness || !cfg.DisableReadiness
 }

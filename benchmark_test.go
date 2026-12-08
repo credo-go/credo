@@ -1,6 +1,7 @@
 package credo_test
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -227,6 +228,40 @@ func BenchmarkServeHTTP_NotFound(b *testing.B) {
 	for b.Loop() {
 		clear(w.h)
 		app.ServeHTTP(w, r)
+	}
+}
+
+// BenchmarkServeHTTP_RequestTracer measures the request tracer seam: none
+// installed, a tracer that keeps the request's context and returns no end
+// function, and one that derives a context and ends with the Exchange.
+func BenchmarkServeHTTP_RequestTracer(b *testing.B) {
+	type spanKey struct{}
+	for _, tc := range []struct {
+		name   string
+		tracer credo.RequestTracer
+	}{
+		{"none", nil},
+		{"noop", func(r *http.Request) (context.Context, func(*credo.Exchange)) { return r.Context(), nil }},
+		{"span", func(r *http.Request) (context.Context, func(*credo.Exchange)) {
+			return context.WithValue(r.Context(), spanKey{}, 1), func(ex *credo.Exchange) { _ = ex.Status() }
+		}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			app := mustNewBench(b)
+			if tc.tracer != nil {
+				app.UseRequestTracer(tc.tracer)
+			}
+			app.GET("/users/{id}", func(ctx *credo.Context) error {
+				return ctx.Response().Text(http.StatusOK, ctx.Request().RouteParam("id"))
+			})
+			w := newNoopResponseWriter()
+			r := httptest.NewRequest(http.MethodGet, "/users/42", nil)
+			b.ReportAllocs()
+			for b.Loop() {
+				clear(w.h)
+				app.ServeHTTP(w, r)
+			}
+		})
 	}
 }
 

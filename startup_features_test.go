@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -104,16 +105,19 @@ func TestStartLine_FullListInDisplayOrder(t *testing.T) {
 			a.UseSuccessRenderer(func(*credo.Context, credo.RenderInfo) any { return nil })
 		},
 		func(a *credo.App) { a.UseHealth() },
+		func(a *credo.App) {
+			a.UseRequestTracer(func(*http.Request) (context.Context, func(*credo.Exchange)) { return nil, nil })
+		},
 	}
 	want := []string{
 		"recover", "request_id", "access_log", "decompress", "compress",
-		"i18n", "error_renderer", "success_renderer", "health",
+		"i18n", "error_renderer", "success_renderer", "health", "request_tracer",
 	}
 
 	for name, order := range map[string][]int{
-		"registration order": {0, 1, 2, 3, 4, 5, 6, 7},
-		"reversed":           {7, 6, 5, 4, 3, 2, 1, 0},
-		"interleaved":        {4, 0, 7, 2, 6, 1, 5, 3},
+		"registration order": {0, 1, 2, 3, 4, 5, 6, 7, 8},
+		"reversed":           {8, 7, 6, 5, 4, 3, 2, 1, 0},
+		"interleaved":        {4, 0, 8, 7, 2, 6, 1, 5, 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := &syncBuffer{}

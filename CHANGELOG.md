@@ -16,6 +16,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Added
 
+- `App.UseRequestTracer` and `RequestTracer`: the one tracer, called at the executor's entry before the request ID, whose context the request's context starts from and whose end function sees the final `Exchange` after the observers; health probes are not traced.
 - `Exchange.Scheme`, `Host`, `Proto`, `PeerAddr`, `RequestHeader` and `ResponseHeader`: what OpenTelemetry's HTTP server conventions read from the final exchange. `PeerAddr` is the transport peer, where `RemoteAddr` stays the client a trusted proxy forwarded for.
 
 ## [0.27.0] - 2026-12-08
