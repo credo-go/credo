@@ -4,7 +4,11 @@
 
 ## Unreleased
 
-No change on `main` since v0.27.0 yet.
+Each row is one change on `main` since v0.27.0: the old call or behavior, then what `main` needs.
+
+| v0.27.0 | `main` |
+| --- | --- |
+| `httpclient.WithTracePropagation()`, `NewTraceTransport`, and `TraceContextFromRequest` + `SetTraceContext` in a handler to continue the inbound trace; `trace_id` on the outbound log line | Removed. Pass the observability module's OpenTelemetry transport with `httpclient.WithBaseTransport(…)` and call with `c.Context()`: each attempt gets a span and its `traceparent`, and the log line, written with the request's context, carries the trace through the module's log handler. Without the module, drop the option and the two calls. |
 
 ## v0.27.0 at a glance
 

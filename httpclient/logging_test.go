@@ -2,6 +2,7 @@ package httpclient_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -91,9 +92,6 @@ func TestLoggingTransport_SuccessLine(t *testing.T) {
 	if _, ok := line["attempt"]; ok {
 		t.Error("attempt attribute present without retry transport")
 	}
-	if _, ok := line["trace_id"]; ok {
-		t.Error("trace_id attribute present without trace context")
-	}
 	if _, ok := line["error"]; ok {
 		t.Error("error attribute present on success")
 	}
@@ -147,13 +145,16 @@ func TestLoggingTransport_LevelMapping(t *testing.T) {
 	}
 }
 
-func TestLoggingTransport_TraceID(t *testing.T) {
-	const parent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
-
-	logger, buf := newLogRecorder()
+// TestLoggingTransport_WritesWithTheRequestContext: the line is written with
+// the request's context, so a handler that reads the span from a record's
+// context adds the trace of the outbound call.
+func TestLoggingTransport_WritesWithTheRequestContext(t *testing.T) {
+	type spanKey struct{}
+	var got any
+	logger := slog.New(ctxHandler{fn: func(ctx context.Context) { got = ctx.Value(spanKey{}) }})
 	client := &http.Client{Transport: httpclient.NewLoggingTransport(statusRT(http.StatusOK), logger)}
 
-	ctx := httpclient.SetTraceContext(t.Context(), httpclient.TraceContext{TraceParent: parent})
+	ctx := context.WithValue(t.Context(), spanKey{}, "span-1")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com/", nil)
 	if err != nil {
 		t.Fatalf("NewRequest() error = %v", err)
@@ -163,36 +164,21 @@ func TestLoggingTransport_TraceID(t *testing.T) {
 		t.Fatalf("Do() error = %v", err)
 	}
 	resp.Body.Close()
-
-	lines := parseLogLines(t, buf)
-	if len(lines) != 1 {
-		t.Fatalf("log lines = %d, want 1", len(lines))
-	}
-	if got, want := lines[0]["trace_id"], "4bf92f3577b34da6a3ce929d0e0e4736"; got != want {
-		t.Errorf("trace_id = %v, want %q", got, want)
+	if got != "span-1" {
+		t.Fatalf("the line was written with a context carrying %v, want the request's", got)
 	}
 }
 
-func TestLoggingTransport_InvalidTraceContext_NoTraceID(t *testing.T) {
-	logger, buf := newLogRecorder()
-	client := &http.Client{Transport: httpclient.NewLoggingTransport(statusRT(http.StatusOK), logger)}
+// ctxHandler calls fn with the context of every record.
+type ctxHandler struct{ fn func(context.Context) }
 
-	ctx := httpclient.SetTraceContext(t.Context(), httpclient.TraceContext{TraceParent: "garbage"})
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com/", nil)
-	if err != nil {
-		t.Fatalf("NewRequest() error = %v", err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("Do() error = %v", err)
-	}
-	resp.Body.Close()
-
-	lines := parseLogLines(t, buf)
-	if _, ok := lines[0]["trace_id"]; ok {
-		t.Error("trace_id attribute present for invalid traceparent")
-	}
+func (h ctxHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h ctxHandler) Handle(ctx context.Context, _ slog.Record) error {
+	h.fn(ctx)
+	return nil
 }
+func (h ctxHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h ctxHandler) WithGroup(string) slog.Handler      { return h }
 
 func TestLoggingTransport_AttemptAttr(t *testing.T) {
 	logger, buf := newLogRecorder()

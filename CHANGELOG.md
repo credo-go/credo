@@ -22,6 +22,10 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - `Workers.UseRunTracer` and `WorkerRunTracer`: one tracer around each scheduled run, whose context the run receives and the run's records are written with, and whose end function sees the run's error.
 - `Exchange.Scheme`, `Host`, `Proto`, `PeerAddr`, `RequestHeader` and `ResponseHeader`: what OpenTelemetry's HTTP server conventions read from the final exchange. `PeerAddr` is the transport peer, where `RemoteAddr` stays the client a trusted proxy forwarded for.
 
+### Removed
+
+- **BREAKING (Go API): `httpclient`'s manual `traceparent` API.** `TraceContext`, `TraceContextFromRequest`, `SetTraceContext`, `GetTraceContext`, `NewTraceTransport` and `WithTracePropagation` go, and the logging transport's `trace_id` attribute with them: the observability module's OpenTelemetry transport, passed with `WithBaseTransport`, propagates the trace, and the logging line is written with the request's context.
+
 ## [0.27.0] - 2026-12-08
 
 **Pre-v1 corrections and fixes.** This release corrects contracts v1 will freeze — one owner per resource, the drain deadline, client disconnects, parameter delimiters, nil and typed-nil registrations — fixes two security bugs, and adds retrying transactions, work after the commit and a test database that never commits to `store/sqldb`. The [migration guide](docs/guides/pre-v1-migration.md#v0270-at-a-glance) maps every change.

@@ -11,8 +11,9 @@ import (
 // line per attempt with method, URL (query string and userinfo stripped —
 // they routinely carry secrets), status or transport error, duration, the
 // attempt number when the retry transport is active (and, on a retry, the
-// wait that preceded it), and the trace ID when
-// the request context carries one (see [SetTraceContext]).
+// wait that preceded it). The line is written with the request's context, so
+// a log handler that reads the span from a record's context adds the trace
+// of the call.
 //
 // Levels follow Credo's access-log convention: Error for transport errors
 // and 5xx, Warn for 4xx, Info otherwise. Headers and bodies are never
@@ -63,11 +64,6 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		attrs = append(attrs, slog.Int("attempt", a.n))
 		if a.n > 1 {
 			attrs = append(attrs, slog.Duration("wait", a.wait))
-		}
-	}
-	if tc, ok := GetTraceContext(req.Context()); ok {
-		if id := tc.traceID(); id != "" {
-			attrs = append(attrs, slog.String("trace_id", id))
 		}
 	}
 	t.logger.LogAttrs(req.Context(), level, "outbound request", attrs...)
