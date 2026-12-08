@@ -3,7 +3,7 @@ module github.com/credo-go/credo
 go 1.27
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/sethvargo/go-limiter v1.2.0
