@@ -14,6 +14,10 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-08
+
+**Pre-v1 corrections and fixes.** This release corrects contracts v1 will freeze — one owner per resource, the drain deadline, client disconnects, parameter delimiters, nil and typed-nil registrations — fixes two security bugs, and adds retrying transactions, work after the commit and a test database that never commits to `store/sqldb`. The [migration guide](docs/guides/pre-v1-migration.md#v0270-at-a-glance) maps every change.
+
 ### Security
 
 - An error response no longer renders what a `fault.Error` wraps. A fault over an `HTTPError` — `fault.New(fault.KindNotFound, "invoice_missing").WithInternal(upstreamErr)`, where `upstreamErr` is an `HTTPError` or wraps one — rendered the inner error's status, code, literal message and details, since an `HTTPError` anywhere in the chain was looked for first. The outermost `HTTPError` or `fault.Error` now decides, the members of a joined error in their order, and an invalid outer one fails closed to a generic 500.
@@ -1122,7 +1126,8 @@ Initial public development baseline.
 
 Adapted open-source code is attributed in [NOTICES](NOTICES); the per-component acquisition strategy is documented in [docs/adr/002-code-acquisition-strategy.md](docs/adr/002-code-acquisition-strategy.md).
 
-[Unreleased]: https://github.com/credo-go/credo/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/credo-go/credo/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/credo-go/credo/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/credo-go/credo/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/credo-go/credo/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/credo-go/credo/compare/v0.24.0...v0.24.1
