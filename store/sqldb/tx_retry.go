@@ -65,7 +65,8 @@ func (cfg RetryConfig) withDefaults() RetryConfig {
 //
 // The kinds are read with errors.Is: an error returned by this DB's query
 // proxies and raw helpers is classified already, while one from a query run
-// through [DB.Conn] or [DB.Client] is a driver error until it is mapped.
+// through [DB.Conn] or [DB.Client] is the driver's error, which sqldb does
+// not map, so InTxRetry returns it without running fn again.
 // [store.ErrTimeout] is not retried, since a statement timeout repeats.
 //
 // Called inside a transaction of this DB, InTxRetry runs fn once, as a
