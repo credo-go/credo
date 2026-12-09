@@ -81,7 +81,7 @@ Adapted in:
 ----------------------------------------------------------------------
 
 Goyave (https://github.com/go-goyave/goyave)
-Copyright (c) 2024 Jérémy MUSIC (Systemglitch) and Goyave contributors
+Copyright (c) 2024 Jérémy LAMBERT (SystemGlitch) and Goyave contributors
 License: MIT (https://github.com/go-goyave/goyave/blob/master/LICENSE)
 
 Adapted in:
@@ -89,18 +89,18 @@ Adapted in:
                          3-tier middleware, HEAD auto-handling
     Files (inspired by goyave route.go / router.go):
       route.go         — Route struct, fluent Name/SetMeta/Middleware,
-                         LookupMeta with parent chain, BuildURI/BuildURL
-      group.go         — routeGroup with meta inheritance, StatusHandler,
-                         nested Group support
+                         GetMeta with parent chain
+      group.go         — Group with meta inheritance, nested Group support
+      mux.go           — RouteInfo.BuildURI/BuildURL (named-route URLs)
+      credo.go         — App.StatusHandler
 
   - validation/        — Topic-based rule grouping inspiration (Goyave organization pattern)
     Credo validation is primarily adapted from ozzo-validation (see below).
     Goyave influence: topic-based file grouping (string_rules.go, numeric_rules.go, etc.)
 
-  - store/            — Connection pattern influence, multi-database registry design
-    Goyave v6 Discussion #285 influence: type-safe generic connection interface,
-    named connection pool with typed retrieval.
-    Goyave v5 session package influence: transaction callback pattern.
+  - store/            — Goyave v5 session package influence: transaction callback
+                         pattern (InTx). Goyave v6 Discussion #285 influence: typed,
+                         per-database access with no string-keyed lookup.
 
 ----------------------------------------------------------------------
 
