@@ -376,3 +376,45 @@ func TestFixed(t *testing.T) {
 	}()
 	l.OnChange(nil)
 }
+
+// panicky panics in Validate for the mode "boom", as a section's decode can
+// panic in its Validate or its default factory.
+type panicky struct {
+	Mode string
+}
+
+func (p panicky) Validate() error {
+	if p.Mode == "boom" {
+		panic("validate exploded")
+	}
+	return nil
+}
+
+// TestLive_PanickingDecodeAbortsTheReload: a live section whose decode panics
+// during a reload aborts the reload, as a decode error does, naming the
+// section and the panic; nothing is published, and the next reload runs.
+func TestLive_PanickingDecodeAbortsTheReload(t *testing.T) {
+	c, path := loadYAML(t, "p:\n  mode: ok\n")
+	live := mustLive(t, config.NewSection[panicky]("p"), c)
+
+	writeFile(t, path, "p:\n  mode: boom\n")
+	res, err := c.Reload(t.Context())
+	if err == nil {
+		t.Fatal("Reload with a panicking decode: expected an error, got nil")
+	}
+	assertContains(t, "Reload error", err.Error(), `live section "p"`, "panic", "validate exploded", "nothing was published")
+	if res.Published || res.Aborted == "" {
+		t.Errorf("result = %+v, want not published and aborted", res)
+	}
+	if got := live.Load().Mode; got != "ok" {
+		t.Errorf("Mode after the aborted reload = %q, want ok", got)
+	}
+
+	writeFile(t, path, "p:\n  mode: fine\n")
+	if res := mustReload(t, c); !res.Published {
+		t.Fatalf("the next reload = %+v, want published", res)
+	}
+	if got := live.Load().Mode; got != "fine" {
+		t.Errorf("Mode after the next reload = %q, want fine", got)
+	}
+}

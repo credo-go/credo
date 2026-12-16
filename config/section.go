@@ -20,6 +20,17 @@ import (
 //
 //	app.Provide(AppSection.Decode) // a snapshot of the section, bound in DI
 //
+// A section may declare a default: [Section.WithDefault] takes a factory that
+// each decode starts from, so a key no source sets keeps the factory's value.
+// The default lives on the section, not on the type, so two sections of one
+// type take different defaults, and any func() T is a factory:
+//
+//	var BillingClient = config.NewSection[HTTPClientConfig]("clients.billing").
+//	    WithDefault(DefaultHTTPClientConfig)
+//
+// The methods that declare return a copy; a declared Section is never
+// changed.
+//
 // A section is a snapshot unless it is declared live: [Section.Live] binds a
 // handle whose value each reload that changes the section replaces. A section
 // is static or live within one configuration, and every read through its
@@ -31,6 +42,7 @@ import (
 // under types of their own.
 type Section[T any] struct {
 	key string
+	def func() T // the default factory; nil without one
 }
 
 // NewSection returns the descriptor of the section at key, a dotted path, that
@@ -52,11 +64,63 @@ func (s Section[T]) Key() string {
 	return s.key
 }
 
+// WithDefault returns a copy of the section that decodes over fn's value:
+// each read of the section — [Section.Decode], [Section.Live] and each reload
+// of a live section, credo.App.GetConfig and MustGetConfig — calls fn and
+// decodes the section's keys into the value it returns, with the decoder a
+// file over a lower file is read with. So, over the default:
+//
+//   - a field no source sets keeps the default, and an explicit zero is a
+//     value;
+//   - a slice a source sets replaces the default's;
+//   - a map merges key by key, the source's key winning: one key set by a
+//     file or an environment variable adds to the default map, and an empty
+//     map adds nothing;
+//   - a nested struct merges field by field;
+//   - a null, for a field or for the whole section, names no value, so the
+//     default stays.
+//
+// Configuration therefore cannot remove a key of a default map or clear a
+// default pointer: a setting an operator must be able to turn off is a field
+// with an explicit value, such as an Enabled bool. The entries of a section
+// of type map[string]V take no default each; a nested struct takes another
+// section's default explicitly, Client: BillingClient.Default().
+//
+// fn is called once per decode, so each decode and each reload starts from a
+// fresh value; a factory that returns a package-level slice or map shares it
+// with every value decoded from it. Validate, when T has it, runs on the
+// merged value. A default does not make a section optional: a missing section
+// still fails, naming its key.
+//
+// WithDefault panics for a nil fn and for a section that already has a
+// default.
+func (s Section[T]) WithDefault(fn func() T) Section[T] {
+	s.mustDeclared("WithDefault")
+	if fn == nil {
+		panic(fmt.Sprintf("config: Section.WithDefault: nil factory for section %q", s.key))
+	}
+	if s.def != nil {
+		panic(fmt.Sprintf("config: Section.WithDefault: section %q already has a default; declare one default per section", s.key))
+	}
+	s.def = fn
+	return s
+}
+
+// Default returns the section's default: the value of the factory given to
+// [Section.WithDefault], or the zero T without one. It is not validated. It
+// serves a test that changes a few fields under [Fixed], and a nested struct
+// that takes another section's default explicitly.
+func (s Section[T]) Default() T {
+	s.mustDeclared("Default")
+	return s.initial()
+}
+
 // Decode decodes the section from src into a T, a snapshot that a reload
-// does not change. It decodes through src's Unmarshal, so a *Config decodes
-// strictly unless it was loaded with [WithWeakDecoding], and a T that
-// implements Validate() error is validated. A missing section, a decode
-// failure and a failed validation are errors that name the section's key.
+// does not change. It decodes through src's Unmarshal over the section's
+// default ([Section.WithDefault]), so a *Config decodes strictly unless it
+// was loaded with [WithWeakDecoding], and a T that implements Validate()
+// error is validated. A missing section, a decode failure and a failed
+// validation are errors that name the section's key.
 //
 // Over a *Config, Decode records a static read of the section, and fails
 // when the configuration reads the section, a section nested in it or one
@@ -88,10 +152,20 @@ func (s Section[T]) Exists(src RawConfig) bool {
 	return src.Exists(s.key)
 }
 
-// decode decodes and validates the section from src, naming the key in a
-// failure.
+// initial returns the value a decode starts from: the default factory's, or the
+// zero T.
+func (s Section[T]) initial() T {
+	if s.def == nil {
+		var zero T
+		return zero
+	}
+	return s.def()
+}
+
+// decode decodes and validates the section from src over its default,
+// naming the key in a failure.
 func (s Section[T]) decode(src RawConfig) (T, error) {
-	var v T
+	v := s.initial()
 	if err := src.Unmarshal(s.key, &v); err != nil {
 		var zero T
 		return zero, fmt.Errorf("config: section %q: %w", s.key, err)

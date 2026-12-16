@@ -495,7 +495,7 @@ if err := rc.Unmarshal("databases.default", &cfg); err != nil {
 
 ## Default Values
 
-Pre-initialize your struct before unmarshalling. Fields not present in any config source keep their default values:
+Declare a section's default on its descriptor. Every read of the section starts from the factory's value, so a key no source sets keeps the default:
 
 ```go
 func DefaultDatabaseConfig() DatabaseConfig {
@@ -506,10 +506,37 @@ func DefaultDatabaseConfig() DatabaseConfig {
     }
 }
 
-cfg := DefaultDatabaseConfig()
-rc.Unmarshal("databases.default", &cfg)
-// cfg.MaxOpen is 25 unless overridden by config/env
+var DatabaseSection = config.NewSection[DatabaseConfig]("databases.default").
+    WithDefault(DefaultDatabaseConfig)
+
+app.Provide(DatabaseSection.Decode) // MaxOpen is 25 unless a file, .env or the environment sets it
 ```
+
+The default belongs to the section, so two sections of one type can take different defaults, and any `func() T` is a factory: a function the type's package exports, or a literal at the declaration. `Validate` runs on the merged value.
+
+A source over a default reads the way a file over a lower file does:
+
+- a field no source sets keeps the default, and an explicit zero (`max_open: 0`) is a value;
+- a slice a source sets replaces the default's;
+- a map merges key by key: `CREDO_CLIENT__HEADERS__X_TRACE=1` adds one header to the default headers;
+- a nested struct merges field by field;
+- a null, for a field or for the whole section, leaves the default.
+
+Since a null leaves the default, configuration cannot remove an entry of a default map or clear a default pointer. A setting an operator must be able to turn off is a field with an explicit value, such as an `Enabled` bool. A reload of a [live section](#reloading-configuration) decodes over a fresh default, so a key removed from the file returns to its default.
+
+A default does not make a section optional: a missing `databases.default` still fails, naming its key, so a misspelled section name is caught where the section is read.
+
+`DatabaseSection.Default()` returns the factory's value, unvalidated. A test starts from it and changes a few fields, and a nested struct takes another section's default explicitly:
+
+```go
+limits := LimitsSection.Default()
+limits.RPS = 1
+svc := NewOrderService(config.Fixed(limits)) // a test of a consumer of *config.Live[Limits]
+
+cfg := GatewayConfig{Billing: BillingClient.Default()} // a nested default, composed in Go
+```
+
+A raw `rc.Unmarshal(key, &cfg)` applies no section default: it decodes over whatever `cfg` already holds.
 
 ---
 

@@ -84,6 +84,33 @@ A section that only one constructor reads is decoded in that constructor and not
 
 Rejected: an App method that binds a section, which `Provide` with `Decode` already does; `App.ConfigExists(key string)`, the one configuration method on `App` that would take a string key where the other two take the descriptor, so that an optional section is probed under one spelling and read under another; a named string type, `type Section[T any] string`, under which an untyped key converted to a descriptor, which cannot carry a default or an optionality beside the key; `NewSection` accepting an empty key and `Decode` failing on it later, which defers a mistake in the declaration to the first read; an error from `Decode` and `Live` and `false` from `Exists` for a zero `Section`, which, once `NewSection("")` panics, can only be a section that was never declared, and which `Exists` would report as a section the sources lack; reporting unknown top-level keys by recording the sections a run decodes, which would flag a section first decoded after the start, one only another deployment reads and, under `WithPrefix("")`, every process variable; and configuration as an `Infra` field, which could carry only the untyped `RawConfig` and would put string keys into business code, the service locator ADR-004 rejects.
 
+### A Section Declares Its Default: `WithDefault`
+
+A section's default is a factory on its descriptor, and every read of the section decodes over the factory's value with the decoder as it is:
+
+```go
+var BillingClient = config.NewSection[HTTPClientConfig]("clients.billing").
+    WithDefault(func() HTTPClientConfig {
+        return HTTPClientConfig{Timeout: 30 * time.Second}
+    })
+```
+
+`Section[T].WithDefault(fn func() T) Section[T]` returns a copy whose `Decode`, `Live` (at the start and at each reload), `App.GetConfig` and `App.MustGetConfig` read the section as `v := fn()` followed by the `Unmarshal` of its key into `&v`; `Validate` runs on the merged value. `fn` is called once per decode, so each decode and each reload starts from a fresh value. `Section[T].Default() T` returns `fn()`, or the zero `T` without a factory, unvalidated: a test overrides a few fields of it under `config.Fixed`, and a nested struct composes another section's default explicitly, `Client: BillingClient.Default()`. A nil `fn`, or a second `WithDefault` on one section, panics as a registration misuse. A default does not make a section optional: a missing section still fails, naming its key, so a misspelled section name in a file fails where the section is read. Raw `Config.Unmarshal` is unchanged and applies no default: a pre-filled target keeps the meaning its caller gives it.
+
+The default lives on the section, not on the type: two sections of one type take different defaults, a type from another package takes one without a wrapper, the factory's signature is checked by the compiler, and a default the type owns is still one line, `WithDefault(DefaultHTTPClientConfig)`. With today's decoder a default reads as a lower file does for every value a source can state: an absent field keeps it, an explicit zero is a value, a slice replaces, a map merges key by key (so one map key from the environment adds to a default map), an empty map adds nothing, a nested struct merges field by field. A null, for a field or for the whole section, names no value, so the default stays, and a reload decodes over a fresh default, so a field removed from the file returns to its default and a value is a function of the current sources, never of the reload history. Two boundaries follow and the spec records them: configuration cannot remove an entry of a default map or clear a default pointer (a setting an operator must turn off is a field with an explicit value, such as an `Enabled` bool), and the entries of a dynamic `map[string]T` section take no per-entry default (fixed entries are separate descriptors; dynamic ones take their defaults in `Validate` or in the constructor that reads them).
+
+A reload that panics in a live section's decode — its factory or its `Validate` — is aborted, naming the section, as a decode error aborts it; nothing is published.
+
+Rejected:
+
+- **The default as a method on `T`** (`func (T) Default() T`, found through an interface): one default per type; no method on another package's type without a wrapper; an implicit interface that a misspelled method or a mismatched receiver silently misses, and that `Unmarshal`, which takes `any`, cannot match without knowing `T`.
+- **A string section type with a package-level registry of defaults keyed by section**: global state, and a second place that names the section.
+- **Functional options** (`NewSection[T](key, WithDefault(fn), Optional())`): Go cannot infer `T` for `Optional()`, and non-generic options push a factory's type mismatch to run time. The descriptor's methods return copies instead, so a declaration reads as one expression.
+- **Turning on mapstructure's `ZeroFields`**: it replaces a default map where a file merges it, so `CREDO_CLIENT__HEADERS__X_TRACE=1` drops every default header without a word; `{}` clears a Go default and does nothing over a file; a null field and a null section take opposite meanings unless the section is guarded; and `Unmarshal` changes for every caller that pre-fills, a break that compiles.
+- **The default encoded into the source tree as its lowest layer**: a struct-to-map round trip through reflection, which loses unexported state and types decoded through `TextUnmarshaler`.
+- **`WithDefaultValue(T)` beside `WithDefault(func() T)`**: two ways to do one thing, and a plain value shares its slices and maps across decodes and reloads unless it is deep-copied through reflection.
+- **A `default:` struct tag**: it brings back the tags `MapFieldName` removed, a value in it is checked only at run time, and a tag beside a factory is two ways to state one default.
+
 ### RawConfig Defined in config/ Package
 
 The `RawConfig` interface is defined in the `config/` package to avoid circular imports (config/ needs to return it, root needs to accept it). The root package re-exports it as `credo.RawConfig` via a type alias.

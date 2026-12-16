@@ -108,6 +108,36 @@ func (c *DatabaseConfig) Validate() error {
 	return nil
 }
 
+// A section with a default decodes over the factory's value: a key no source
+// sets keeps the default, an explicit zero is a value, and a null section is
+// the default whole. Validate runs on the merged value.
+func ExampleSection_WithDefault() {
+	DatabaseSection := config.NewSection[DatabaseConfig]("databases.default").
+		WithDefault(DefaultDatabaseConfig)
+
+	cfg, err := config.LoadBytes([]byte(`
+databases:
+  default:
+    host: db
+    max_open_conns: 0
+  replica:
+`), config.FormatYAML, hermetic...)
+	if err != nil {
+		panic(err)
+	}
+	db, err := DatabaseSection.Decode(cfg)
+	fmt.Printf("%+v %v\n", db, err)
+
+	ReplicaSection := config.NewSection[DatabaseConfig]("databases.replica").WithDefault(DefaultDatabaseConfig)
+	replica, err := ReplicaSection.Decode(cfg)
+	fmt.Printf("%+v %v\n", replica, err)
+	fmt.Printf("%+v\n", ReplicaSection.Default())
+	// Output:
+	// {Host:db Port:5432 MaxOpenConns:0} <nil>
+	// {Host:localhost Port:5432 MaxOpenConns:25} <nil>
+	// {Host:localhost Port:5432 MaxOpenConns:25}
+}
+
 // Unmarshal sets only the keys a source provides, so a pre-initialized value
 // keeps its defaults; an explicit zero overrides one. Validate runs after the
 // value is populated.

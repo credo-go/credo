@@ -183,6 +183,53 @@ func TestApp_ZeroSectionPanics(t *testing.T) {
 	})
 }
 
+// TestSection_WithDefault: the App's readers and a Provide binding decode a
+// section over its default, and a factory that panics is the binding's
+// *credo.PanicError.
+func TestSection_WithDefault(t *testing.T) {
+	defaulted := config.NewSection[limitsConfig]("limits").WithDefault(func() limitsConfig {
+		return limitsConfig{RPS: 7}
+	})
+
+	t.Run("GetConfig and MustGetConfig", func(t *testing.T) {
+		app := sectionApp(t, `{"limits":null}`)
+		if got, err := app.GetConfig(defaulted); err != nil || got.RPS != 7 {
+			t.Errorf("GetConfig = %+v, %v; want the default RPS 7", got, err)
+		}
+		if got := app.MustGetConfig(defaulted); got.RPS != 7 {
+			t.Errorf("MustGetConfig = %+v, want the default RPS 7", got)
+		}
+	})
+
+	t.Run("bound through Provide", func(t *testing.T) {
+		rc, err := config.LoadBytes([]byte(`{"limits":{}}`), config.FormatJSON, config.WithoutProcessEnv(), config.WithoutDotenv())
+		if err != nil {
+			t.Fatalf("LoadBytes: %v", err)
+		}
+		app := mustNew(t, credo.WithRawConfig(rc))
+		app.Provide(defaulted.Decode)
+		if got, err := app.Resolve[limitsConfig](); err != nil || got.RPS != 7 {
+			t.Errorf("Resolve = %+v, %v; want the default RPS 7", got, err)
+		}
+	})
+
+	t.Run("a panicking factory", func(t *testing.T) {
+		exploding := config.NewSection[limitsConfig]("limits").WithDefault(func() limitsConfig {
+			panic("factory exploded")
+		})
+		app := mustNew(t)
+		app.Provide(exploding.Decode)
+		_, err := app.Resolve[limitsConfig]()
+		pe, ok := errors.AsType[*credo.PanicError](err)
+		if !ok {
+			t.Fatalf("Resolve = %v, want a *credo.PanicError", err)
+		}
+		if msg := fmt.Sprint(pe.Value); msg != "factory exploded" {
+			t.Errorf("PanicError value = %q, want the factory's panic", msg)
+		}
+	})
+}
+
 // limitsComponent has start work, so the start phase constructs it.
 type limitsComponent struct{ cfg limitsConfig }
 
