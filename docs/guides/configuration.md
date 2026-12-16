@@ -286,7 +286,7 @@ if err != nil {
 }
 ```
 
-An optional section is probed with the same descriptor before it is read. `app.ConfigExists(section)` reports whether the section is present, decodes nothing and never finalizes the container, so registration code can decide what to register; with a `*config.Config` in hand, the descriptor answers: `CacheSection.Exists(cfg)`.
+A section that is its default when absent is declared `Optional()` ([Default Values](#default-values)) and needs no probe. When an absent section means something else — a module that is not registered at all — it is probed with the same descriptor before it is read. `app.ConfigExists(section)` reports whether the section is present, decodes nothing and never finalizes the container, so registration code can decide what to register; with a `*config.Config` in hand, the descriptor answers: `CacheSection.Exists(cfg)`.
 
 ```go
 var CacheSection = config.NewSection[CacheConfig]("cache")
@@ -524,7 +524,15 @@ A source over a default reads the way a file over a lower file does:
 
 Since a null leaves the default, configuration cannot remove an entry of a default map or clear a default pointer. A setting an operator must be able to turn off is a field with an explicit value, such as an `Enabled` bool. A reload of a [live section](#reloading-configuration) decodes over a fresh default, so a key removed from the file returns to its default.
 
-A default does not make a section optional: a missing `databases.default` still fails, naming its key, so a misspelled section name is caught where the section is read.
+A default does not make a section optional: a missing `databases.default` still fails, naming its key, so a misspelled section name is caught where the section is read. A section an operator may leave out is declared `Optional()`; missing, it is its default, the zero value without one:
+
+```go
+var NotifyClient = config.NewSection[HTTPClientConfig]("clients.notify").
+    WithDefault(DefaultHTTPClientConfig).
+    Optional()
+```
+
+A live optional section comes and goes: a reload that adds it applies it, and one that removes it returns it to its default.
 
 `DatabaseSection.Default()` returns the factory's value, unvalidated. A test starts from it and changes a few fields, and a nested struct takes another section's default explicitly:
 

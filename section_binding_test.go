@@ -230,6 +230,25 @@ func TestSection_WithDefault(t *testing.T) {
 	})
 }
 
+// TestSection_Optional: a missing optional section is its default for the
+// App's readers and a Provide binding, and ConfigExists still reports that
+// the sources lack it.
+func TestSection_Optional(t *testing.T) {
+	optional := config.NewSection[limitsConfig]("cache_limits").
+		WithDefault(func() limitsConfig { return limitsConfig{RPS: 3} }).
+		Optional()
+	app := sectionApp(t, `{"limits":{"rps":1}}`)
+	if app.ConfigExists(optional) {
+		t.Error("ConfigExists of a missing optional section = true, want false")
+	}
+	if got, err := app.GetConfig(optional); err != nil || got.RPS != 3 {
+		t.Errorf("GetConfig = %+v, %v; want the default RPS 3", got, err)
+	}
+	if got := app.MustGetConfig(optional); got.RPS != 3 {
+		t.Errorf("MustGetConfig = %+v, want the default RPS 3", got)
+	}
+}
+
 // limitsComponent has start work, so the start phase constructs it.
 type limitsComponent struct{ cfg limitsConfig }
 

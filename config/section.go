@@ -28,6 +28,9 @@ import (
 //	var BillingClient = config.NewSection[HTTPClientConfig]("clients.billing").
 //	    WithDefault(DefaultHTTPClientConfig)
 //
+// A section is required unless it is declared optional: [Section.Optional]
+// makes a missing section decode as its default.
+//
 // The methods that declare return a copy; a declared Section is never
 // changed.
 //
@@ -41,8 +44,9 @@ import (
 // that decode into one type are each decoded where they are used, or bound
 // under types of their own.
 type Section[T any] struct {
-	key string
-	def func() T // the default factory; nil without one
+	key      string
+	def      func() T // the default factory; nil without one
+	optional bool     // a missing section decodes as its default
 }
 
 // NewSection returns the descriptor of the section at key, a dotted path, that
@@ -106,6 +110,23 @@ func (s Section[T]) WithDefault(fn func() T) Section[T] {
 	return s
 }
 
+// Optional returns a copy of the section that a source may leave out: a
+// missing optional section decodes as [Section.Default], the zero T without
+// a factory, and runs Validate through a pointer, as [Config.Unmarshal] does.
+// A section that is not optional is required with or without a default:
+// missing, it fails naming its key, the check that catches a misspelled
+// section name in a file. [Section.Exists] keeps its meaning: whether the
+// sources hold the section.
+//
+// A live optional section comes and goes: absent at the start it holds its
+// default, a reload that adds it applies it, and a reload that removes it
+// returns it to its default.
+func (s Section[T]) Optional() Section[T] {
+	s.mustDeclared("Optional")
+	s.optional = true
+	return s
+}
+
 // Default returns the section's default: the value of the factory given to
 // [Section.WithDefault], or the zero T without one. It is not validated. It
 // serves a test that changes a few fields under [Fixed], and a nested struct
@@ -163,10 +184,21 @@ func (s Section[T]) initial() T {
 }
 
 // decode decodes and validates the section from src over its default,
-// naming the key in a failure.
+// naming the key in a failure. A missing optional section is its default,
+// validated as Unmarshal validates.
 func (s Section[T]) decode(src RawConfig) (T, error) {
 	v := s.initial()
-	if err := src.Unmarshal(s.key, &v); err != nil {
+	var err error
+	if s.optional && !src.Exists(s.key) {
+		if vd, ok := any(&v).(interface{ Validate() error }); ok {
+			if verr := vd.Validate(); verr != nil {
+				err = fmt.Errorf("config: validation: %w", verr)
+			}
+		}
+	} else {
+		err = src.Unmarshal(s.key, &v)
+	}
+	if err != nil {
 		var zero T
 		return zero, fmt.Errorf("config: section %q: %w", s.key, err)
 	}
