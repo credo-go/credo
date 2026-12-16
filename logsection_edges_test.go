@@ -77,6 +77,37 @@ func TestLogSection_ReloadEdges(t *testing.T) {
 		}
 	})
 
+	t.Run("the defaults spelled out, then removed: the logger is not replaced", func(t *testing.T) {
+		app, _, path, err := logSectionApp(t, "log:\n  level: info\n  format: text\n")
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		startServing(t, app)
+		for _, doc := range []string{"log:\n", "app:\n  name: demo\n"} {
+			writeYAML(t, path, doc)
+			result, err := app.Reload(t.Context())
+			if err != nil || !result.Published || slices.Contains(result.Replaced, "log") {
+				t.Errorf("Reload to %q = %+v, %v, want published with log not replaced", doc, result, err)
+			}
+		}
+	})
+
+	t.Run("a level in another case: replaced, the same handler", func(t *testing.T) {
+		app, out, path, err := logSectionApp(t, "log:\n  level: warn\n")
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		startServing(t, app)
+		writeYAML(t, path, "log:\n  level: WARN\n")
+		result, err := app.Reload(t.Context())
+		if err != nil || !slices.Contains(result.Replaced, "log") {
+			t.Fatalf("Reload = %+v, %v, want log replaced", result, err)
+		}
+		if got := logAllLevels(app.Logger(), out); !slices.Equal(got, []string{"WARN", "ERROR"}) {
+			t.Errorf("levels after the reload = %v, want warn", got)
+		}
+	})
+
 	t.Run("added: the reload applies it", func(t *testing.T) {
 		app, out, path, err := logSectionApp(t, "app:\n  name: demo\n")
 		if err != nil {

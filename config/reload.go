@@ -27,7 +27,11 @@ type ReloadResult struct {
 	Changed []string `json:"changed"`
 
 	// Replaced lists the keys of the live sections whose value the reload
-	// replaced, in the order the sections were declared live.
+	// replaced, in the order the sections were declared live. A live section
+	// whose keys changed but whose decoded value equals its published value
+	// (reflect.DeepEqual) is not replaced, and is not listed: a removed line
+	// that equals the default, or a reformatted file, replaces nothing. A
+	// value that holds a func other than nil never compares equal.
 	Replaced []string `json:"replaced"`
 
 	// RestartRequired lists, in sorted order, the leaf keys whose value
@@ -63,12 +67,15 @@ type OverriddenKey struct {
 //     section's Validate or default factory — aborts the reload: nothing is
 //     published, every live section keeps its value, and the result's
 //     Aborted names each failed section and its error.
-//  3. Publish the candidate and the changed sections' values as one
+//  3. Publish the candidate and the replaced sections' values as one
 //     generation: once a [Live.Load] returns this reload's value for one
 //     section, every later Load returns this reload's values or newer ones.
-//     No other value changes: a section read through [Section.Decode] keeps
-//     its snapshot.
-//  4. Run the [Live.OnChange] callbacks of the changed sections in
+//     A section whose decoded value equals its published value
+//     (reflect.DeepEqual) keeps it and is not replaced; a value that holds a
+//     func other than nil never compares equal and is always replaced. No
+//     other value changes: a section read through [Section.Decode] keeps its
+//     snapshot.
+//  4. Run the [Live.OnChange] callbacks of the replaced sections in
 //     registration order, with ctx. An error or a recovered panic is joined
 //     into the returned error, the later callbacks still run, and nothing
 //     rolls back. No callback is skipped when ctx ends.
@@ -119,6 +126,9 @@ func (c *Config) Reload(ctx context.Context) (ReloadResult, error) {
 		if err != nil {
 			failed = append(failed, fmt.Errorf("live section %q: %w", e.key, err))
 			continue
+		}
+		if reflect.DeepEqual(v, vals[i]) {
+			continue // the published value stays: no replacement, no callback
 		}
 		vals[i] = v
 		replaced = append(replaced, i)

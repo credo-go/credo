@@ -387,7 +387,7 @@ res, err := app.Reload(ctx)
 // res.Published        true when the reload published its snapshot
 // res.Aborted          why nothing was published, naming the live section
 // res.Changed          the changed keys
-// res.Replaced         the live sections whose value was replaced, e.g. ["limits"]
+// res.Replaced         the live sections whose value was replaced, e.g. ["limits"]; an unchanged value is left out
 // res.RestartRequired  e.g. ["app.name"]: a restart applies them
 // res.Overridden       e.g. [{Key: "app.name", Source: "environment variable CREDO_APP__NAME"}]
 ```
