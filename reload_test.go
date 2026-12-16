@@ -309,17 +309,23 @@ func TestReload_ConfigurationThatCannotReload(t *testing.T) {
 }
 
 // TestReload_LiveServerSectionFails: the framework reads "server" as static,
-// so a live read of it, or of a section nested in it, fails naming both reads.
+// present or absent, so a live read of it, or of a section nested in it,
+// fails naming both reads.
 func TestReload_LiveServerSectionFails(t *testing.T) {
-	f := newReloadFixture(t, "server:\n  read_timeout: 1s\n  tls:\n    cert_file: \"\"\n")
-	for _, key := range []string{"server", "server.tls"} {
-		_, err := config.NewSection[map[string]any](key).Live(f.cfg)
-		if err == nil {
-			t.Fatalf("Live(%q): expected an error", key)
-		}
-		for _, part := range []string{`config.NewSection[credo.serverConfig]("server").Decode`, "Live", "static or live"} {
-			if !strings.Contains(err.Error(), part) {
-				t.Errorf("Live(%q) error %q does not contain %q", key, err, part)
+	for _, doc := range []string{
+		"server:\n  read_timeout: 1s\n  tls:\n    cert_file: \"\"\n",
+		"app:\n  name: demo\n",
+	} {
+		f := newReloadFixture(t, doc)
+		for _, key := range []string{"server", "server.tls"} {
+			_, err := config.NewSection[map[string]any](key).Live(f.cfg)
+			if err == nil {
+				t.Fatalf("Live(%q) over %q: expected an error", key, doc)
+			}
+			for _, part := range []string{`config.NewSection[credo.serverConfig]("server").Decode`, "Live", "static or live"} {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("Live(%q) error %q does not contain %q", key, err, part)
+				}
 			}
 		}
 	}

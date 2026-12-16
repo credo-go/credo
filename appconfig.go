@@ -248,8 +248,8 @@ func (app *App) MustGetConfig[T any](section config.Section[T]) T {
 // WithLogger sets the application-level logger: the framework writes its own
 // records through it, [Context.Logger] derives from it, and each component
 // receives a scoped copy with a "component" attribute. If not set, the
-// framework default logger (a text handler writing to stderr) is used, so
-// those records are visible without any configuration.
+// logger is built from the "log" section, by default a text handler writing
+// to stderr at Info, so those records are visible without any configuration.
 //
 // The logger alone writes no record per request. The access log is installed
 // with [App.UseAccessLog] and the request_id attribute of the request-scoped

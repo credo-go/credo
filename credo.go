@@ -80,7 +80,8 @@ type App struct {
 // section of that name fails New until it is renamed. A reload applies a new
 // level and a new format to the logger and to every logger derived from it.
 // With WithLogger the section is not read. Without the section the logger is
-// the framework default, a text handler on stderr at Info.
+// built from its defaults, a text handler on stderr at Info, and is live all
+// the same: a reload that adds the section applies it.
 //
 // New returns an error if configuration loading fails, or the server or log
 // settings contain invalid values (negative timeouts, an invalid port, an
@@ -177,21 +178,20 @@ func logAutoLoad(logger *slog.Logger, loaded *config.Config) {
 
 // serverSection is the framework's own section. It is read through its
 // descriptor, so the configuration records it as static and a live read of it
-// fails: a server setting takes a restart.
-var serverSection = config.NewSection[serverConfig]("server")
+// fails: a server setting takes a restart. It is optional and has no default
+// factory: a zero field selects its default in applyServerDefaults, after the
+// section and the With* options, so an explicit 0 keeps its documented
+// meaning (max_body_bytes: 0 is 4 MiB, not a zero-byte limit).
+var serverSection = config.NewSection[serverConfig]("server").Optional()
 
 // resolveServerConfig produces the effective server settings: the "server"
-// config section when present, the explicit With* options overlaid on top
-// (see appOptions.overlayServer), then framework defaults and validation. A
-// missing section is fine (defaults apply); a decode error is surfaced.
+// config section (the zero serverConfig when absent), the explicit With*
+// options overlaid on top (see appOptions.overlayServer), then framework
+// defaults and validation. A decode error is surfaced.
 func resolveServerConfig(o *appOptions) (serverConfig, error) {
-	var cfg serverConfig
-	if serverSection.Exists(o.rawConfig) {
-		decoded, err := serverSection.Decode(o.rawConfig)
-		if err != nil {
-			return serverConfig{}, fmt.Errorf("credo: invalid server config: %w", err)
-		}
-		cfg = decoded
+	cfg, err := serverSection.Decode(o.rawConfig)
+	if err != nil {
+		return serverConfig{}, fmt.Errorf("credo: invalid server config: %w", err)
 	}
 	o.overlayServer(&cfg)
 	applyServerDefaults(&cfg)
