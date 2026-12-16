@@ -98,7 +98,7 @@ type DatabaseConfig struct {
     DSN string
 }
 
-var DatabaseSection = config.Section[DatabaseConfig]("databases.default")
+var DatabaseSection = config.NewSection[DatabaseConfig]("databases.default")
 
 type User struct {
     ID   string `json:"id"`
@@ -834,7 +834,7 @@ All steps share one deadline — `WithShutdownTimeout` for a signal or a cancell
 DI singletons are built once and never rebuilt — a [reload](configuration.md#reloading-configuration) does not re-run constructors or replace bindings. A section bound through `Decode` is therefore a startup snapshot. When a service needs a value that can change at runtime, bind its section live and take the handle: the constructor's signature then says the value can change, and state derived from it follows the section through `OnChange`:
 
 ```go
-var LimitsSection = config.Section[Limits]("limits")
+var LimitsSection = config.NewSection[Limits]("limits")
 
 app.Provide(LimitsSection.Live) // *config.Live[Limits]
 app.Provide(NewRateLimiter)

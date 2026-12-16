@@ -264,7 +264,7 @@ func TestReloadConcurrentReadersSeeWholeSnapshots(t *testing.T) {
 					return
 				default:
 				}
-				p, err := config.Section[pair]("pair").Decode(c)
+				p, err := config.NewSection[pair]("pair").Decode(c)
 				if err != nil {
 					t.Error(err)
 					return

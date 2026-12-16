@@ -278,7 +278,7 @@ func TestReloadCandidateDecodesInInstanceMode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
-		live, err := Section[app]("app").Live(c)
+		live, err := NewSection[app]("app").Live(c)
 		if err != nil {
 			t.Fatalf("Live: %v", err)
 		}

@@ -16,7 +16,7 @@ import (
 // logSection is the framework's "log" section: the level and the format of
 // the default logger. It is read as live, so a reload applies both keys, and
 // only when no logger is given with [WithLogger].
-const logSection config.Section[logConfig] = "log"
+var logSection = config.NewSection[logConfig]("log")
 
 // logConfig is the "log" section. Both keys are optional and matched without
 // regard to case, so an environment override such as CREDO_LOG__LEVEL=DEBUG
@@ -95,7 +95,7 @@ func resolveLogger(o *appOptions) (*logOutput, error) {
 	if o.logger != nil {
 		return newHandlerOutput(o.logger.Handler()), nil
 	}
-	if !o.rawConfig.Exists(string(logSection)) {
+	if !logSection.Exists(o.rawConfig) {
 		return newHandlerOutput(defaultLogger.Handler()), nil
 	}
 	if _, reloads := o.rawConfig.(*config.Config); !reloads {

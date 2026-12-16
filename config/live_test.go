@@ -30,15 +30,15 @@ type liveName struct {
 }
 
 var (
-	limitsLive = config.Section[liveLimits]("limits")
-	nameLive   = config.Section[liveName]("app")
+	limitsLive = config.NewSection[liveLimits]("limits")
+	nameLive   = config.NewSection[liveName]("app")
 )
 
 func mustLive[T any](t *testing.T, s config.Section[T], c *config.Config) *config.Live[T] {
 	t.Helper()
 	l, err := s.Live(c)
 	if err != nil {
-		t.Fatalf("%s.Live: %v", string(s), err)
+		t.Fatalf("%s.Live: %v", s.Key(), err)
 	}
 	return l
 }
@@ -98,12 +98,10 @@ func TestLive_FailsAsDecodeDoes(t *testing.T) {
 		build func() error
 		parts []string
 	}{
-		{"missing section", func() error { _, err := config.Section[liveName]("absent").Live(c); return err },
+		{"missing section", func() error { _, err := config.NewSection[liveName]("absent").Live(c); return err },
 			[]string{`section "absent"`, "not found"}},
 		{"invalid section", func() error { _, err := limitsLive.Live(c); return err },
 			[]string{`section "limits"`, "rps must be positive"}},
-		{"empty key", func() error { _, err := config.Section[liveName]("").Live(c); return err },
-			[]string{"Section.Live", "empty section key", `config.Section[T]("app")`}},
 		{"custom RawConfig", func() error { _, err := limitsLive.Live(customRaw{}); return err },
 			[]string{"config_test.customRaw", "cannot reload", "config.Load"}},
 		{"uninitialized Config", func() error { _, err := limitsLive.Live(&config.Config{}); return err },
@@ -264,7 +262,7 @@ func TestLive_ReportsKeysThatNeedARestart(t *testing.T) {
 	c, path := loadYAML(t, "limits:\n  rps: 10\napp:\n  name: a\nfeature:\n  level: file\nother: 1\n",
 		config.WithPrefix("LIVEREPORT_"))
 	mustLive(t, limitsLive, c)
-	if _, err := config.Section[liveName]("app").Decode(c); err != nil {
+	if _, err := config.NewSection[liveName]("app").Decode(c); err != nil {
 		t.Fatal(err)
 	}
 
@@ -312,7 +310,7 @@ func TestLive_OneNaturePerSection(t *testing.T) {
 			name:   "Decode then Live",
 			first:  func(c *config.Config) error { _, err := limitsLive.Decode(c); return err },
 			second: func(c *config.Config) error { _, err := limitsLive.Live(c); return err },
-			reads:  []string{`static, by config.Section[config_test.liveLimits]("limits").Decode`, `live, by config.Section[config_test.liveLimits]("limits").Live`},
+			reads:  []string{`static, by config.NewSection[config_test.liveLimits]("limits").Decode`, `live, by config.NewSection[config_test.liveLimits]("limits").Live`},
 		},
 		{
 			name:   "Live then Decode",
@@ -323,14 +321,14 @@ func TestLive_OneNaturePerSection(t *testing.T) {
 		{
 			name:   "static read nested in a live section",
 			first:  func(c *config.Config) error { _, err := limitsLive.Live(c); return err },
-			second: func(c *config.Config) error { _, err := config.Section[int]("limits.rps").Decode(c); return err },
-			reads:  []string{`config.Section[int]("limits.rps").Decode`, `("limits").Live`},
+			second: func(c *config.Config) error { _, err := config.NewSection[int]("limits.rps").Decode(c); return err },
+			reads:  []string{`config.NewSection[int]("limits.rps").Decode`, `("limits").Live`},
 		},
 		{
 			name:   "static read containing a live section",
-			first:  func(c *config.Config) error { _, err := config.Section[int]("limits.rps").Live(c); return err },
+			first:  func(c *config.Config) error { _, err := config.NewSection[int]("limits.rps").Live(c); return err },
 			second: func(c *config.Config) error { _, err := limitsLive.Decode(c); return err },
-			reads:  []string{`("limits").Decode`, `config.Section[int]("limits.rps").Live`},
+			reads:  []string{`("limits").Decode`, `config.NewSection[int]("limits.rps").Live`},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -353,10 +351,10 @@ func TestLive_OneNaturePerSection(t *testing.T) {
 				t.Fatalf("Decode: %v", err)
 			}
 		}
-		if _, err := config.Section[int]("server.port").Live(c); err != nil {
+		if _, err := config.NewSection[int]("server.port").Live(c); err != nil {
 			t.Fatalf("Live: %v", err)
 		}
-		if _, err := config.Section[int]("server.port").Live(c); err != nil {
+		if _, err := config.NewSection[int]("server.port").Live(c); err != nil {
 			t.Fatalf("second Live: %v", err)
 		}
 	})

@@ -128,7 +128,7 @@ type OrderConfig struct {
 }
 
 // The key is spelled once, here.
-var OrderSection = config.Section[OrderConfig]("orders")
+var OrderSection = config.NewSection[OrderConfig]("orders")
 
 app.Provide(OrderSection.Decode) // decoded and validated when first resolved
 app.Provide(NewOrderService)     // receives OrderConfig as a constructor parameter

@@ -362,7 +362,7 @@ type WorkerSettings struct {
     RestartMaxDelay time.Duration // workers.restart_max_delay
 }
 
-var WorkersSection = config.Section[WorkerSettings]("workers")
+var WorkersSection = config.NewSection[WorkerSettings]("workers")
 
 settings := app.MustGetConfig(WorkersSection)
 if _, err := credo.ParseSchedule(settings.CleanupSchedule); err != nil {
@@ -699,7 +699,7 @@ The check fails when the worker is failed **or when `Lookup` does not know the n
 Workers are registered once and run for the life of the process; a [config reload](configuration.md#reloading-configuration) does not re-register them or change their configuration. For a setting a worker should honour without a restart — a batch size, a concurrency cap, a polling interval — declare its section live and give the worker the handle:
 
 ```go
-var SyncSection = config.Section[SyncConfig]("sync")
+var SyncSection = config.NewSection[SyncConfig]("sync")
 
 type Sync struct {
     cfg *config.Live[SyncConfig]

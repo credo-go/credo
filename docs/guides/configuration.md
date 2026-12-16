@@ -118,7 +118,7 @@ A value is not converted across kinds: a boolean into a number, a number into a 
 
 The policy applies to every decode from that store: `Unmarshal`, a section's `Decode`, the decoding of a reload's candidate, and the framework's own `server` and `log` sections read in `credo.New`, so a typo under `server.*` or `log.*` fails startup. Every struct that decodes a section must therefore cover all of that section's keys, full-tree decodes included (a config with a `server` section needs a `Server` field on a full-tree target).
 
-A full-tree decode (`rawCfg.Unmarshal("", &cfg)`) is where this bites first. `.env` entries are read with no prefix, so every entry in `.env` lands in the tree beside the framework's `server` keys, and the target must cover each one. Decode the sections you own instead (`config.Section[AppConfig]("app").Decode(rawCfg)`), give the target fields for those keys, or load with `config.WithoutDotenv()`. An unknown key that a `.env` entry or an environment variable set names its source:
+A full-tree decode (`rawCfg.Unmarshal("", &cfg)`) is where this bites first. `.env` entries are read with no prefix, so every entry in `.env` lands in the tree beside the framework's `server` keys, and the target must cover each one. Decode the sections you own instead (`config.NewSection[AppConfig]("app").Decode(rawCfg)`), give the target fields for those keys, or load with `config.WithoutDotenv()`. An unknown key that a `.env` entry or an environment variable set names its source:
 
 ```text
 config: unknown key "x_y" (from .env entry X_Y): no field of the target decodes it; fix the configuration, or opt in to weak coercion with config.WithWeakDecoding()
@@ -223,7 +223,7 @@ CREDO_ENV_FILE=/etc/myapp/.env ./myapp
 
 ## Typed Config + DI
 
-Name each section once, with a typed descriptor: its key and its type, `config.Section[T]("key")`. Every read of the section takes the descriptor, so the key is spelled in one place and business code receives the typed value through DI. Field names map to snake_case config keys automatically (e.g. `MaxOpen` → `max_open`), so struct tags are optional — add a `credo:"..."` tag only when the key differs from the field's snake_case name:
+Name each section once, with a typed descriptor: its key and its type, `config.NewSection[T]("key")`. Every read of the section takes the descriptor, so the key is spelled in one place and business code receives the typed value through DI. Field names map to snake_case config keys automatically (e.g. `MaxOpen` → `max_open`), so struct tags are optional — add a `credo:"..."` tag only when the key differs from the field's snake_case name:
 
 ```go
 type AppConfig struct {
@@ -231,7 +231,7 @@ type AppConfig struct {
     SupportMail string
 }
 
-var AppSection = config.Section[AppConfig]("app")
+var AppSection = config.NewSection[AppConfig]("app")
 
 func main() {
     app, err := credo.New()
@@ -257,7 +257,7 @@ func NewMyService(infra credo.Infra, cfg AppConfig) *MyService {
 A section that only one constructor reads is decoded there and not bound. The database is what business code needs, so the constructor that opens it reads its section:
 
 ```go
-var DatabaseSection = config.Section[sqldb.Config]("databases.default")
+var DatabaseSection = config.NewSection[sqldb.Config]("databases.default")
 
 app.Provide(func(rc credo.RawConfig) (*sqldb.DB, error) {
     cfg, err := DatabaseSection.Decode(rc)
@@ -289,7 +289,7 @@ if err != nil {
 An optional section is probed with the same descriptor before it is read. `app.ConfigExists(section)` reports whether the section is present, decodes nothing and never finalizes the container, so registration code can decide what to register; with a `*config.Config` in hand, the descriptor answers: `CacheSection.Exists(cfg)`.
 
 ```go
-var CacheSection = config.Section[CacheConfig]("cache")
+var CacheSection = config.NewSection[CacheConfig]("cache")
 
 if app.ConfigExists(CacheSection) {
     cache := app.MustGetConfig(CacheSection)
@@ -297,7 +297,7 @@ if app.ConfigExists(CacheSection) {
 }
 ```
 
-Use `app.MustGetConfig(AppSection)` to panic on a missing or invalid required section — fail-fast startup wiring, mirroring `MustResolve`. A literal key keeps compiling, `app.GetConfig[AppConfig]("app")`, since the untyped constant converts to the descriptor. These are composition-root sugar: a handler has no `App` accessor, so config reading stays out of business code, and services still receive typed values via DI.
+Use `app.MustGetConfig(AppSection)` to panic on a missing or invalid required section — fail-fast startup wiring, mirroring `MustResolve`. A section named at the call is `app.GetConfig(config.NewSection[AppConfig]("app"))`. These are composition-root sugar: a handler has no `App` accessor, so config reading stays out of business code, and services still receive typed values via DI.
 
 ---
 
@@ -319,8 +319,8 @@ func (l Limits) Validate() error {
 }
 
 var (
-    AppSection    = config.Section[AppConfig]("app")   // static: a change takes a restart
-    LimitsSection = config.Section[Limits]("limits")   // live: a reload replaces its value
+    AppSection    = config.NewSection[AppConfig]("app")   // static: a change takes a restart
+    LimitsSection = config.NewSection[Limits]("limits")   // live: a reload replaces its value
 )
 
 app.Provide(AppSection.Decode)  // AppConfig
@@ -354,7 +354,7 @@ func (c RedactConfig) Validate() error {
     return err
 }
 
-var RedactSection = config.Section[RedactConfig]("redact")
+var RedactSection = config.NewSection[RedactConfig]("redact")
 
 // In the composition root, over the *config.Config handed to credo.WithRawConfig.
 redactCfg, err := RedactSection.Live(rawCfg)
@@ -412,8 +412,8 @@ For multiple databases, keep each config section separate. Both sections decode 
 
 ```go
 var (
-    PrimarySection   = config.Section[sqldb.Config]("databases.primary")
-    AnalyticsSection = config.Section[sqldb.Config]("databases.analytics")
+    PrimarySection   = config.NewSection[sqldb.Config]("databases.primary")
+    AnalyticsSection = config.NewSection[sqldb.Config]("databases.analytics")
 )
 
 func setupDatabases(app *credo.App) {
@@ -628,7 +628,7 @@ Sections the application reads itself (`databases.*`, `i18n`, `auth.*`, and your
 
 ### Databases — `databases.<name>`
 
-User-read through a section descriptor, `config.Section[sqldb.Config]("databases.<name>")`, decoded by the constructor that opens the database ([Multi-Database Config](#multi-database-config)).
+User-read through a section descriptor, `config.NewSection[sqldb.Config]("databases.<name>")`, decoded by the constructor that opens the database ([Multi-Database Config](#multi-database-config)).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |

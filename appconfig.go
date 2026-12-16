@@ -204,10 +204,9 @@ func WithRawConfig(rc RawConfig) Option {
 // composition root's reader, for code that holds the App rather than its
 // configuration:
 //
-//	var DatabaseSection = config.Section[DatabaseConfig]("database")
+//	var DatabaseSection = config.NewSection[DatabaseConfig]("database")
 //
 //	db, err := app.GetConfig(DatabaseSection)
-//	db, err := app.GetConfig[DatabaseConfig]("database") // the untyped key converts
 //
 // A service receives its section through the container instead, bound with
 // app.Provide(DatabaseSection.Decode); a handler cannot reach this method, as
@@ -226,8 +225,6 @@ func (app *App) GetConfig[T any](section config.Section[T]) (T, error) {
 //	    cache := app.MustGetConfig(CacheSection)
 //	    // register the cache module
 //	}
-//
-//	app.ConfigExists[CacheConfig]("cache") // the untyped key converts
 //
 // Like [App.GetConfig] it is a bootstrap helper that reads configuration
 // directly, so a module or a composition root can consult an optional

@@ -21,7 +21,7 @@ Three constraints shape the design:
 A reload has one trigger, `app.Reload(ctx)` (SIGHUP under `Run`), and what it changes is declared per section:
 
 ```go
-var Limits = config.Section[LimitsConfig]("limits")
+var Limits = config.NewSection[LimitsConfig]("limits")
 
 app.Provide(Limits.Live) // decoded and validated when built — at the start at the latest — replaced whole by each reload that changes it
 

@@ -83,7 +83,7 @@ func newSignalLoopFixture(t *testing.T, onReload func(ctx context.Context) error
 		t.Fatal(err)
 	}
 	if onReload != nil {
-		live, err := config.Section[int]("n").Live(cfg)
+		live, err := config.NewSection[int]("n").Live(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}

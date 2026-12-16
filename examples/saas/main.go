@@ -85,7 +85,7 @@ type AppConfig struct {
 // it is first resolved, and a missing or invalid section fails there, naming
 // the key. It is a static section: a reload that changes it reports a
 // restart.
-var AppSection = config.Section[AppConfig]("app")
+var AppSection = config.NewSection[AppConfig]("app")
 
 // DatabaseConfig holds database connection settings. Field names map to
 // snake_case config keys automatically (e.g. MaxOpen → "max_open",
@@ -113,7 +113,7 @@ func (c DatabaseConfig) DSN() string {
 // DatabaseSection names the store's section. Only the composition root reads
 // it, to open the store, so it is read there with app.GetConfig and not
 // bound: the store is what the services take.
-var DatabaseSection = config.Section[DatabaseConfig]("databases.default")
+var DatabaseSection = config.NewSection[DatabaseConfig]("databases.default")
 
 // ---------------------------------------------------------------------------
 // Domain types

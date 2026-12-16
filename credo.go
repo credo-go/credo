@@ -178,7 +178,7 @@ func logAutoLoad(logger *slog.Logger, loaded *config.Config) {
 // serverSection is the framework's own section. It is read through its
 // descriptor, so the configuration records it as static and a live read of it
 // fails: a server setting takes a restart.
-const serverSection config.Section[serverConfig] = "server"
+var serverSection = config.NewSection[serverConfig]("server")
 
 // resolveServerConfig produces the effective server settings: the "server"
 // config section when present, the explicit With* options overlaid on top
@@ -186,7 +186,7 @@ const serverSection config.Section[serverConfig] = "server"
 // missing section is fine (defaults apply); a decode error is surfaced.
 func resolveServerConfig(o *appOptions) (serverConfig, error) {
 	var cfg serverConfig
-	if o.rawConfig.Exists(string(serverSection)) {
+	if serverSection.Exists(o.rawConfig) {
 		decoded, err := serverSection.Decode(o.rawConfig)
 		if err != nil {
 			return serverConfig{}, fmt.Errorf("credo: invalid server config: %w", err)
