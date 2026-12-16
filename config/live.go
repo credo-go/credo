@@ -64,10 +64,12 @@ func (l *Live[T]) Load() T {
 }
 
 // OnChange registers fn for state derived from the section. fn runs after a
-// reload that changes the section has published its new value, with the
-// reload's context, the previous value and the new one. Callbacks of one
-// configuration run in registration order, each once per reload that changes
-// its section; an error or a recovered panic is joined into the reload's
+// reload that replaces the section's value has published the new one, with
+// the reload's context, the previous value and the new one: a reload that
+// changes the section's keys but decodes a value equal to the published one
+// (reflect.DeepEqual) replaces nothing and runs no callback. Callbacks of one
+// configuration run in registration order, each once per reload that
+// replaces its section's value; an error or a recovered panic is joined into the reload's
 // error, the later callbacks still run, and nothing rolls back. A callback
 // still runs when the reload's context has been cancelled, since the next
 // reload would not see the change again: it observes the cancellation
@@ -102,8 +104,8 @@ func Fixed[T any](v T) *Live[T] {
 // Live decodes and validates the section from src as [Section.Decode] does
 // and returns its live handle, registered with the configuration it read:
 // each reload of that configuration that changes a key under the section
-// replaces the handle's value whole, once every live section the reload
-// changes has validated. Its method value is the constructor that binds the
+// and decodes a value different from the published one replaces the handle's
+// value whole, once every live section the reload changes has validated. Its method value is the constructor that binds the
 // handle:
 //
 //	app.Provide(Limits.Live) // a *config.Live[LimitsConfig] in DI

@@ -418,3 +418,62 @@ func TestLive_PanickingDecodeAbortsTheReload(t *testing.T) {
 		t.Errorf("Mode after the next reload = %q, want fine", got)
 	}
 }
+
+// burstLimits has a default burst and may hold a func value.
+type burstLimits struct {
+	RPS   int
+	Burst int
+	Hook  func() `credo:"-"`
+}
+
+// TestLive_UnchangedValueIsNotReplaced: a reload whose decode of a live
+// section equals the published value keeps that value, does not list the
+// section in Replaced and runs none of its callbacks; its keys stay in
+// Changed. A T holding a func value never compares equal.
+func TestLive_UnchangedValueIsNotReplaced(t *testing.T) {
+	plain := config.NewSection[burstLimits]("limits").WithDefault(func() burstLimits { return burstLimits{Burst: 5} })
+	withHook := config.NewSection[burstLimits]("limits").WithDefault(func() burstLimits { return burstLimits{Burst: 5, Hook: func() {}} })
+
+	for _, tt := range []struct {
+		name         string
+		section      config.Section[burstLimits]
+		start, next  string
+		changed      []string
+		wantReplaced bool
+	}{
+		{"a removed line that equals the default", plain,
+			"limits:\n  rps: 10\n  burst: 5\n", "limits:\n  rps: 10\n", []string{"limits.burst"}, false},
+		{"a reformatted value", plain,
+			"limits:\n  rps: 10\n", "limits:\n  rps: \"10\"\n", []string{"limits.rps"}, false},
+		{"a changed value", plain,
+			"limits:\n  rps: 10\n", "limits:\n  rps: 11\n", []string{"limits.rps"}, true},
+		{"a func value", withHook,
+			"limits:\n  rps: 10\n  burst: 5\n", "limits:\n  rps: 10\n", []string{"limits.burst"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, path := loadYAML(t, tt.start)
+			live := mustLive(t, tt.section, c)
+			calls := 0
+			live.OnChange(func(context.Context, burstLimits, burstLimits) error {
+				calls++
+				return nil
+			})
+			before := live.Load()
+
+			writeFile(t, path, tt.next)
+			res := mustReload(t, c)
+			if !slices.Equal(res.Changed, tt.changed) {
+				t.Errorf("Changed = %v, want %v", res.Changed, tt.changed)
+			}
+			if got := slices.Contains(res.Replaced, "limits"); got != tt.wantReplaced {
+				t.Errorf("limits in Replaced = %v, want %v (result %+v)", got, tt.wantReplaced, res)
+			}
+			if want := map[bool]int{false: 0, true: 1}[tt.wantReplaced]; calls != want {
+				t.Errorf("OnChange calls = %d, want %d", calls, want)
+			}
+			if !tt.wantReplaced && (live.Load().RPS != before.RPS || live.Load().Burst != before.Burst) {
+				t.Errorf("value = %+v, want the published %+v kept", live.Load(), before)
+			}
+		})
+	}
+}
