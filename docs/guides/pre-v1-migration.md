@@ -9,6 +9,14 @@ Each row is one change on `main` since v0.27.0: the old call or behavior, then w
 | v0.27.0 | `main` |
 | --- | --- |
 | `httpclient.WithTracePropagation()`, `NewTraceTransport`, and `TraceContextFromRequest` + `SetTraceContext` in a handler to continue the inbound trace; `trace_id` on the outbound log line | Removed. Pass the observability module's OpenTelemetry transport with `httpclient.WithBaseTransport(…)` and call with `c.Context()`: each attempt gets a span and its `traceparent`, and the log line, written with the request's context, carries the trace through the module's log handler. Without the module, drop the option and the two calls. |
+| `var S = config.Section[T]("key")`, `const S config.Section[T] = "key"` | `var S = config.NewSection[T]("key")`. A `const` section becomes a `var`. |
+| `app.GetConfig[T]("app")`, `app.MustGetConfig[T]("app")`, `app.ConfigExists[T]("cache")` with a literal key; `config.Section[T](key)` with a `string` variable | `app.GetConfig(S)` with the declared section, or `app.GetConfig(config.NewSection[T]("app"))`; `config.NewSection[T](key)`. |
+| `config.Section[T]("")`: `Decode` and `Live` returned an error and `Exists` `false`; a `Section` declared without a value did the same | `config.NewSection[T]("")` panics at the declaration; `Decode`, `Live` and `Exists` on the zero `Section` panic, naming `config.NewSection`. |
+| `string(section)` to get the key | `section.Key()`. |
+| A `Default*Config()` factory, then `rc.Unmarshal("key", &cfg)` in a hand-written constructor; an `if cfg.X == 0` default in each consumer | `config.NewSection[T]("key").WithDefault(DefaultTConfig)`, bound with `app.Provide(S.Decode)` or `S.Live`. `Unmarshal` into a pre-filled value keeps working as before. |
+| `if S.Exists(cfg) { … } else { defaults }` to treat an absent section as its defaults | `S.WithDefault(fn).Optional()`, or `S.Optional()` for the zero value. |
+| An absent `log` section: the framework default logger; a `log` section added by a reload was reported in `restart_required`, and removing it aborted the reload | The section's defaults (text on stderr at Info, the same records); a reload that adds it reconfigures the logger, and one that removes it returns to the defaults. Compiles unchanged. |
+| An `OnChange` callback, and an entry in `Replaced`, on every reload that changed a key under the section | Only when the decoded value differs (`reflect.DeepEqual`); `Changed` still lists the keys. A callback that must run on every touch has no replacement. Compiles unchanged. |
 
 ## v0.27.0 at a glance
 

@@ -21,14 +21,24 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - `App.UseLogHandler`: one wrap over the handler the App's logger writes through, the live `log` section's and `WithLogger`'s included, applied to every logger already derived from it and kept across a reload.
 - `Workers.UseRunTracer` and `WorkerRunTracer`: one tracer around each scheduled run, whose context the run receives and the run's records are written with, and whose end function sees the run's error.
 - `Exchange.Scheme`, `Host`, `Proto`, `PeerAddr`, `RequestHeader` and `ResponseHeader`: what OpenTelemetry's HTTP server conventions read from the final exchange. `PeerAddr` is the transport peer, where `RemoteAddr` stays the client a trusted proxy forwarded for.
+- `config.Section[T].WithDefault(fn)` and `Default()`: a section decodes over its default factory's value, at every read and at every reload of a live section; raw `Unmarshal` applies no default.
+- `config.Section[T].Optional()`: a missing optional section is its default, and a live optional section comes and goes with a reload.
+- `config.Section[T].Key()`: the section's dotted key.
 
 ### Changed
 
 - The framework writes its records with the context in scope: `contractguard`'s scope warning with the request's, the WebSocket connection records with the upgrade request's values, and `sqldb`'s start records with the start's, so a log handler that reads the span from a record's context adds the trace.
+- **BREAKING (Go API): `config.Section[T]` is a struct built by `config.NewSection[T](key)`.** `config.Section[T]("k")` becomes `config.NewSection[T]("k")`, a `const` section becomes a `var`, and the untyped-key form `app.GetConfig[T]("app")` and `app.ConfigExists[T]("cache")` takes a declared section or `config.NewSection[T]("app")`. `NewSection[T]("")` panics, and so do `Decode`, `Live` and `Exists` on the zero `Section`, where an empty key returned an error or `false`.
+- The `log` section is optional and live when absent: a reload that adds it reconfigures the logger and one that removes it returns the logger to the defaults, where the first was reported in `restart_required` and the second aborted. `log` is recorded as live and `server` as static whether or not the sources have them, so a read of either the other way fails when the section is absent too.
+- `ReloadResult.Replaced` leaves out a live section whose decoded value did not change (`reflect.DeepEqual`), and its `OnChange` callbacks do not run; its keys stay in `Changed`.
 
 ### Removed
 
 - **BREAKING (Go API): `httpclient`'s manual `traceparent` API.** `TraceContext`, `TraceContextFromRequest`, `SetTraceContext`, `GetTraceContext`, `NewTraceTransport` and `WithTracePropagation` go, and the logging transport's `trace_id` attribute with them: the observability module's OpenTelemetry transport, passed with `WithBaseTransport`, propagates the trace, and the logging line is written with the request's context.
+
+### Fixed
+
+- A reload aborts, naming the section, when a live section's decode panics (its `Validate`, or its default factory); the panic escaped `Config.Reload` with the live sections locked, so every later reload blocked.
 
 ## [0.27.0] - 2026-12-08
 
