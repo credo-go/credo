@@ -4,6 +4,7 @@
 package credo
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -11,8 +12,25 @@ import (
 )
 
 // requestIDKey is the request-value key of the request ID; Context.RequestID
-// reads it.
+// and RequestID read it. It stays unexported, so only the feature issues an
+// ID.
 var requestIDKey = NewKey[string]("credo.requestid")
+
+// RequestID returns the request ID ctx carries: the ID [App.UseRequestID]
+// issued for the request whose context ctx is or derives from. A service, an
+// outbound client or a job enqueuer handed the request's context reads the
+// correlation ID with it, without a parameter for it; in a handler,
+// [Context.RequestID] returns the same ID.
+//
+// The ID is on the request's context before the first [App.PreRouting]
+// middleware runs, and every context derived from it carries it, a scope's
+// and a detached one (context.WithoutCancel) included. RequestID returns ""
+// for a nil ctx, for a context no request made, and for a request of an App
+// without the feature.
+func RequestID(ctx context.Context) string {
+	id, _ := requestIDKey.From(ctx)
+	return id
+}
 
 // RequestIDConfig configures the request ID feature installed by
 // [App.UseRequestID]. The zero value selects every default.
@@ -43,9 +61,10 @@ type requestIDFeature struct {
 // UseRequestID installs request correlation: every request gets an ID —
 // the incoming Header value when it is present, within Limit and made of
 // safe header/log characters, otherwise a freshly generated one — published
-// on the response header, readable through [Context.RequestID] and attached
-// as the request_id attribute of the request-scoped logger the first time
-// [Context.Logger] is used.
+// on the response header, readable through [Context.RequestID] in a handler
+// and [RequestID] from the request's context, and attached as the request_id
+// attribute of the request-scoped logger the first time [Context.Logger] is
+// used.
 //
 // The feature is off by default; without it no ID is generated or echoed and
 // Context.RequestID returns "". It is independent of [App.UseAccessLog]:

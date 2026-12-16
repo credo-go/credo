@@ -55,6 +55,7 @@ func (c *Context) RequireUser[T any]() (T, error) // 401 wrapping ErrUserMissing
 
 // Request context access — the request's context.Context
 func (c *Context) Context() context.Context
+func RequestID(ctx context.Context) string // the request ID a request's context carries; "" for a nil ctx or one without it
 ```
 
 ```go
@@ -271,7 +272,7 @@ func (s *Orders) Create(ctx context.Context, in NewOrder) error {
 
 Runnable as `ExampleKey_From` and `ExampleKey_With`.
 
-The framework's own keys are typed too: `middleware.MetaContentType`, `MetaRequireHeaders`, `MetaRequireQuery`, `MetaAPIVersion` and `MetaScope` are `Key[[]string]`, `middleware.MetaMaxBody` is a `Key[int64]`, and `credo.MetaAccessLog` and `credo.MetaRawResponse` are `Key[bool]`. The request ID's typed key stays unexported: `c.RequestID()` reads it.
+The framework's own keys are typed too: `middleware.MetaContentType`, `MetaRequireHeaders`, `MetaRequireQuery`, `MetaAPIVersion` and `MetaScope` are `Key[[]string]`, `middleware.MetaMaxBody` is a `Key[int64]`, and `credo.MetaAccessLog` and `credo.MetaRawResponse` are `Key[bool]`. The request ID's typed key stays unexported, so only [the feature](http-features.md#observability-contract) issues an ID: `c.RequestID()` reads it in a handler, and `credo.RequestID(ctx)` from any context the request's is or derives from, runnable as `ExampleRequestID`.
 
 ### The head
 
@@ -308,7 +309,7 @@ Assigning `c.Request().Request` a request with a new context still compiles and 
 - **A retry.** A Credo middleware that calls `next` again runs the second attempt over the head the first left: the values the failed attempt set are visible to the second and, unless it sets them again, to the observers. The Context cannot tell a retry from a middleware that handles the error and goes on, and a user set before the failure is still the request's user.
 - **Another goroutine.** A stdlib middleware that runs the next handler on another goroutine, as `http.TimeoutHandler` does, is outside `WrapStdMiddleware`'s contract: the Context is not safe for concurrent use, and the goroutine would move the head while the outer layer reverts it. `middleware.Timeout` sets its deadline on the request's own goroutine.
 - **An unrelated context.** A stdlib middleware that passes on a context not derived from the request's, which drops the request's cancellation too, cuts the handlers after it off from the values set before it, through `c.Get` as through `Value`.
-- **A mounted Credo App** has a Context of its own. The mount hands it the request through `Std()`, so it reads what was set before the mount, the user included; what it sets stays in its own Context, and the parent's observers and access record do not see it.
+- **A mounted Credo App** has a Context of its own. The mount hands it the request through `Std()`, so it reads what was set before the mount, the user and the request ID included; what it sets stays in its own Context, and the parent's observers and access record do not see it.
 
 ### User accessors
 

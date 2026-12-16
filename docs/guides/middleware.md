@@ -337,7 +337,7 @@ app, _ := credo.New(credo.WithRecoverConfig(credo.RecoverConfig{
 
 ### RequestID
 
-`app.UseRequestID()` gives every request an ID: the incoming `X-Request-Id` value when it is present, within the length limit and made of safe characters, otherwise a freshly generated 128-bit cryptographic ID. The ID is echoed on the response header, readable through `c.RequestID()` and attached as `request_id` to the request-scoped logger the first time `c.Logger()` is used, so handler logs, the access log and panic records carry it automatically.
+`app.UseRequestID()` gives every request an ID: the incoming `X-Request-Id` value when it is present, within the length limit and made of safe characters, otherwise a freshly generated 128-bit cryptographic ID. The ID is echoed on the response header, readable through `c.RequestID()` in a handler and `credo.RequestID(ctx)` from the request's context, and attached as `request_id` to the request-scoped logger the first time `c.Logger()` is used, so handler logs, the access log and panic records carry it automatically.
 
 ```go
 app.UseRequestID(credo.RequestIDConfig{
@@ -352,6 +352,23 @@ func myHandler(c *credo.Context) error {
     return c.Response().JSON(200, map[string]string{"id": reqID})
 }
 ```
+
+The ID is on the request's context before the first `PreRouting` middleware runs, and every context derived from it carries it. A service, an outbound client or a job enqueuer that is handed the request's context reads it with `credo.RequestID(ctx)`, without a parameter threaded through every call:
+
+```go
+func (b *BillingClient) Charge(ctx context.Context, amount int) error {
+    req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.url, nil)
+    if err != nil {
+        return err
+    }
+    if id := credo.RequestID(ctx); id != "" { // "" outside a request
+        req.Header.Set("X-Correlation-Id", id)
+    }
+    // ...
+}
+```
+
+Only the feature issues an ID: there is no way to set one. A mounted Credo App reads its parent's ID unless it installs `UseRequestID` itself.
 
 RequestID and AccessLog are independent: access records carry an empty `request_id` when only access logging is installed.
 

@@ -240,7 +240,8 @@ func (c *Context) HasRequestLogger() bool {
 // RequestID returns the current request ID. It returns an empty string
 // unless the request ID feature is installed with [App.UseRequestID]: the
 // feature is off by default, and without it no ID is generated or read from
-// the request.
+// the request. Code that holds the request's context.Context and not the
+// Context reads the same ID with [RequestID].
 func (c *Context) RequestID() string {
 	id, _ := c.Get(requestIDKey)
 	return id
