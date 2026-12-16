@@ -111,6 +111,18 @@ Rejected:
 - **`WithDefaultValue(T)` beside `WithDefault(func() T)`**: two ways to do one thing, and a plain value shares its slices and maps across decodes and reloads unless it is deep-copied through reflection.
 - **A `default:` struct tag**: it brings back the tags `MapFieldName` removed, a value in it is checked only at run time, and a tag beside a factory is two ways to state one default.
 
+### A Section Declares Its Optionality: `Optional`
+
+A section is required unless it is declared optional. `Section[T].Optional() Section[T]` returns a copy that a source may leave out: a missing optional section decodes as `Default()` — the zero `T` without a factory — and runs `Validate` through a pointer, as `Unmarshal` does. A section that is not optional stays required with or without a default: missing, it fails naming its key, as before. `Exists` and `App.ConfigExists` keep their meaning, whether the sources hold the section. A live optional section comes and goes ([ADR-020](020-reload-and-partial-config-reload.md#a-section-is-a-snapshot-unless-it-is-declared-live)).
+
+```go
+var NotifyClient = config.NewSection[HTTPClientConfig]("clients.notify").
+    WithDefault(DefaultHTTPClientConfig).
+    Optional()
+```
+
+Optionality is declared, not implied by a default. Rejected: "a section with a default is optional", because a missing required section is the only check that catches a misspelled section name (`clinet:`), and the default would run silently in its place. An `Exists` branch in application code stays possible and is no longer needed to treat an absent section as its default. A misspelled optional section is not caught: optionality gives up the missing-section check for that section.
+
 ### RawConfig Defined in config/ Package
 
 The `RawConfig` interface is defined in the `config/` package to avoid circular imports (config/ needs to return it, root needs to accept it). The root package re-exports it as `credo.RawConfig` via a type alias.
