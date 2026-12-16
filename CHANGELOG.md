@@ -24,6 +24,8 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - `config.Section[T].WithDefault(fn)` and `Default()`: a section decodes over its default factory's value, at every read and at every reload of a live section; raw `Unmarshal` applies no default.
 - `config.Section[T].Optional()`: a missing optional section is its default, and a live optional section comes and goes with a reload.
 - `config.Section[T].Key()`: the section's dotted key.
+- `Key[T].From` and `Key[T].With`: a typed key reads its value from any `context.Context` and attaches one to it, for a service, a stdlib handler, a worker's run or a test that holds no `*Context`.
+- `credo.RequestID(ctx)`: the request ID a request's context carries, beside `c.RequestID()`; `""` for a nil context or one without it.
 
 ### Changed
 

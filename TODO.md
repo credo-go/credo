@@ -805,6 +805,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [ ] `embed.FS` config provider — [Config Spec](docs/specs/config.md), deferred beyond Phase 1.5
 - [x] Interface alias `Alias[I,T]()` for DI — implemented
 - [x] `Has[T]()` probe API — registration check without singleton construction (2026-09-05, DI minor)
+- [x] Request values and the request ID from a `context.Context`: `Key[T].From`, `Key[T].With` and `credo.RequestID(ctx)` (2026-12-16) — [ADR-008](docs/adr/008-context-design.md)
 - [ ] `cache/` contracts (in-memory + Redis) — consider together with Redis store contracts (Phase 3.3c); demand-driven, no commitment yet
 - [ ] Fluent validation builder — the language prerequisite is met (generic methods, [golang/go#77273](https://github.com/golang/go/issues/77273), landed with the repo's Go 1.27 floor, 2026-06); still deferred by choice; the programmatic `Rule[T]` API remains the substrate. The repeated type argument of the commonest rules (`Required[string]()`, `NotNil[T]()`) belongs to the same question: a rule constructor that takes no value gives the compiler nothing to infer `T` from, so dropping it means a builder that knows the field's type, or a rule that is not generic and checks its type at run time
 - [x] A `WithDebug` warning naming a binding whose `Close` the App leaves open — its type shows a `Close` shape, it claims nothing and no registration owns its resource — logged when shutdown begins (2026-11-11) — [Container Spec](docs/specs/container.md)
