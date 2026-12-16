@@ -7,7 +7,7 @@ An Architecture Decision Record (ADR) records one decision: what was decided, th
 | [ADR-001](001-framework-identity-and-goals.md) | Framework Identity & Goals | Accepted | — |
 | [ADR-002](002-code-acquisition-strategy.md) | Code Acquisition Strategy | Accepted | — |
 | [ADR-003](003-application-architecture.md) | Application Architecture | Accepted | — |
-| [ADR-004](004-dependency-injection-and-infra.md) | Dependency Injection & credo.Infra | Accepted | [Container spec](../specs/container.md) |
+| [ADR-004](004-dependency-injection-and-infra.md) | Dependency Injection and the Logger | Accepted | [Container spec](../specs/container.md) |
 | [ADR-005](005-configuration-architecture.md) | Configuration Architecture | Accepted | [Config spec](../specs/config.md) |
 | [ADR-006](006-application-lifecycle.md) | Application Lifecycle | Accepted | [Lifecycle spec](../specs/lifecycle.md) |
 | [ADR-007](007-router-and-routing.md) | Router & Routing | Accepted | [Router spec](../specs/router.md) |

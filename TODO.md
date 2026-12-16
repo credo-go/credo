@@ -6,6 +6,15 @@
 
 ---
 
+## Context Log Enrichment
+
+Log enrichment moves into the `context.Context` and `credo.Infra` is removed: the App's log handler adds what a record's context carries, and `credo.Logger(ctx)` returns the logger for a context. The decision is recorded in [ADR-004](docs/adr/004-dependency-injection-and-infra.md#no-infrastructure-carrier), [ADR-008](docs/adr/008-context-design.md#logger) and [ADR-014](docs/adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes); the delivery plan is [docs/plans/context-log-enrichment.md](docs/plans/context-log-enrichment.md).
+
+- [x] Part A: the spike and the decision record — the join, the accessor and its binding, where a request finds its App, the component's logger, and the measurements (2026-12-16)
+- [x] Part B: context accessors — `Key[T].From`, `Key[T].With` and `credo.RequestID(ctx)` (2026-12-16)
+- [ ] Part C: the join in the App's handler with `ContextWithLogAttrs`; `credo.Logger(ctx)` and `ContextWithLogger`; the framework's own records; lifecycle calls, workers, reload callbacks and health checks; `Infra`, `NewInfra`, `InfraFrom` and `HasRequestLogger` removed; `sqldb` and `websocket`; guides and records
+- [ ] A mounted child App that installs `UseRequestID` issues its own ID and writes it over its parent's on the shared response header, so the client's ID and the parent's access record differ; decide whether the child adopts the ID its context carries — [HTTP features spec](docs/specs/http-features.md)
+
 ## Pre-v1 Fixes
 
 Defects found in the code before v1 freezes it, each confirmed by a probe through the real pipeline (2026-12-05). The delivery plan was folded into [ADR-004](docs/adr/004-dependency-injection-and-infra.md), [ADR-007](docs/adr/007-router-and-routing.md), [ADR-008](docs/adr/008-context-design.md), [ADR-009](docs/adr/009-handler-and-error-handling.md), [ADR-010](docs/adr/010-middleware-architecture.md), [ADR-020](docs/adr/020-reload-and-partial-config-reload.md), [ADR-023](docs/adr/023-worker-system.md) and [ADR-024](docs/adr/024-lifecycle-components.md), their specs and the [migration guide](docs/guides/pre-v1-migration.md), and deleted; on `main` under `[Unreleased]`.
@@ -809,7 +818,6 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [ ] `cache/` contracts (in-memory + Redis) — consider together with Redis store contracts (Phase 3.3c); demand-driven, no commitment yet
 - [ ] Fluent validation builder — the language prerequisite is met (generic methods, [golang/go#77273](https://github.com/golang/go/issues/77273), landed with the repo's Go 1.27 floor, 2026-06); still deferred by choice; the programmatic `Rule[T]` API remains the substrate. The repeated type argument of the commonest rules (`Required[string]()`, `NotNil[T]()`) belongs to the same question: a rule constructor that takes no value gives the compiler nothing to infer `T` from, so dropping it means a builder that knows the field's type, or a rule that is not generic and checks its type at run time
 - [x] A `WithDebug` warning naming a binding whose `Close` the App leaves open — its type shows a `Close` shape, it claims nothing and no registration owns its resource — logged when shutdown begins (2026-11-11) — [Container Spec](docs/specs/container.md)
-- [ ] A per-module tracer or meter override, should the observability release add such fields to `credo.Infra` — [ADR-004](docs/adr/004-dependency-injection-and-infra.md)
 - [ ] `connection_id` in an access record written to a dedicated access logger: `AccessLogConfig.Attrs` can add it, and what is missing is a way for a connection's identifier to reach the `Exchange`; `request_id` links the access record and the WebSocket connection logs meanwhile — [ADR-019](docs/adr/019-websocket-integration-and-drain.md)
 - [x] A section declares its default and its optionality: `config.NewSection[T](key)` with `WithDefault(fn)` and `Optional()`, used by the framework's `log` and `server` sections; a reload that leaves a live value unchanged replaces nothing (2026-12-16) — [ADR-005](docs/adr/005-configuration-architecture.md#a-section-declares-its-default-withdefault)
 - [x] A live section that may be absent: an optional live section comes and goes, so a reload adds or removes the framework `log` section (2026-12-16) — [ADR-005](docs/adr/005-configuration-architecture.md#a-section-declares-its-optionality-optional)
