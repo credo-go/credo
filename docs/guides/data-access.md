@@ -48,7 +48,7 @@ import (
     _ "github.com/jackc/pgx/v5/stdlib"
 )
 
-var DatabaseSection = config.Section[sqldb.Config]("databases.default")
+var DatabaseSection = config.NewSection[sqldb.Config]("databases.default")
 
 func setupStore(app *credo.App) error {
     cfg, err := app.GetConfig(DatabaseSection)
@@ -497,7 +497,7 @@ page := pagination.NewPage(
 A `*sqldb.DB` is a component: its type shows `Start`, `Ready` and `Shutdown`, so its binding is all the App needs. The binding is made where ownership is decided — `app.ProvideValue`, or `app.Provide` with a constructor, with `credo.Borrowed()` for a handle the caller shares — and `credo.ComponentName` names it:
 
 ```go
-var DatabaseSection = config.Section[sqldb.Config]("databases.default")
+var DatabaseSection = config.NewSection[sqldb.Config]("databases.default")
 
 cfg := app.MustGetConfig(DatabaseSection)
 cfg.PingTimeout = 10 * time.Second // zero means sqldb.DefaultPingTimeout, 5s
@@ -596,8 +596,8 @@ type PrimaryDB struct{ *sqldb.DB }
 type AnalyticsDB struct{ *sqldb.DB }
 
 var (
-    PrimarySection   = config.Section[sqldb.Config]("databases.primary")
-    AnalyticsSection = config.Section[sqldb.Config]("databases.analytics")
+    PrimarySection   = config.NewSection[sqldb.Config]("databases.primary")
+    AnalyticsSection = config.NewSection[sqldb.Config]("databases.analytics")
 )
 
 func setupMultiDB(app *credo.App) error {
@@ -700,7 +700,7 @@ The rest of the rule:
       return errors.Join(errs...)
   }
 
-  var ShardsSection = config.Section[[]sqldb.Config]("databases.shards")
+  var ShardsSection = config.NewSection[[]sqldb.Config]("databases.shards")
 
   shardCfgs := app.MustGetConfig(ShardsSection)
   app.Provide(func() (*Shards, error) { return OpenShards(shardCfgs) })

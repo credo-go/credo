@@ -24,7 +24,7 @@ func (l limitsConfig) Validate() error {
 	return nil
 }
 
-var limitsSection = config.Section[limitsConfig]("limits")
+var limitsSection = config.NewSection[limitsConfig]("limits")
 
 // limitsService consumes the bound section, as a business service would.
 type limitsService struct{ cfg limitsConfig }
@@ -85,7 +85,7 @@ func TestSection_ProvideDecode(t *testing.T) {
 				t.Errorf("panic %q does not name the bound type", msg)
 			}
 		}()
-		app.Provide(config.Section[limitsConfig]("other_limits").Decode)
+		app.Provide(config.NewSection[limitsConfig]("other_limits").Decode)
 	})
 }
 
@@ -113,8 +113,7 @@ func TestSection_StartFailsOnInvalidSection(t *testing.T) {
 }
 
 // TestApp_ConfigExists: the App probes an optional section through the
-// descriptor GetConfig reads it with, or through a literal key with the type
-// given, and the probe decodes nothing.
+// descriptor GetConfig reads it with, and the probe decodes nothing.
 func TestApp_ConfigExists(t *testing.T) {
 	// The limits section is present and fails its validation.
 	app := sectionApp(t, `{"limits":{"rps":0}}`)
@@ -125,10 +124,9 @@ func TestApp_ConfigExists(t *testing.T) {
 		want bool
 	}{
 		{"the descriptor of a present section", app.ConfigExists(limitsSection), true},
-		{"a literal key with the type given", app.ConfigExists[limitsConfig]("limits"), true},
-		{"a present leaf", app.ConfigExists[int]("limits.rps"), true},
-		{"a missing section", app.ConfigExists[limitsConfig]("cache"), false},
-		{"an empty key", app.ConfigExists[limitsConfig](""), false},
+		{"a section declared at the call", app.ConfigExists(config.NewSection[limitsConfig]("limits")), true},
+		{"a present leaf", app.ConfigExists(config.NewSection[int]("limits.rps")), true},
+		{"a missing section", app.ConfigExists(config.NewSection[limitsConfig]("cache")), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -143,6 +141,46 @@ func TestApp_ConfigExists(t *testing.T) {
 	if _, err := app.GetConfig(limitsSection); err == nil || !strings.Contains(err.Error(), "rps must be positive") {
 		t.Errorf("GetConfig after ConfigExists = %v, want the validation error", err)
 	}
+}
+
+// TestApp_ZeroSectionPanics: a Section declared without config.NewSection is
+// not a section. The App's readers panic with it, naming the method, the type
+// and NewSection; bound through Provide, the panic is the binding's
+// *credo.PanicError, returned by Resolve.
+func TestApp_ZeroSectionPanics(t *testing.T) {
+	var zero config.Section[limitsConfig]
+	app := sectionApp(t, `{"limits":{"rps":5}}`)
+	for _, tt := range []struct {
+		name   string
+		call   func()
+		method string
+	}{
+		{"GetConfig", func() { _, _ = app.GetConfig(zero) }, "Section.Decode"},
+		{"MustGetConfig", func() { _ = app.MustGetConfig(zero) }, "Section.Decode"},
+		{"ConfigExists", func() { _ = app.ConfigExists(zero) }, "Section.Exists"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			msg := mustPanicMessage(t, tt.call)
+			for _, part := range []string{tt.method, "zero config.Section[credo_test.limitsConfig]", "config.NewSection"} {
+				if !strings.Contains(msg, part) {
+					t.Errorf("panic %q does not contain %q", msg, part)
+				}
+			}
+		})
+	}
+
+	t.Run("bound through Provide", func(t *testing.T) {
+		app := mustNew(t)
+		app.Provide(zero.Decode)
+		_, err := app.Resolve[limitsConfig]()
+		pe, ok := errors.AsType[*credo.PanicError](err)
+		if !ok {
+			t.Fatalf("Resolve = %v, want a *credo.PanicError", err)
+		}
+		if msg := fmt.Sprint(pe.Value); !strings.Contains(msg, "Section.Decode") || !strings.Contains(msg, "config.NewSection") {
+			t.Errorf("PanicError value %q does not name Section.Decode and config.NewSection", msg)
+		}
+	})
 }
 
 // limitsComponent has start work, so the start phase constructs it.

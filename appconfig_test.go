@@ -247,7 +247,7 @@ func TestApp_GetConfig(t *testing.T) {
 	}
 
 	t.Run("descriptor infers the type", func(t *testing.T) {
-		section := config.Section[appCfg]("app")
+		section := config.NewSection[appCfg]("app")
 		got, err := app.GetConfig(section)
 		if err != nil {
 			t.Fatalf("GetConfig(section): %v", err)
@@ -258,7 +258,7 @@ func TestApp_GetConfig(t *testing.T) {
 	})
 
 	t.Run("literal key compiles", func(t *testing.T) {
-		got, err := app.GetConfig[appCfg]("app")
+		got, err := app.GetConfig(config.NewSection[appCfg]("app"))
 		if err != nil {
 			t.Fatalf("GetConfig[appCfg]: %v", err)
 		}
@@ -268,7 +268,7 @@ func TestApp_GetConfig(t *testing.T) {
 	})
 
 	t.Run("primitive leaf", func(t *testing.T) {
-		port, err := app.GetConfig[int]("server.port")
+		port, err := app.GetConfig(config.NewSection[int]("server.port"))
 		if err != nil {
 			t.Fatalf("GetConfig[int]: %v", err)
 		}
@@ -278,7 +278,7 @@ func TestApp_GetConfig(t *testing.T) {
 	})
 
 	t.Run("missing key returns error and zero value", func(t *testing.T) {
-		got, err := app.GetConfig[int]("does.not.exist")
+		got, err := app.GetConfig(config.NewSection[int]("does.not.exist"))
 		if err == nil {
 			t.Fatal("expected error for missing key")
 		}
@@ -298,7 +298,7 @@ func TestApp_GetConfig_CustomRawConfig(t *testing.T) {
 	type serverCfg struct {
 		Port int `credo:"port"`
 	}
-	got, err := app.GetConfig[serverCfg]("server")
+	got, err := app.GetConfig(config.NewSection[serverCfg]("server"))
 	if err != nil {
 		t.Fatalf("GetConfig[serverCfg] via custom RawConfig: %v", err)
 	}
@@ -315,7 +315,7 @@ func TestApp_MustGetConfig(t *testing.T) {
 	}
 	app := mustNew(t, credo.WithRawConfig(rc))
 
-	if got := app.MustGetConfig[int]("server.port"); got != 8080 {
+	if got := app.MustGetConfig(config.NewSection[int]("server.port")); got != 8080 {
 		t.Errorf("MustGetConfig[int](server.port) = %d, want 8080", got)
 	}
 
@@ -329,7 +329,7 @@ func TestApp_MustGetConfig(t *testing.T) {
 				t.Errorf("panic %q does not name the missing key", msg)
 			}
 		}()
-		_ = app.MustGetConfig[int]("missing")
+		_ = app.MustGetConfig(config.NewSection[int]("missing"))
 	})
 }
 
@@ -382,7 +382,7 @@ func TestNew_StrictConfigServerSection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		if got := app.MustGetConfig[int]("server.port"); got != 9090 {
+		if got := app.MustGetConfig(config.NewSection[int]("server.port")); got != 9090 {
 			t.Errorf("server.port = %d, want 9090", got)
 		}
 	})

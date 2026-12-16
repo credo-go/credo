@@ -370,7 +370,7 @@ func TestWithConfig_IsHermetic(t *testing.T) {
 	check := func(t *testing.T, app *credo.App) {
 		t.Helper()
 		for key, want := range map[string]string{"app.name": "credo-test", "app.env": "testing"} {
-			got, err := app.GetConfig(config.Section[string](key))
+			got, err := app.GetConfig(config.NewSection[string](key))
 			if err != nil {
 				t.Fatalf("GetConfig(%q): %v", key, err)
 			}
@@ -379,8 +379,8 @@ func TestWithConfig_IsHermetic(t *testing.T) {
 			}
 		}
 		for _, key := range []string{"app.extra", "app.secret"} {
-			if app.ConfigExists(config.Section[string](key)) {
-				got, _ := app.GetConfig(config.Section[string](key))
+			if app.ConfigExists(config.NewSection[string](key)) {
+				got, _ := app.GetConfig(config.NewSection[string](key))
 				t.Errorf("%s = %q came from outside the test", key, got)
 			}
 		}

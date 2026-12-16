@@ -83,7 +83,7 @@ Credo auto-discovers `config.json` / `config.yaml` in the working directory, mer
 }
 ```
 
-Access config by decoding each section into a typed struct, named once with a typed descriptor: its key and its type, `config.Section[T]("key")`. Field names map to snake_case config keys automatically, so struct tags are optional:
+Access config by decoding each section into a typed struct, named once with a typed descriptor: its key and its type, `config.NewSection[T]("key")`. Field names map to snake_case config keys automatically, so struct tags are optional:
 
 ```go
 type AppConfig struct {
@@ -91,7 +91,7 @@ type AppConfig struct {
     Debug bool
 }
 
-var AppSection = config.Section[AppConfig]("app")
+var AppSection = config.NewSection[AppConfig]("app")
 
 // Bind the section in DI so services can receive AppConfig. A missing or
 // invalid section fails at Resolve or at start, naming the key.
@@ -668,7 +668,7 @@ type LimitsConfig struct {
     Burst int
 }
 
-var LimitsSection = config.Section[LimitsConfig]("limits")
+var LimitsSection = config.NewSection[LimitsConfig]("limits")
 
 limits, err := LimitsSection.Live(rawCfg) // rawCfg: the *config.Config passed to credo.WithRawConfig
 if err != nil {

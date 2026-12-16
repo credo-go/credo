@@ -26,7 +26,7 @@ type feature struct {
 // each new value a reload publishes.
 func onFeature(t *testing.T, f *reloadFixture, fn func(feature) error) {
 	t.Helper()
-	live, err := config.Section[feature]("feature").Live(f.cfg)
+	live, err := config.NewSection[feature]("feature").Live(f.cfg)
 	if err != nil {
 		t.Fatalf("Live: %v", err)
 	}

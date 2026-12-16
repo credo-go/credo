@@ -32,7 +32,7 @@
 //	    Host string // auto-mapped to key "host"
 //	}
 //
-//	var AppSection = config.Section[AppConfig]("app")
+//	var AppSection = config.NewSection[AppConfig]("app")
 //
 //	c, err := config.Load()
 //	if err != nil {
@@ -55,7 +55,7 @@
 // it from any [RawConfig], and its method value is the constructor that binds
 // the section in the container:
 //
-//	var ServerSection = config.Section[ServerConfig]("server")
+//	var ServerSection = config.NewSection[ServerConfig]("server")
 //
 //	serverCfg, err := ServerSection.Decode(c)
 //	app.Provide(ServerSection.Decode)
@@ -72,7 +72,7 @@
 // whole; [Live.Load] reads it once per operation, and [Live.OnChange] keeps
 // derived state in step:
 //
-//	var Limits = config.Section[LimitsConfig]("limits")
+//	var Limits = config.NewSection[LimitsConfig]("limits")
 //
 //	app.Provide(Limits.Live) // *config.Live[LimitsConfig]
 //

@@ -2,7 +2,6 @@ package config
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -16,7 +15,7 @@ import (
 // that changes it replaces whole. A consumer that takes a *Live[T] says in its
 // signature that the value can change:
 //
-//	var Limits = config.Section[LimitsConfig]("limits")
+//	var Limits = config.NewSection[LimitsConfig]("limits")
 //
 //	app.Provide(Limits.Live)
 //
@@ -119,9 +118,7 @@ func Fixed[T any](v T) *Live[T] {
 // static (through [Section.Decode], credo.App.GetConfig or the framework's
 // own "server" section), naming both reads.
 func (s Section[T]) Live(src RawConfig) (*Live[T], error) {
-	if s == "" {
-		return nil, fmt.Errorf("config: Section.Live: %w", errEmptyKey)
-	}
+	s.mustDeclared("Live")
 	c, ok := src.(*Config)
 	if !ok || !c.initialized() {
 		return nil, fmt.Errorf(
@@ -131,21 +128,16 @@ func (s Section[T]) Live(src RawConfig) (*Live[T], error) {
 	st := &c.live
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if err := st.checkRead(string(s), true, s.describe("Live")); err != nil {
+	if err := st.checkRead(s.key, true, s.describe("Live")); err != nil {
 		return nil, err
 	}
 	v, err := s.decode(c)
 	if err != nil {
 		return nil, err
 	}
-	st.recordRead(string(s), true, s.describe("Live"))
-	index := st.add(string(s), v, func(fresh *Config) (any, error) { return s.decode(fresh) })
+	st.recordRead(s.key, true, s.describe("Live"))
+	index := st.add(s.key, v, func(fresh *Config) (any, error) { return s.decode(fresh) })
 	return &Live[T]{state: st, index: index}, nil
-}
-
-// describe names the read for diagnostics: config.Section[T]("key").method.
-func (s Section[T]) describe(method string) string {
-	return fmt.Sprintf("config.Section[%s](%q).%s", reflect.TypeFor[T]().String(), string(s), method)
 }
 
 // describeSource names a RawConfig's type, or nil.
@@ -271,6 +263,3 @@ func (st *liveState) liveCovers(key string) bool {
 func covers(prefix, key string) bool {
 	return key == prefix || strings.HasPrefix(key, prefix+keyDelim)
 }
-
-// errEmptyKey is wrapped by the descriptor methods for an empty key.
-var errEmptyKey = errors.New(`empty section key; declare the section with its dotted key, as config.Section[T]("app") does`)

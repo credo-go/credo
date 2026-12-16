@@ -13,7 +13,7 @@ The `config/` package provides struct-centric configuration loading with a singl
 The primary pattern is:
 
 1. **`credo.New()`** — auto-loads config via `config.Load()`, or use `credo.WithRawConfig(rc)` for explicit control
-2. **`var AppSection = config.Section[AppConfig]("app")`** — the section's key and type, named once
+2. **`var AppSection = config.NewSection[AppConfig]("app")`** — the section's key and type, named once
 3. **`app.Provide(AppSection.Decode)`** — the section bound in DI as a snapshot; `app.Provide(AppSection.Live)` binds a [live section](#live-sections)
 
 The key appears **once**, in the descriptor; business code receives the section's typed value through its constructor, and string keys in business code are an explicit anti-pattern. [Section Descriptors](#section-descriptors--sectiont) states the contract; examples: [Configuration Guide — Typed Config + DI](../guides/configuration.md#typed-config--di).
@@ -137,7 +137,7 @@ Behavior contract:
 ### Live Sections
 
 ```go
-var Limits = config.Section[LimitsConfig]("limits")
+var Limits = config.NewSection[LimitsConfig]("limits")
 
 app.Provide(Limits.Live) // decoded and validated when built — at the start at the latest — replaced whole by each reload that changes it
 
@@ -150,7 +150,7 @@ l := s.limits.Load() // once per operation: a value no reload changes
 
 | API | Contract |
 | --- | --- |
-| `Section[T].Live(src config.RawConfig) (*config.Live[T], error)` | Decodes and validates the section as `Decode` does — a missing section, an invalid one and an empty key fail alike — and registers the handle with the `*config.Config` it read. Over a configuration that cannot reload (`testutil`'s, a custom `RawConfig`, a `Config` not built by `Load` or `LoadBytes`) it fails, naming the configuration's type and `config.Load` |
+| `Section[T].Live(src config.RawConfig) (*config.Live[T], error)` | Decodes and validates the section as `Decode` does — a missing section and an invalid one fail alike, and the zero `Section` panics — and registers the handle with the `*config.Config` it read. Over a configuration that cannot reload (`testutil`'s, a custom `RawConfig`, a `Config` not built by `Load` or `LoadBytes`) it fails, naming the configuration's type and `config.Load` |
 | `(*config.Live[T]).Load() T` | The current value. A consumer calls it once per operation |
 | `(*config.Live[T]).OnChange(fn func(ctx context.Context, prev, next T) error)` | Registers a callback for state derived from the section — a limiter, a compiled pattern, a `slog.LevelVar` — run after a reload that changed the section has published its new value. A nil `fn` panics |
 | `config.Fixed(v T) *config.Live[T]` | A handle whose value is `v` and never changes, and which runs no callback; for a consumer's unit test |
@@ -259,7 +259,7 @@ logger.Info("configuration loaded", "sources", cfg.Sources())
 ### Section Descriptors — Section[T]
 
 ```go
-var AppSection = config.Section[AppConfig]("app")
+var AppSection = config.NewSection[AppConfig]("app")
 
 app.Provide(AppSection.Decode)       // a snapshot of the section, bound in DI
 cfg := app.MustGetConfig(AppSection) // the same descriptor in the composition root
@@ -269,18 +269,21 @@ Runnable, over `config.LoadBytes`, as `ExampleSection_Decode`.
 
 | API | Signature | On error |
 | --- | --- | --- |
-| `config.Section[T]` | `type Section[T any] string` | — (a section's key and type, named by conversion) |
+| `config.Section[T]` | `type Section[T any] struct` (unexported fields) | — (a section's key and type; the zero `Section` is not a section) |
+| `config.NewSection[T]` | `(key string) Section[T]` | panics for an empty key |
+| `Section[T].Key` | `() string` | — (the key; the empty string for the zero `Section`) |
 | `Section[T].Decode` | `(src config.RawConfig) (T, error)` | returns zero `T` + error |
 | `(*App).GetConfig` | `(section config.Section[T]) (T, error)` | returns zero `T` + error |
 | `(*App).MustGetConfig` | `(section config.Section[T]) T` | panics, naming the key |
 | `Section[T].Exists` | `(src config.RawConfig) bool` | — (whether the section's key is present in `src`) |
 | `(*App).ConfigExists` | `(section config.Section[T]) bool` | — (`section.Exists` over the App's configuration; a presence check during registration, before `Resolve` is available) |
 
-- **`Decode`** decodes the section through `src.Unmarshal`, so the [decode rules](#decoding) and the [`Validate()` hook](#validatable-integration) apply; `T` may be a struct, map, slice or primitive, and an empty key is an error. A failure is wrapped as `config: section "<key>": …`. It lives in `config` and needs no root import, since `credo.RawConfig` is an alias of `config.RawConfig`.
-- **`Exists`** asks `src.Exists` for the section's key and decodes nothing: a section that is present and invalid reports true and fails where it is decoded. It records no read, so a section may be probed and then read as static or as live, and an empty key reports false. `App.ConfigExists` is the same probe over the App's configuration, for the composition root and for a module that registers something only when its optional section is there; like `GetConfig` it takes the descriptor, never finalizes the container, and compiles with a literal key when `T` is given: `app.ConfigExists[CacheConfig]("cache")`.
+- **Declaration.** A section is declared once, as a package-level `var`, with `config.NewSection[T](key)`. An empty key panics at the declaration, a registration misuse. The zero `Section`, declared without `NewSection`, is not a section: `Decode`, `Live` and `Exists` panic with it (`config: Section.Decode: the section is a zero config.Section[main.AppConfig]; declare it with config.NewSection`), as every method that takes a zero `credo.Key[T]` does, and `Key()` returns the empty string. Bound with `app.Provide(s.Decode)`, the panic is the binding's `*credo.PanicError`, returned by `Resolve` or by the start.
+- **`Decode`** decodes the section through `src.Unmarshal`, so the [decode rules](#decoding) and the [`Validate()` hook](#validatable-integration) apply; `T` may be a struct, map, slice or primitive. A failure is wrapped as `config: section "<key>": …`. It lives in `config` and needs no root import, since `credo.RawConfig` is an alias of `config.RawConfig`.
+- **`Exists`** asks `src.Exists` for the section's key and decodes nothing: a section that is present and invalid reports true and fails where it is decoded. It records no read, so a section may be probed and then read as static or as live. `App.ConfigExists` is the same probe over the App's configuration, for the composition root and for a module that registers something only when its optional section is there; like `GetConfig` it takes the descriptor and never finalizes the container.
 - **Binding.** `Decode`'s method value is an ordinary constructor over the framework's `RawConfig` binding: `app.Provide(AppSection.Decode)` binds the section's `T`. A missing section or a failed validation is a constructor error at `Resolve` or at start that names the key, not a registration panic, and a second binding of one type panics with the container's message and its remedy ([container spec](container.md)). The bound value is a snapshot: a reload does not change it, and a section that must follow a reload is declared [live](#live-sections).
 - **Several sections of one type.** A section that only one constructor reads is decoded in that constructor and not bound: two databases whose sections both decode into `sqldb.Config` each call their own section's `Decode` where they are opened, and the databases are what the container binds. A section that business code receives is bound once, or under a type of its own.
-- **One reader per holder.** A `*config.Config` is read with `section.Decode(cfg)`; it has no getter of its own. `App.GetConfig` and `App.MustGetConfig` are for the composition root, which holds the App rather than its configuration: `app.GetConfig(AppSection)` infers `T`, and `app.GetConfig[AppConfig]("app")` compiles too, since the untyped constant converts to the descriptor. They decode through the registered `RawConfig`, so they behave alike for the auto-loaded `*config.Config` and a `WithRawConfig` implementation. `*credo.Context` has no `App()` accessor, so handlers and services cannot reach them through the request ([ADR-005](../adr/005-configuration-architecture.md#a-section-is-named-once-configsectiont)). `MustGetConfig` panics with the error `GetConfig` would return.
+- **One reader per holder.** A `*config.Config` is read with `section.Decode(cfg)`; it has no getter of its own. `App.GetConfig` and `App.MustGetConfig` are for the composition root, which holds the App rather than its configuration: `app.GetConfig(AppSection)` infers `T`, and a section named at the call is `app.GetConfig(config.NewSection[AppConfig]("app"))`. They decode through the registered `RawConfig`, so they behave alike for the auto-loaded `*config.Config` and a `WithRawConfig` implementation. `*credo.Context` has no `App()` accessor, so handlers and services cannot reach them through the request ([ADR-005](../adr/005-configuration-architecture.md#a-section-is-named-once-configsectiont)). `MustGetConfig` panics with the error `GetConfig` would return.
 - **`testutil`'s empty configuration** honours the missing-key contract: its `Unmarshal` returns the not-found error a real `*config.Config` returns, and `Exists` stays false.
 
 ## Key Model & Env Normalization
@@ -424,7 +427,7 @@ A config file, and a `LoadBytes` document, holds one value: JSON rejects trailin
 - **Conflicting Options**: `WithoutDotenv` + `WithDotenvPath`, rejected before any I/O.
 - **Explicit .env Error**: an explicit `.env` path (`WithDotenvPath` or `CREDO_ENV_FILE`) is missing (a Warn instead under `WithDotenvOptional()`) or unreadable, or a `.env` file fails to parse.
 - **Key Not Found**: `Unmarshal`, or a section's `Decode`, on a key that does not exist (`config: key "…" not found`; through `Decode`, `config: section "…": config: key "…" not found`).
-- **Empty Section Key**: `Section[T].Decode` or `Live` with an empty key (`config: Section.Decode: empty section key; …`, `config: Section.Live: …`).
+- **Undeclared Section** (a panic, not an error): `config.NewSection[T]("")` (`config: NewSection[main.AppConfig]: empty section key; …`), and `Decode`, `Live` or `Exists` on the zero `Section` (`config: Section.Decode: the section is a zero config.Section[main.AppConfig]; declare it with config.NewSection`).
 - **Empty Configuration**: a full-tree `Unmarshal("", &dst)` of an empty configuration (`config: configuration is empty`).
 - **Strict Decoding Refusal**: an unknown key (`config: unknown key "app.porrt": no field of the target decodes it; fix the configuration, or opt in to weak coercion with config.WithWeakDecoding()`) or a conversion across kinds (`config: key "app.port": …; strict decoding converts no value across kinds: …`) names the key path, the conversion refused, and `config.WithWeakDecoding()`.
 - **Type Conversion**: a string that does not parse as its target type (`config: key "server.port": …`), in either mode.

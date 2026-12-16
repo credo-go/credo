@@ -12,7 +12,7 @@ import (
 	"github.com/credo-go/credo/config"
 )
 
-var validatedLiveSection = config.Section[validatedLimits]("limits")
+var validatedLiveSection = config.NewSection[validatedLimits]("limits")
 
 // countedLive is validatedLiveSection.Live, counting its calls.
 func countedLive(calls *atomic.Int32) func(credo.RawConfig) (*config.Live[validatedLimits], error) {

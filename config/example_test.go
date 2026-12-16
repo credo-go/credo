@@ -25,7 +25,7 @@ type AppConfig struct {
 	Region string `credo:"aws_region"`
 }
 
-var AppSection = config.Section[AppConfig]("app")
+var AppSection = config.NewSection[AppConfig]("app")
 
 // A section's key and type are named once, by the descriptor; Decode reads
 // it from any RawConfig.
@@ -44,7 +44,7 @@ app:
 	app, err := AppSection.Decode(cfg)
 	fmt.Printf("%+v %v\n", app, err)
 
-	_, err = config.Section[AppConfig]("missing").Decode(cfg)
+	_, err = config.NewSection[AppConfig]("missing").Decode(cfg)
 	fmt.Println(err)
 	// Output:
 	// {Name:checkout Port:8080 APIKey:k-1 Region:eu-west-1} <nil>
@@ -59,7 +59,7 @@ func ExampleSection_Exists() {
 	}
 
 	type CacheConfig struct{ TTL string }
-	var CacheSection = config.Section[CacheConfig]("cache")
+	var CacheSection = config.NewSection[CacheConfig]("cache")
 
 	fmt.Println(AppSection.Exists(cfg))
 	fmt.Println(CacheSection.Exists(cfg))
@@ -159,7 +159,7 @@ func ExampleSection_Live() {
 	if err != nil {
 		panic(err)
 	}
-	var Limits = config.Section[LimitsConfig]("limits")
+	var Limits = config.NewSection[LimitsConfig]("limits")
 	limits, err := Limits.Live(cfg)
 	if err != nil {
 		panic(err)

@@ -99,7 +99,7 @@ type InvoicesConfig struct {
 	LookupTimeout time.Duration
 }
 
-var InvoicesSection = config.Section[InvoicesConfig]("invoices")
+var InvoicesSection = config.NewSection[InvoicesConfig]("invoices")
 
 // InvoiceService holds the invoice rules.
 type InvoiceService struct {

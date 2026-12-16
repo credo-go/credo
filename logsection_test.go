@@ -203,7 +203,7 @@ func TestLogSection_WithLoggerWins(t *testing.T) {
 		Level string
 		File  string
 	}
-	got, err := app.GetConfig(config.Section[ownLog]("log"))
+	got, err := app.GetConfig(config.NewSection[ownLog]("log"))
 	if err != nil || got.File != "/var/log/app.log" {
 		t.Fatalf("GetConfig of the application's own log section = %+v, %v", got, err)
 	}
@@ -296,11 +296,11 @@ func TestLogSection_IsLive(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	type view struct{ Level string }
-	_, err = app.GetConfig(config.Section[view]("log"))
+	_, err = app.GetConfig(config.NewSection[view]("log"))
 	if err == nil {
 		t.Fatal("a static read of the live log section was accepted")
 	}
-	for _, part := range []string{`section "log" is read both as static`, "and as live", `config.Section[credo.logConfig]("log").Live`} {
+	for _, part := range []string{`section "log" is read both as static`, "and as live", `config.NewSection[credo.logConfig]("log").Live`} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("error does not say %q:\n%s", part, err)
 		}

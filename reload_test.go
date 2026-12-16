@@ -88,7 +88,7 @@ func (f *reloadFixture) rewrite(t *testing.T, content string) {
 // again. The fixture's file must hold only "a: <int>".
 func (f *reloadFixture) onChange(t *testing.T, fn func(ctx context.Context) error) {
 	t.Helper()
-	live, err := config.Section[int]("a").Live(f.cfg)
+	live, err := config.NewSection[int]("a").Live(f.cfg)
 	if err != nil {
 		t.Fatalf("Live: %v", err)
 	}
@@ -115,7 +115,7 @@ func (v validatedLimits) Validate() error {
 	return nil
 }
 
-var limitsLiveSection = config.Section[limits]("limits")
+var limitsLiveSection = config.NewSection[limits]("limits")
 
 // limitedService consumes a live section, as a business service would.
 type limitedService struct{ limits *config.Live[limits] }
@@ -172,7 +172,7 @@ func TestReload_ResultReportsRestartKeys(t *testing.T) {
 	const start = "limits:\n  rps: 10\napp:\n  name: a\nserver:\n  tls:\n    cert_file: \"\"\n    key_file: \"\"\n"
 	f := newReloadFixture(t, start)
 	f.app.Provide(limitsLiveSection.Live)
-	f.app.Provide(config.Section[struct{ Name string }]("app").Decode)
+	f.app.Provide(config.NewSection[struct{ Name string }]("app").Decode)
 	f.app.Provide(newLimitedService)
 	f.app.Provide(func(app struct{ Name string }) *appNameHolder { return &appNameHolder{name: app.Name} })
 	_ = f.app.MustResolve[*limitedService]()
@@ -219,7 +219,7 @@ type appNameHolder struct{ name string }
 // section, with its error, and logs the abort.
 func TestReload_InvalidLiveSectionAborts(t *testing.T) {
 	f := newReloadFixture(t, "limits:\n  rps: 10\n")
-	live, err := config.Section[validatedLimits]("limits").Live(f.cfg)
+	live, err := config.NewSection[validatedLimits]("limits").Live(f.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestReload_InvalidLiveSectionAborts(t *testing.T) {
 func TestReload_CallbackErrorsAreJoined(t *testing.T) {
 	f := newReloadFixture(t, "a: 1\n")
 	f.onChange(t, func(context.Context) error { return errors.New("derived state refused") })
-	live, err := config.Section[int]("a").Live(f.cfg)
+	live, err := config.NewSection[int]("a").Live(f.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,11 +313,11 @@ func TestReload_ConfigurationThatCannotReload(t *testing.T) {
 func TestReload_LiveServerSectionFails(t *testing.T) {
 	f := newReloadFixture(t, "server:\n  read_timeout: 1s\n  tls:\n    cert_file: \"\"\n")
 	for _, key := range []string{"server", "server.tls"} {
-		_, err := config.Section[map[string]any](key).Live(f.cfg)
+		_, err := config.NewSection[map[string]any](key).Live(f.cfg)
 		if err == nil {
 			t.Fatalf("Live(%q): expected an error", key)
 		}
-		for _, part := range []string{`config.Section[credo.serverConfig]("server").Decode`, "Live", "static or live"} {
+		for _, part := range []string{`config.NewSection[credo.serverConfig]("server").Decode`, "Live", "static or live"} {
 			if !strings.Contains(err.Error(), part) {
 				t.Errorf("Live(%q) error %q does not contain %q", key, err, part)
 			}
