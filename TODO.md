@@ -558,6 +558,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [x] `LogBuffer` — injectable slog capture: `Handler()`, `Entries()`, `Reset()`, `AssertHas(tb, LogEntry)` (string levels, subset attribute matching, JSON-normalized numbers)
 - [x] Tests + testable examples (`app_test.go`, `internal_test.go`, `example_test.go`; 95.5% coverage)
 - [ ] `NewTraceExporter` — trace span capture and assertion (depends on Phase 3.5)
+- [ ] A request client for handler tests — a thin wrapper over `testutil.NewApp` and `app.ServeHTTP` that sends a JSON request and asserts the status, the error envelope's code and a violation's field and code, with a way to send a request as a given user (the value `c.SetUser` would set); the pipeline it runs stays the real one
 - [x] **A test database**: `sqldbtest.Begin(t, db)` — one connection inside a transaction rolled back at the test's end; the application's transactions become savepoints, so requests served in the test's process see the test's rows and nothing outlives the test
 
 ---
@@ -715,6 +716,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 > **Design input recorded 2026-12-03**, an input to the CLI's design and not a decision: a listing command takes `--json`, writes its data to stdout and its messages to stderr, and writes `[]` for an empty listing.
 
 - [ ] `credo new <project>` — scaffold Clean Architecture project (priority)
+- [ ] `credo new` writes an `AGENTS.md` into the generated project, from the template in [`docs/guides/coding-agents.md`](docs/guides/coding-agents.md)
 - [ ] `credo make:controller <name>` (secondary; generates a `credo.Module` whose `Handlers` registers the controller's routes on a group)
 - [ ] `credo make:usecase <name>` (secondary)
 - [ ] `credo make:repository <name>` (secondary)
@@ -804,7 +806,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [x] Interface alias `Alias[I,T]()` for DI — implemented
 - [x] `Has[T]()` probe API — registration check without singleton construction (2026-09-05, DI minor)
 - [ ] `cache/` contracts (in-memory + Redis) — consider together with Redis store contracts (Phase 3.3c); demand-driven, no commitment yet
-- [ ] Fluent validation builder — the language prerequisite is met (generic methods, [golang/go#77273](https://github.com/golang/go/issues/77273), landed with the repo's Go 1.27 floor, 2026-06); still deferred by choice; the programmatic `Rule[T]` API remains the substrate
+- [ ] Fluent validation builder — the language prerequisite is met (generic methods, [golang/go#77273](https://github.com/golang/go/issues/77273), landed with the repo's Go 1.27 floor, 2026-06); still deferred by choice; the programmatic `Rule[T]` API remains the substrate. The repeated type argument of the commonest rules (`Required[string]()`, `NotNil[T]()`) belongs to the same question: a rule constructor that takes no value gives the compiler nothing to infer `T` from, so dropping it means a builder that knows the field's type, or a rule that is not generic and checks its type at run time
 - [x] A `WithDebug` warning naming a binding whose `Close` the App leaves open — its type shows a `Close` shape, it claims nothing and no registration owns its resource — logged when shutdown begins (2026-11-11) — [Container Spec](docs/specs/container.md)
 - [ ] A per-module tracer or meter override, should the observability release add such fields to `credo.Infra` — [ADR-004](docs/adr/004-dependency-injection-and-infra.md)
 - [ ] `connection_id` in an access record written to a dedicated access logger: `AccessLogConfig.Attrs` can add it, and what is missing is a way for a connection's identifier to reach the `Exchange`; `request_id` links the access record and the WebSocket connection logs meanwhile — [ADR-019](docs/adr/019-websocket-integration-and-drain.md)
