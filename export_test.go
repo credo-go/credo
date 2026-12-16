@@ -30,12 +30,8 @@ func SetLogSectionOutput(w io.Writer) (restore func()) {
 }
 
 // AppLogInner returns the handler the App's logger writes through before a
-// UseLogHandler wrap: the given logger's, the "log" section's or the
-// framework default's.
+// UseLogHandler wrap: the given logger's or the "log" section's.
 func AppLogInner(app *App) slog.Handler { return app.logOut.base.Load().inner }
-
-// DefaultLogHandler returns the framework default logger's handler.
-func DefaultLogHandler() slog.Handler { return defaultLogger.Handler() }
 
 // View returns the route's read view, the [RouteInfo] that [App.GetRoute]
 // returns for a named route, so a test can generate URLs from a route it did

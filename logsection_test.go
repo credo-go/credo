@@ -117,18 +117,19 @@ func TestLogSection_LevelAndFormat(t *testing.T) {
 	}
 }
 
-// TestLogSection_Absent: without the section the logger is the framework
-// default, a text handler, and nothing is built from the configuration.
+// TestLogSection_Absent: the section is optional, and absent it is its
+// default: the logger is the section's, a text handler on the section's
+// output at Info, as the framework default logger writes.
 func TestLogSection_Absent(t *testing.T) {
 	app, out, _, err := logSectionApp(t, "app:\n  name: demo\n")
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if credo.AppLogInner(app) != credo.DefaultLogHandler() {
-		t.Fatalf("logger writes through %T, want the framework default handler", credo.AppLogInner(app))
+	if got := logAllLevels(app.Logger(), out); !slices.Equal(got, []string{"INFO", "WARN", "ERROR"}) {
+		t.Errorf("levels written = %v, want the default, info", got)
 	}
-	if out.String() != "" {
-		t.Fatalf("the section logger wrote without a section: %s", out.String())
+	if isJSONLines(out.String()) {
+		t.Errorf("output is JSON, want the default, text:\n%s", out.String())
 	}
 }
 
@@ -323,6 +324,13 @@ func (r logOnlyRC) Unmarshal(key string, dst any) error {
 	return nil
 }
 
+// noLogRC is a RawConfig that is not a *config.Config and holds no key.
+type noLogRC struct{}
+
+func (noLogRC) Exists(string) bool { return false }
+
+func (noLogRC) Unmarshal(key string, _ any) error { return fmt.Errorf("key %q not found", key) }
+
 // TestLogSection_RawConfigThatCannotReload: the section follows the server
 // section's path. A RawConfig of another type gets it decoded once, and its
 // values are checked by New, since such a RawConfig need not run Validate.
@@ -339,6 +347,16 @@ func TestLogSection_RawConfigThatCannotReload(t *testing.T) {
 	}
 	if !isJSONLines(out.String()) {
 		t.Errorf("output is not JSON:\n%s", out.String())
+	}
+
+	absentOut := &syncBuffer{}
+	t.Cleanup(credo.SetLogSectionOutput(absentOut))
+	app, err = credo.New(credo.WithRawConfig(noLogRC{}))
+	if err != nil {
+		t.Fatalf("New without the section: %v", err)
+	}
+	if got := logAllLevels(app.Logger(), absentOut); !slices.Equal(got, []string{"INFO", "WARN", "ERROR"}) {
+		t.Errorf("levels written without the section = %v, want the default, info", got)
 	}
 
 	_, err = credo.New(credo.WithRawConfig(logOnlyRC{level: "loud"}))

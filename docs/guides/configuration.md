@@ -655,7 +655,7 @@ log:
 The values are matched without regard to case, so `CREDO_LOG__LEVEL=DEBUG` overrides the file. Three things to know:
 
 - **The name is the framework's.** An application section called `log` with other keys fails `credo.New()` with the unknown key. Rename it, or build the logger yourself and pass it with `credo.WithLogger`: the section is then not read at all.
-- **Write the section from the start if you mean to reload it.** A `log` section that first appears in a reload is reported in `restart_required` and changes nothing, and removing the section from a running service aborts the reload. To go back to the defaults, leave the key with no value under it (`log:`).
+- **The section may come and go.** Without it the logger is a text handler at `info`. A `log` section that first appears in a reload reconfigures the logger, and removing it, or leaving `log:` with nothing under it, returns the logger to the defaults.
 - **Anything else takes `WithLogger`.** Another writer, a source location, attribute rewriting or a handler of your own is a logger you build; the level and format keys do not apply to it.
 - **A wrap keeps the section.** `app.UseLogHandler(wrap)` wraps the handler the App's logger writes through, the section's included, for every logger derived from it; the observability module installs it to add a record's trace. A reload still applies the level and the format beneath the wrap.
 

@@ -15,8 +15,15 @@ import (
 
 // logSection is the framework's "log" section: the level and the format of
 // the default logger. It is read as live, so a reload applies both keys, and
-// only when no logger is given with [WithLogger].
-var logSection = config.NewSection[logConfig]("log")
+// only when no logger is given with [WithLogger]. It is optional and has a
+// default, so an absent section, an empty one and one that spells the
+// defaults out are one value: a text handler at Info.
+var logSection = config.NewSection[logConfig]("log").WithDefault(defaultLogConfig).Optional()
+
+// defaultLogConfig is the "log" section's default.
+func defaultLogConfig() logConfig {
+	return logConfig{Level: "info", Format: "text"}
+}
 
 // logConfig is the "log" section. Both keys are optional and matched without
 // regard to case, so an environment override such as CREDO_LOG__LEVEL=DEBUG
@@ -80,23 +87,19 @@ var logSectionOutput io.Writer = os.Stderr
 
 // resolveLogger returns the output the App's logger writes through: the
 // handler of the logger given with [WithLogger], else one built from the
-// "log" section when the configuration has it, else the framework default's.
-// With WithLogger the section is not read at all, as the TLS files are not
-// read with WithTLSConfig. The App's logger is slog.New(&appHandler{out}),
-// so [App.UseLogHandler] can wrap the output for every logger derived from
-// it.
+// "log" section. With WithLogger the section is not read at all, as the TLS
+// files are not read with WithTLSConfig. The App's logger is
+// slog.New(&appHandler{out}), so [App.UseLogHandler] can wrap the output for
+// every logger derived from it.
 //
-// The section follows the "server" section's path: read through its
-// descriptor when the configuration has the key, absent meaning the
-// defaults. A *config.Config holds it as a live section, so a reload applies
-// a new level and a new format; any other RawConfig cannot reload, and the
-// section is decoded once.
+// The section is optional, so an absent one is its default, a text handler
+// at Info, as the framework default logger writes. A *config.Config holds it
+// as a live section, absent or not, so a reload applies a new level and a
+// new format, and one that adds or removes the section too; any other
+// RawConfig cannot reload, and the section is decoded once.
 func resolveLogger(o *appOptions) (*logOutput, error) {
 	if o.logger != nil {
 		return newHandlerOutput(o.logger.Handler()), nil
-	}
-	if !logSection.Exists(o.rawConfig) {
-		return newHandlerOutput(defaultLogger.Handler()), nil
 	}
 	if _, reloads := o.rawConfig.(*config.Config); !reloads {
 		cfg, err := logSection.Decode(o.rawConfig)
@@ -122,8 +125,8 @@ func resolveLogger(o *appOptions) (*logOutput, error) {
 }
 
 // UseLogHandler wraps the handler the App's logger writes through: the
-// handler of the logger given with [WithLogger], else the "log" section's,
-// else the framework default's. The wrap applies to every logger derived
+// handler of the logger given with [WithLogger], else the "log" section's
+// (its defaults when the section is absent). The wrap applies to every logger derived
 // from the App's logger, those derived before the call included — the
 // components' scoped loggers, [Context.Logger] and the framework's own
 // records — and a reload of the "log" section re-applies it to the handler
@@ -181,7 +184,7 @@ func newLogOutput(w io.Writer, cfg logConfig) *logOutput {
 }
 
 // newHandlerOutput builds the output that writes through h, the handler of
-// the logger given with WithLogger or of the framework default.
+// the logger given with WithLogger.
 func newHandlerOutput(h slog.Handler) *logOutput {
 	o := &logOutput{}
 	o.base.Store(&logBase{inner: h, handler: h})
