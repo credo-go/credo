@@ -70,7 +70,9 @@ func (c *Context) Set[T any](key Key[T], val T)    // a value of another type do
 func (c *Context) Get[T any](key Key[T]) (T, bool) // the zero value and false when no layer set it
 
 // Key methods
-func (k Key[T]) String() string // the name given to NewKey
+func (k Key[T]) String() string                                 // the name given to NewKey
+func (k Key[T]) From(ctx context.Context) (T, bool)             // the zero value and false for a nil ctx, an absent key or a nil interface value
+func (k Key[T]) With(ctx context.Context, v T) context.Context // a copy of ctx that carries v; panics for a nil ctx
 
 // Scopes — ctx, derived from c.Context(), is the head of the inner chain until next returns or panics
 func (c *Context) Within(ctx context.Context, next Handler) error
@@ -253,7 +255,23 @@ Runnable as `ExampleContext_Set`.
 
 One key type, `Key[T]`, serves request values and [route meta](router.md#route-meta-system-goyave-inspired). The name passed to `NewKey` is for diagnostics; identity is the key value, so the keys of two packages never collide. Two `NewKey` calls with one name are two keys, while two `MessageKey` values with one text are one catalog key; both godocs say so. A zero `Key[T]`, declared without `NewKey`, panics in every method that takes a key, naming the method, since all zero keys of one type would be one context key.
 
-`Set`, `Get`, `SetMeta` and `RemoveMeta` take a key, as generic methods whose type parameter is inferred from it; `GetMeta` returns `(T, bool)`, as `Get` and `GetUser` do. Credo reads and writes values only through these methods. Code that holds only a `context.Context` reads a value with the standard `Value` and its key, which is the context key; Credo adds no reader of its own. The framework's own keys are typed too: `middleware.MetaContentType`, `MetaRequireHeaders`, `MetaRequireQuery`, `MetaAPIVersion` and `MetaScope` are `Key[[]string]`, `middleware.MetaMaxBody` is a `Key[int64]`, and `credo.MetaAccessLog` and `credo.MetaRawResponse` are `Key[bool]`. The request ID's typed key stays unexported: `c.RequestID()` reads it.
+`Set`, `Get`, `SetMeta` and `RemoveMeta` take a key, as generic methods whose type parameter is inferred from it; `GetMeta` returns `(T, bool)`, as `Get` and `GetUser` do.
+
+The key is the context key, and it reads and attaches a value where no `*Context` is at hand. Code that holds only a `context.Context` — a service, a repository, a stdlib handler — reads a value with `k.From(ctx)`, which returns the zero value and false for a nil context, an absent key or a nil interface value, as `Get` does. A worker's run, a stdlib middleware or a test attaches one with `k.With(ctx, v)`, which returns a copy of `ctx` that carries the value and panics for a nil context, as `context.WithValue` does; a value a test attaches to the request's context before `ServeHTTP` is read by `c.Get` in the handler. In a handler, `Set` and `Get` stay the form: `Set` keeps the value for the rest of the request, across scopes, while a value attached with `With` to the context given to `Within` ends with the scope. `From` and `With` panic for a zero `Key`, as the other methods do.
+
+```go
+func (s *Orders) Create(ctx context.Context, in NewOrder) error {
+    t, ok := Tenant.From(ctx) // t is a *TenantInfo
+    if !ok {
+        return ErrNoTenant
+    }
+    // ...
+}
+```
+
+Runnable as `ExampleKey_From` and `ExampleKey_With`.
+
+The framework's own keys are typed too: `middleware.MetaContentType`, `MetaRequireHeaders`, `MetaRequireQuery`, `MetaAPIVersion` and `MetaScope` are `Key[[]string]`, `middleware.MetaMaxBody` is a `Key[int64]`, and `credo.MetaAccessLog` and `credo.MetaRawResponse` are `Key[bool]`. The request ID's typed key stays unexported: `c.RequestID()` reads it.
 
 ### The head
 

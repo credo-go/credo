@@ -128,9 +128,9 @@ func (ex *Exchange) PanicRecovered() bool { return ex.c.exec.recovered }
 func (ex *Exchange) RequestID() string { return ex.c.RequestID() }
 
 // Context returns the request's context as it stands when the response is
-// final: the values set through [Context.Set] and the user, read with Value
-// and their keys, and whatever a layer enclosing the observers put there,
-// such as a span. Its nodes are never modified, so it may be kept beyond
+// final: the values set through [Context.Set], which [Key.From] reads, the
+// user, and whatever a layer enclosing the observers put there, such as a
+// span. Its nodes are never modified, so it may be kept beyond
 // Observe; it is cancelled when the request ends.
 func (ex *Exchange) Context() context.Context { return ex.c.Context() }
 

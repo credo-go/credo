@@ -131,7 +131,7 @@ type StdMiddleware = func(http.Handler) http.Handler
 //	app.PreRouting(credo.WrapStdMiddleware(tracingMiddleware))
 //
 // The middleware receives the standard request through [Request.Std], so it
-// reads the values set before it with ctx.Value(key). The context of the
+// reads the values set before it with [Key.From]. The context of the
 // request it passes on becomes the request's context for the handlers after
 // it — a deadline or a span it adds is visible through [Context.Context] —
 // until it returns; the values those handlers set with [Context.Set] are then

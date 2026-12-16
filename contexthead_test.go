@@ -401,6 +401,8 @@ func TestContextHead_ZeroKeyPanics(t *testing.T) {
 		"StaticRoute.SetMeta":    func() { static.SetMeta(zero, "v") },
 		"StaticRoute.RemoveMeta": func() { static.RemoveMeta(zero) },
 		"RouteInfo.GetMeta":      func() { credo.RouteInfo{}.GetMeta(zero) },
+		"Key.From":               func() { zero.From(c.Context()) },
+		"Key.With":               func() { zero.With(c.Context(), "v") },
 	}
 	for method, call := range cases {
 		t.Run(method, func(t *testing.T) {

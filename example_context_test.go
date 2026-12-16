@@ -33,7 +33,8 @@ type TenantInfo struct{ Name string }
 var Tenant = credo.NewKey[*TenantInfo]("tenant")
 
 // A typed key carries a request value: Set takes only a value of the key's
-// type, Get returns it typed, and stdlib code reads it with Value and the key.
+// type, Get returns it typed, and code that holds only a context.Context reads
+// it with the key's From.
 func ExampleContext_Set() {
 	app := newExampleApp()
 	app.PreRouting(func(next credo.Handler) credo.Handler {
@@ -44,13 +45,66 @@ func ExampleContext_Set() {
 	})
 	app.GET("/whoami", func(c *credo.Context) error {
 		t, ok := c.Get(Tenant) // t is a *TenantInfo
-		std := c.Request().Std().Context().Value(Tenant).(*TenantInfo)
+		std, _ := Tenant.From(c.Request().Std().Context())
 		return c.Response().Text(http.StatusOK, fmt.Sprint(t.Name, " ", ok, " ", std.Name))
 	})
 
 	exServe(app, http.MethodGet, "/whoami")
 	// Output:
 	// GET /whoami → 200 acme true acme
+}
+
+// tenantName is a service function: it holds a context.Context, not the
+// request's Context, and reads the tenant with the key's From.
+func tenantName(ctx context.Context) string {
+	t, ok := Tenant.From(ctx)
+	if !ok {
+		return "no tenant"
+	}
+	return t.Name
+}
+
+// From reads a request value from any context: the request's, handed to a
+// service, and one that carries no value, where it reports false.
+func ExampleKey_From() {
+	app := newExampleApp()
+	app.PreRouting(func(next credo.Handler) credo.Handler {
+		return func(c *credo.Context) error {
+			c.Set(Tenant, &TenantInfo{Name: "acme"})
+			return next(c)
+		}
+	})
+	app.GET("/whoami", func(c *credo.Context) error {
+		return c.Response().Text(http.StatusOK, tenantName(c.Context()))
+	})
+
+	exServe(app, http.MethodGet, "/whoami")
+	fmt.Println(tenantName(context.Background()))
+	// Output:
+	// GET /whoami → 200 acme
+	// no tenant
+}
+
+// With attaches a value where no request's Context exists: a worker's
+// context, or the request a test builds, whose value the handler reads with
+// Get.
+func ExampleKey_With() {
+	ctx := Tenant.With(context.Background(), &TenantInfo{Name: "acme"})
+	fmt.Println(tenantName(ctx))
+
+	app := newExampleApp()
+	app.GET("/whoami", func(c *credo.Context) error {
+		t, _ := c.Get(Tenant)
+		return c.Response().Text(http.StatusOK, t.Name)
+	})
+	req := httptest.NewRequest(http.MethodGet, "/whoami", nil)
+	req = req.WithContext(Tenant.With(req.Context(), &TenantInfo{Name: "globex"}))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	fmt.Println(rec.Code, rec.Body.String())
+	// Output:
+	// acme
+	// 200 globex
 }
 
 // Deadline opens a scope: its deadline is the head of the inner chain and

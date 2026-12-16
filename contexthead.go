@@ -7,10 +7,10 @@ import (
 )
 
 // The Context owns the request's current context.Context, its head. A value
-// set with [Context.Set] is a context.WithValue node over the head, so stdlib
-// code reads it with the standard Value; a layer that derives a context
-// (a deadline, a span) makes it the head of the inner chain through
-// [Context.Within], and the head reverts when that layer returns.
+// set with [Context.Set] is a context.WithValue node over the head, so code
+// that holds only a context.Context reads it with [Key.From]; a layer that
+// derives a context (a deadline, a span) makes it the head of the inner chain
+// through [Context.Within], and the head reverts when that layer returns.
 //
 // Bookkeeping:
 //
@@ -73,8 +73,9 @@ func (c *Context) initHead(r *http.Request) {
 
 // Set stores val under key for the rest of the request. The value is a node
 // over the request's context, so [Context.Context], [Request.Context] and
-// every context derived from them after the call carry it, and stdlib code
-// reads it with ctx.Value(key). Setting a key again replaces its value.
+// every context derived from them after the call carry it, and code that
+// holds only a context.Context reads it with [Key.From]. Setting a key again
+// replaces its value.
 //
 // A value set inside a scope — [Context.Within], a stdlib middleware wrapped
 // with [WrapStdMiddleware] — outlives the scope: when the scope ends, the

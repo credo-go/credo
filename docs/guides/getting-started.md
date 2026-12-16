@@ -279,6 +279,26 @@ func createUser(c *credo.Context) error {
 }
 ```
 
+### Request Values
+
+A value a middleware finds — a tenant, an API client — travels with the request under a typed key. Declare the key once; a value of another type does not compile, and every read is typed:
+
+```go
+var Tenant = credo.NewKey[*TenantInfo]("tenant")
+
+// In a middleware or a handler:
+c.Set(Tenant, t)
+t, ok := c.Get(Tenant)
+
+// In a service, which holds only the request's context.Context:
+func (s *Orders) Create(ctx context.Context, in NewOrder) error {
+    t, ok := Tenant.From(ctx)
+    // ...
+}
+```
+
+The handler passes `c.Context()` down, and the service reads the value with the key's `From`, without a parameter for it. Outside a request — a worker's run, a test — `Tenant.With(ctx, t)` returns a context that carries the value. See the [Context Spec](../specs/context.md#typed-keys).
+
 ### Writing Output
 
 ```go
