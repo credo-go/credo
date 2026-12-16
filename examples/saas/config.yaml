@@ -57,7 +57,7 @@ server:
 # store/sqldb, each entry is a config.Section[sqldb.Config] descriptor and the
 # opened *sqldb.DB is bound with app.ProvideValue, a component the start phase
 # pings and /ready reports.
-# Usage:  var DatabaseSection = config.Section[DatabaseConfig]("databases.default")
+# Usage:  var DatabaseSection = config.NewSection[DatabaseConfig]("databases.default")
 #         dbCfg, err := app.GetConfig(DatabaseSection)
 # ---------------------------------------------------------------------------
 databases:
@@ -98,7 +98,7 @@ log:
 # Application [user-read]
 # User-defined application settings, bound in DI as AppConfig. A static
 # section: a reload that changes it reports a restart.
-# Usage:  var AppSection = config.Section[AppConfig]("app")
+# Usage:  var AppSection = config.NewSection[AppConfig]("app")
 #         app.Provide(AppSection.Decode)
 # ---------------------------------------------------------------------------
 app:
