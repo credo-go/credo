@@ -107,6 +107,32 @@ func ExampleKey_With() {
 	// 200 globex
 }
 
+// auditLine is a service function: it tags its work with the request's ID,
+// read from the context it is handed.
+func auditLine(ctx context.Context, action string) string {
+	return action + " request_id=" + credo.RequestID(ctx)
+}
+
+// RequestID reads the ID UseRequestID issued from the request's context,
+// where the code holds no Context; a context no request made carries none.
+func ExampleRequestID() {
+	app := newExampleApp()
+	app.UseRequestID()
+	app.GET("/orders", func(c *credo.Context) error {
+		return c.Response().Text(http.StatusOK, auditLine(c.Context(), "list"))
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	req.Header.Set("X-Request-Id", "req-42")
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	fmt.Println(rec.Body.String())
+	fmt.Printf("%q\n", credo.RequestID(context.Background()))
+	// Output:
+	// list request_id=req-42
+	// ""
+}
+
 // Deadline opens a scope: its deadline is the head of the inner chain and
 // ends with it, while a value set inside the scope outlives it.
 func Deadline(d time.Duration) credo.Middleware {
