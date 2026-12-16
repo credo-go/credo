@@ -63,7 +63,10 @@
 //
 //   - With<X> / Without<X> — construction-time [Option] values passed to [New].
 //     They only set configuration and perform no I/O, so their order does not
-//     matter (e.g. [WithLogger], [WithRecoverConfig], [WithoutRecover]).
+//     matter (e.g. [WithLogger], [WithRecoverConfig], [WithoutRecover]). A
+//     method named With on a value is not an Option: it returns a value
+//     derived from its argument, as [log/slog.Logger.With] does ([Key.With]
+//     returns a context that carries a value).
 //   - Use<X> — post-construction setup that installs a subsystem or an HTTP
 //     feature once: it registers routes, an engine or a feature configuration
 //     and performs no I/O; what reads the outside world, such as locale files,

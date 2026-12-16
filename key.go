@@ -1,6 +1,7 @@
 package credo
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -21,8 +22,11 @@ import (
 // message keys with one text are one catalog key.)
 //
 // A request value lives in the request's context.Context: Key is the context
-// key, so code that holds only a context.Context reads a value with the
-// standard Value and the key, ctx.Value(Tenant).(*TenantInfo).
+// key. Code that holds only a context.Context — a service, a repository, a
+// stdlib handler — reads a value with the key's [Key.From], and a worker, a
+// stdlib middleware or a test attaches one with [Key.With]:
+//
+//	t, ok := Tenant.From(ctx) // t is a *TenantInfo
 //
 // Declare keys with NewKey, as package-level variables. The zero Key, declared
 // without NewKey, is not a key: every method that takes one panics with it,
@@ -49,6 +53,41 @@ func (k Key[T]) String() string {
 		return "<zero credo.Key>"
 	}
 	return k.id.name
+}
+
+// From returns the value ctx carries under the key and reports whether it
+// carries one, as [Context.Get] does in a handler and [Exchange.Get] in an
+// observer: a value set with [Context.Set] or [Key.With] is found. It returns
+// the zero value and false for a nil ctx, for a ctx without the key, and for a
+// nil interface value.
+//
+// From panics for a zero Key.
+func (k Key[T]) From(ctx context.Context) (T, bool) {
+	k.mustID("Key.From")
+	if ctx == nil {
+		var zero T
+		return zero, false
+	}
+	v, ok := ctx.Value(k).(T)
+	return v, ok
+}
+
+// With returns a copy of ctx that carries v under the key, for code that
+// holds a context.Context and no [Context]: a worker's run, a stdlib
+// middleware, a test that builds a request. A value set again with With
+// shadows the earlier one in the returned context. In a handler, [Context.Set]
+// is the form that keeps the value for the rest of the request.
+//
+// With is a method on a value that returns a derived value, as
+// [log/slog.Logger.With] does; it is not an [Option].
+//
+// With panics for a zero Key and for a nil ctx, as [context.WithValue] does.
+func (k Key[T]) With(ctx context.Context, v T) context.Context {
+	k.mustID("Key.With")
+	if ctx == nil {
+		panic("credo: Key.With: nil context.Context; pass the context the value is added to")
+	}
+	return context.WithValue(ctx, k, v)
 }
 
 // mustID returns the key's identity and panics, naming op, for a zero key.
