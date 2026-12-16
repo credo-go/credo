@@ -59,7 +59,8 @@ type OverriddenKey struct {
 //
 //  1. Re-read the sources into a candidate. A load error aborts the reload.
 //  2. Decode and validate, against the candidate, every live section whose
-//     keys the candidate changes. One failure aborts the reload: nothing is
+//     keys the candidate changes. One failure — an error, or a panic of the
+//     section's Validate or default factory — aborts the reload: nothing is
 //     published, every live section keeps its value, and the result's
 //     Aborted names each failed section and its error.
 //  3. Publish the candidate and the changed sections' values as one
@@ -114,7 +115,7 @@ func (c *Config) Reload(ctx context.Context) (ReloadResult, error) {
 		if !affects(changed, e.key) {
 			continue
 		}
-		v, err := e.decode(fresh)
+		v, err := decodeEntry(e, fresh)
 		if err != nil {
 			failed = append(failed, fmt.Errorf("live section %q: %w", e.key, err))
 			continue
@@ -167,6 +168,18 @@ func (c *Config) Reload(ctx context.Context) (ReloadResult, error) {
 		}
 	}
 	return result, errors.Join(cbErrs...)
+}
+
+// decodeEntry decodes one live section from a reload's candidate, converting
+// a panic — of the section's Validate or of its default factory — into an
+// error, so that it aborts the reload as a decode error does.
+func decodeEntry(e liveEntry, fresh *Config) (v any, err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			v, err = nil, fmt.Errorf("panic: %v", rec)
+		}
+	}()
+	return e.decode(fresh)
 }
 
 // runCallback runs one OnChange callback, converting a panic into an error.

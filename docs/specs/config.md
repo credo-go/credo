@@ -62,7 +62,7 @@ config.{env}.json        ← env-specific (only when CREDO_ENV is set)
 config.{env}.yaml/.yml   ← env-specific (merged on top)
 ```
 
-`WithFiles(...)` bypasses discovery; explicit files and their env-specific derivation follow items 1–2 above.
+`WithFiles(...)` bypasses discovery; explicit files and their env-specific derivation follow items 1–2 above. How a file merges over a lower file, beside how a source merges over a section's default, is one table under [Default Values](#default-values).
 
 ## .env Resolution Policy
 
@@ -279,6 +279,7 @@ Runnable, over `config.LoadBytes`, as `ExampleSection_Decode`.
 | `(*App).ConfigExists` | `(section config.Section[T]) bool` | — (`section.Exists` over the App's configuration; a presence check during registration, before `Resolve` is available) |
 
 - **Declaration.** A section is declared once, as a package-level `var`, with `config.NewSection[T](key)`. An empty key panics at the declaration, a registration misuse. The zero `Section`, declared without `NewSection`, is not a section: `Decode`, `Live` and `Exists` panic with it (`config: Section.Decode: the section is a zero config.Section[main.AppConfig]; declare it with config.NewSection`), as every method that takes a zero `credo.Key[T]` does, and `Key()` returns the empty string. Bound with `app.Provide(s.Decode)`, the panic is the binding's `*credo.PanicError`, returned by `Resolve` or by the start.
+- **A default** is declared on the section with `WithDefault(fn)`, and every read decodes over `fn()` ([Default Values](#default-values)).
 - **`Decode`** decodes the section through `src.Unmarshal`, so the [decode rules](#decoding) and the [`Validate()` hook](#validatable-integration) apply; `T` may be a struct, map, slice or primitive. A failure is wrapped as `config: section "<key>": …`. It lives in `config` and needs no root import, since `credo.RawConfig` is an alias of `config.RawConfig`.
 - **`Exists`** asks `src.Exists` for the section's key and decodes nothing: a section that is present and invalid reports true and fails where it is decoded. It records no read, so a section may be probed and then read as static or as live. `App.ConfigExists` is the same probe over the App's configuration, for the composition root and for a module that registers something only when its optional section is there; like `GetConfig` it takes the descriptor and never finalizes the container.
 - **Binding.** `Decode`'s method value is an ordinary constructor over the framework's `RawConfig` binding: `app.Provide(AppSection.Decode)` binds the section's `T`. A missing section or a failed validation is a constructor error at `Resolve` or at start that names the key, not a registration panic, and a second binding of one type panics with the container's message and its remedy ([container spec](container.md)). The bound value is a snapshot: a reload does not change it, and a section that must follow a reload is declared [live](#live-sections).
@@ -346,32 +347,51 @@ The policy rides on the Config instance, so it covers every decode path: `Unmars
 
 ## Default Values
 
-`config.Load()` merges configuration sources into the internal config tree. `Unmarshal` merges into the provided struct, preserving fields not present in any source. This enables a clean default values pattern:
+A section declares its default with `WithDefault`, a factory the section's every read starts from:
 
 ```go
-// 1. Define a factory that returns sensible defaults
-func DefaultDatabaseConfig() DatabaseConfig {
-    return DatabaseConfig{
-        Host:        "localhost",
-        Port:        5432,
-        MaxOpenConns: 25,
-    }
-}
+var DatabaseSection = config.NewSection[DatabaseConfig]("databases.default").
+    WithDefault(func() DatabaseConfig {
+        return DatabaseConfig{Host: "localhost", Port: 5432, MaxOpenConns: 25}
+    })
 
-// 2. Pre-initialize, then unmarshal — sources override only the keys they provide
-rc, err := config.Load()
-if err != nil {
-    log.Fatal(err)
-}
-
-dbCfg := DefaultDatabaseConfig()
-rc.Unmarshal("databases.default", &dbCfg)
-// dbCfg.Port is 5432 unless config file, .env, or env var overrides it
+app.Provide(DatabaseSection.Decode) // a source overrides only the keys it sets
 ```
 
-Fields not in any source keep their pre-initialized values. An explicit zero value in a source (e.g., `port: 0` in YAML) **does** override the default — this is correct behavior (explicit intent). With the `Validate()` hook below, the pattern runs as `ExampleConfig_Unmarshal`.
+Runnable as `ExampleSection_WithDefault`.
 
-**Recommendation**: Always define a `Default*Config()` factory for production applications. This makes defaults visible, testable, and independent of config file presence — critical for env-var-only deployments (containers, serverless).
+| API | Signature | Contract |
+| --- | --- | --- |
+| `Section[T].WithDefault` | `(fn func() T) Section[T]` | A copy of the section that decodes over `fn()`. A nil `fn`, a second `WithDefault` on one section and the zero `Section` panic |
+| `Section[T].Default` | `() T` | `fn()`, or the zero `T` without a factory; not validated. The zero `Section` panics |
+
+- **The default lives on the section, not on the type.** Two sections of one type take different defaults, a type from another package takes one without a wrapper, and any `func() T` is a factory, so a default the type owns is one line: `WithDefault(DefaultHTTPClientConfig)`.
+- **Every read decodes over it, with the decoder unchanged.** `Decode`, `Live` and each reload of a live section, `App.GetConfig` and `App.MustGetConfig` read the section as `v := fn()` followed by the `Unmarshal` of its key into `&v`. `fn` is called once per decode, so each decode and each reload starts from a fresh value: a factory that returns a package-level slice or map shares it with every value decoded from it. `Validate` runs on the merged value.
+- **A default does not make a section optional.** A missing section still fails, naming its key, so a misspelled section name in a file fails where the section is read.
+- **`Default()`** serves a test that changes a few fields under `config.Fixed(S.Default())`, and a nested struct that takes another section's default explicitly: `Client: BillingClient.Default()`. There is no hidden recursive default walk: a nested struct field merges field by field over what the enclosing factory put there.
+- **Raw `Unmarshal` applies no default.** A pre-filled target keeps the meaning its caller gives it: a source overrides only the keys it sets, and a null leaves the target unchanged (runnable as `ExampleConfig_Unmarshal`).
+
+**A source over a default reads as a file over a lower file.** The files merge in the source tree before any decode (maps recursively, every other value overwrites); a section then decodes over its default as follows, so a default moves between Go and a base file with its meaning kept, except for a null:
+
+| A source over a lower value | A file over a lower file | A source over a section's default |
+| --- | --- | --- |
+| field absent | lower value kept | default kept |
+| explicit zero (`retries: 0`) | zero | zero |
+| shorter slice (`origins: [x]`) | replaced: `[x]` | replaced: `[x]` |
+| empty slice (`origins: []`) | replaced: `[]` | replaced: `[]` |
+| map with a new key (`headers: {x: 1}`) | merged: lower key kept | merged: default key kept |
+| empty map (`headers: {}`) | no-op: lower map kept | no-op: default kept |
+| nested struct, one field (`inner: {a: 9}`) | merged | merged field by field |
+| one map key from the environment (`CREDO_CLIENT__HEADERS__X_TRACE=1`) | merged | merged |
+| null field (`proxy: null`) | erases the lower file's value | no-op: default kept |
+| null section (`client:` with nothing under it) | erases the lower file's section | no-op: default kept whole |
+
+A null erases what the sources say, and what is left is the default, or the zero value without one. A reload decodes over a fresh default, so a field removed from the file returns to its default: a value is a function of the current sources, never of the reload history.
+
+Two boundaries follow:
+
+- **Configuration cannot remove an entry of a default map or clear a default pointer**, since a null leaves the default. A setting an operator must be able to turn off is a field with an explicit value, such as an `Enabled` bool, and an entry that must be removable is not put in the default.
+- **The entries of a dynamic `map[string]T` section receive no per-entry default.** Fixed clients or stores use separate `Section` descriptors, each with its default; truly dynamic entries take their defaults in the section's `Validate` or in the constructor that reads them.
 
 ## Validatable Integration
 

@@ -60,6 +60,12 @@
 //	serverCfg, err := ServerSection.Decode(c)
 //	app.Provide(ServerSection.Decode)
 //
+// A section declares its default with [Section.WithDefault]: each read starts
+// from the factory's value, so a key no source sets keeps the default:
+//
+//	var BillingClient = config.NewSection[HTTPClientConfig]("clients.billing").
+//	    WithDefault(DefaultHTTPClientConfig)
+//
 // [Config.Unmarshal] decodes into an existing value:
 //
 //	var serverCfg ServerConfig
