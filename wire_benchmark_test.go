@@ -190,7 +190,7 @@ func BenchmarkWireRequestIDComponents(b *testing.B) {
 			name:           "ContextStore",
 			withIncomingID: true,
 			handler: func(ctx *Context) error {
-				ctx.Set(requestIDKey, ctx.Request().Header.Get("X-Request-Id"))
+				ctx.setRequestID(ctx.Request().Header.Get("X-Request-Id"))
 				return ctx.Response().NoContent(http.StatusNoContent)
 			},
 		},
@@ -207,7 +207,7 @@ func BenchmarkWireRequestIDComponents(b *testing.B) {
 			withIncomingID: true,
 			handler: func(ctx *Context) error {
 				id := ctx.Request().Header.Get("X-Request-Id")
-				ctx.Set(requestIDKey, id)
+				ctx.setRequestID(id)
 				ctx.Response().Header().Set("X-Request-Id", id)
 				return ctx.Response().NoContent(http.StatusNoContent)
 			},

@@ -11,11 +11,6 @@ import (
 	internalrequestid "github.com/credo-go/credo/internal/requestid"
 )
 
-// requestIDKey is the request-value key of the request ID; Context.RequestID
-// and RequestID read it. It stays unexported, so only the feature issues an
-// ID.
-var requestIDKey = NewKey[string]("credo.requestid")
-
 // RequestID returns the request ID ctx carries: the ID [App.UseRequestID]
 // issued for the request whose context ctx is or derives from. A service, an
 // outbound client or a job enqueuer handed the request's context reads the
@@ -27,9 +22,15 @@ var requestIDKey = NewKey[string]("credo.requestid")
 // and a detached one (context.WithoutCancel) included. RequestID returns ""
 // for a nil ctx, for a context no request made, and for a request of an App
 // without the feature.
+//
+// The ID is a field of the request's log node, the one [Context.AddLogAttrs]
+// and [ContextWithLogAttrs] extend, so it is read with the lookup that finds
+// the request's log attributes. Only the feature issues an ID.
 func RequestID(ctx context.Context) string {
-	id, _ := requestIDKey.From(ctx)
-	return id
+	if n := logNodeFrom(ctx); n != nil {
+		return n.requestID
+	}
+	return ""
 }
 
 // RequestIDConfig configures the request ID feature installed by
@@ -62,9 +63,9 @@ type requestIDFeature struct {
 // the incoming Header value when it is present, within Limit and made of
 // safe header/log characters, otherwise a freshly generated one — published
 // on the response header, readable through [Context.RequestID] in a handler
-// and [RequestID] from the request's context, and attached as the request_id
-// attribute of the request-scoped logger the first time [Context.Logger] is
-// used.
+// and [RequestID] from the request's context, and written as the request_id
+// attribute of every record written with the request's context through the
+// App's logger or one derived from it.
 //
 // The feature is off by default; without it no ID is generated or echoed and
 // Context.RequestID returns "". It is independent of [App.UseAccessLog]:
@@ -101,11 +102,19 @@ func (app *App) UseRequestID(cfgs ...RequestIDConfig) {
 }
 
 // apply resolves the request ID once per request, before any consumer needs
-// it. Logger enrichment is deferred to the first Logger() call so requests
-// whose handlers never log skip the With allocation.
+// it, and stores it in the request's log node.
 func (f *requestIDFeature) apply(c *Context) {
 	id := internalrequestid.Resolve(c.request.Header.Get(f.header), f.limit, f.generator)
-	c.Set(requestIDKey, id)
+	c.setRequestID(id)
 	c.response.Header().Set(f.header, id)
 	c.pendingLogAttrID = id
+}
+
+// setRequestID pushes a log node that carries id over the head: a node of a
+// mount's parent or of a base context is inherited, and its request ID
+// replaced.
+func (c *Context) setRequestID(id string) {
+	n := c.logNode().child(nil)
+	n.requestID = id
+	c.setValue(logNodeKey{}, n)
 }

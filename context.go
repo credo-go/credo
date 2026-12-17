@@ -220,7 +220,14 @@ func (c *Context) AddLogAttrs(args ...any) {
 	if len(args) == 0 {
 		return
 	}
+	c.setValue(logNodeKey{}, c.logNode().child(argsToAttrs(args)))
 	c.logger = c.Logger().With(args...)
+}
+
+// logNode returns the innermost log node of the request's head, nil for none.
+func (c *Context) logNode() *logNode {
+	n, _ := c.lookup(logNodeKey{}).(*logNode)
+	return n
 }
 
 // HasRequestLogger reports whether [Context.Logger] returns (or, for the
@@ -243,8 +250,10 @@ func (c *Context) HasRequestLogger() bool {
 // the request. Code that holds the request's context.Context and not the
 // Context reads the same ID with [RequestID].
 func (c *Context) RequestID() string {
-	id, _ := c.Get(requestIDKey)
-	return id
+	if n := c.logNode(); n != nil {
+		return n.requestID
+	}
+	return ""
 }
 
 // Locale returns the request's locale (e.g., "en", "tr"). It is resolved on
