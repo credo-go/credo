@@ -92,7 +92,7 @@ func (db *DB) poolWarningCodes() []string {
 // [WithOptionalStart] it is logged instead, and Start returns nil.
 //
 // The records go to [WithLogger]'s logger, else to the logger of the App's
-// call (credo.InfraFrom), scoped to the database's component, and carry
+// call (credo.Logger), scoped to the database's component, and carry
 // module=sqldb.
 func (db *DB) Start(ctx context.Context) error {
 	logger := db.startLogger(ctx)
@@ -142,7 +142,7 @@ func (db *DB) Ready(ctx context.Context) error {
 func (db *DB) startLogger(ctx context.Context) *slog.Logger {
 	logger := db.logger
 	if logger == nil {
-		logger = credo.InfraFrom(ctx).Logger
+		logger = credo.Logger(ctx)
 	}
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))

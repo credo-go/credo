@@ -60,7 +60,7 @@ func (c *Container) validate() error {
 	depended := make(map[reflect.Type]bool, len(c.order))
 	for _, u := range c.units {
 		for _, pt := range c.depsOfLocked(u) {
-			if pt == contextType || c.isFrameworkType(pt) {
+			if pt == contextType {
 				continue
 			}
 			for _, dep := range c.cycleDependenciesForParam(pt) {
@@ -105,11 +105,6 @@ func (c *Container) validate() error {
 						"take the context in the methods that need it", at.head(), i)})
 				continue
 			}
-			// Framework-produced parameters (credo.Infra) are not registered.
-			if c.isFrameworkType(pt) {
-				continue
-			}
-
 			deps := c.cycleDependenciesForParam(pt)
 			// A slice of an interface is satisfied by its BindMany
 			// collection, which may be empty.
@@ -227,7 +222,7 @@ func (c *Container) depUnitsLocked(u *Unit) []*Unit {
 	var deps []*Unit
 	seen := make(map[*Unit]bool)
 	for _, pt := range c.depsOfLocked(u) {
-		if pt == contextType || c.isFrameworkType(pt) {
+		if pt == contextType {
 			continue
 		}
 		for _, dt := range c.cycleDependenciesForParam(pt) {
@@ -321,7 +316,7 @@ func (c *Container) ingressPathLocked(u *Unit) []pathStep {
 			}
 		}
 		for _, pt := range c.depsOfLocked(from) {
-			if pt == contextType || c.isFrameworkType(pt) {
+			if pt == contextType {
 				continue
 			}
 			for _, dt := range c.cycleDependenciesForParam(pt) {

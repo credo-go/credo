@@ -13,6 +13,13 @@ import (
 	"github.com/credo-go/credo/config"
 )
 
+// defaultLogger is the framework-owned fallback logger of App.Logger and the
+// net/http bridge. It writes to stderr like slog.Default() but is not
+// affected by slog.SetDefault(), keeping framework behavior independent of
+// global mutable state, so the records are visible even when the
+// application does not call WithLogger.
+var defaultLogger = slog.New(slog.NewTextHandler(os.Stderr, nil))
+
 // logSection is the framework's "log" section: the level and the format of
 // the default logger. It is read as live, so a reload applies both keys, and
 // only when no logger is given with [WithLogger]. It is optional and has a

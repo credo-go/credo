@@ -427,17 +427,21 @@ Credo's DI is singleton-only with constructor injection. A service declares what
 
 ```go
 type UserService struct {
-    infra credo.Infra
-    repo  *UserRepository
+    repo *UserRepository
 }
 
-func NewUserService(infra credo.Infra, repo *UserRepository) *UserService {
-    infra.Logger.Info("UserService initialized")
-    return &UserService{infra: infra, repo: repo}
+func NewUserService(repo *UserRepository) *UserService {
+    return &UserService{repo: repo}
+}
+
+func (s *UserService) Create(ctx context.Context, in NewUser) error {
+    // ...
+    credo.Logger(ctx).Info("user created", "user_id", id)
+    return nil
 }
 ```
 
-`credo.Infra` is injected automatically. It carries a `Logger` scoped to the binding the constructor builds (`component=*app.UserService`); a service that measures a step takes OpenTelemetry's providers as ordinary constructor dependencies.
+The constructor lists the service's dependencies and nothing else. A method logs through `credo.Logger(ctx)`: during a request its records carry the request's `request_id` and the attributes a middleware added. A service that measures a step takes OpenTelemetry's providers as ordinary constructor dependencies.
 
 A Credo application is built in one order — `New`, the registrations, `Run` — with `Resolve` in between when routes need a service from the container:
 
@@ -733,12 +737,10 @@ func (r *CreateItemRequest) Validate() error {
     )
 }
 
-type ItemService struct {
-    infra credo.Infra
-}
+type ItemService struct{}
 
-func NewItemService(infra credo.Infra) *ItemService {
-    return &ItemService{infra: infra}
+func NewItemService() *ItemService {
+    return &ItemService{}
 }
 
 func (s *ItemService) Create(c *credo.Context) error {
@@ -746,7 +748,7 @@ func (s *ItemService) Create(c *credo.Context) error {
     if err := c.Request().BindBody(&req); err != nil {
         return err
     }
-    s.infra.Logger.InfoContext(c.Context(), "item created", "name", req.Name)
+    c.Logger().Info("item created", "name", req.Name)
     return c.Response().JSON(http.StatusCreated, req)
 }
 
@@ -792,7 +794,7 @@ func main() {
 
 - [Configuration Guide](configuration.md) — env files, typed config, env vars, runtime reload
 - [Deployment Guide](deployment.md) — systemd, containers, signals, certificate rotation
-- [Dependency Injection Guide](dependency-injection.md) — Alias, Infra, testing
+- [Dependency Injection Guide](dependency-injection.md) — Alias, logging, testing
 - [Data Access Guide](data-access.md) — a bound database, transactions, multi-DB
 - [Routing Guide](routing.md) — host groups, rewrite middleware, internal forwarding
 - [Worker Guide](worker.md) — continuous workers, schedules, shutdown, status snapshots
