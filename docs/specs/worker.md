@@ -508,7 +508,7 @@ Each run is protected by panic recovery. A recovered panic becomes an internal e
 
 ### Run context
 
-The context passed to `Run` is derived from the worker's context (cancelled when its component is shut down) and, with `RunTimeout`, bounded by the run timeout. It carries execution metadata only — services, loggers and configuration come from constructors. `CurrentWorkerRun(ctx)` returns it as one value:
+The context passed to `Run` is derived from the worker's context (cancelled when its component is shut down) and, with `RunTimeout`, bounded by the run timeout. It carries execution metadata and the worker's logger, which `credo.Logger(ctx)` returns and which writes `component=worker:<name>` ([lifecycle spec](lifecycle.md#the-components-logger)); services and configuration come from constructors. `CurrentWorkerRun(ctx)` returns it as one value:
 
 | `WorkerRun` field | Value |
 | --- | --- |

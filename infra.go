@@ -56,9 +56,6 @@ func (app *App) NewInfra(name string) Infra {
 	}
 }
 
-// infraKey is the context key of the scoped Infra.
-type infraKey struct{}
-
 // InfraFrom returns the scoped [Infra] the App puts in the context of every
 // call it makes on a component — Start, Ready, Shutdown — and on an OnStart
 // or OnStop hook. Its Logger is the App's logger with component=<name>, the
@@ -79,13 +76,16 @@ func InfraFrom(ctx context.Context) Infra {
 	if ctx == nil {
 		return Infra{}
 	}
-	infra, _ := ctx.Value(infraKey{}).(Infra)
-	return infra
+	if n := logNodeFrom(ctx); n != nil && n.logger != nil {
+		return Infra{Logger: n.logger}
+	}
+	return Infra{}
 }
 
-// withComponentInfra returns ctx carrying the Infra of the component name.
-func (lm *lifecycleManager) withComponentInfra(ctx context.Context, name string) context.Context {
-	return context.WithValue(ctx, infraKey{}, lm.deps.newInfra(name))
+// withComponentLogger returns ctx carrying the logger of the unit name, as
+// ContextWithLogger attaches one: Logger(ctx) returns it.
+func (lm *lifecycleManager) withComponentLogger(ctx context.Context, name string) context.Context {
+	return ContextWithLogger(ctx, lm.deps.componentLogger(name))
 }
 
 // newInfra creates a fully initialized Infra with the given base logger.

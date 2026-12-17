@@ -339,7 +339,7 @@ func (lm *lifecycleManager) startUnit(
 // invokeStart runs a start call, recovering a panic as the container's
 // panic error, which the report converts into a *PanicError.
 func (lm *lifecycleManager) invokeStart(ctx context.Context, u *di.Unit, fn func(context.Context) error) (err error) {
-	ctx = lm.withComponentInfra(ctx, u.Name())
+	ctx = lm.withComponentLogger(ctx, u.Name())
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			panicErr := &di.PanicError{
@@ -511,7 +511,7 @@ func (lm *lifecycleManager) runLifecycleHook(
 	index int,
 	fn func(ctx context.Context) error,
 ) (err error) {
-	ctx = lm.withComponentInfra(ctx, fmt.Sprintf("%s[%d]", kind, index))
+	ctx = lm.withComponentLogger(ctx, fmt.Sprintf("%s[%d]", kind, index))
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			panicErr := &lifecycleHookPanicError{
@@ -574,12 +574,12 @@ func (lm *lifecycleManager) componentReadiness() []internalhealth.ReadinessCheck
 		if !ok {
 			continue
 		}
-		infra := lm.deps.newInfra(e.Name)
+		logger := lm.deps.componentLogger(e.Name)
 		checks = append(checks, internalhealth.ReadinessCheck{
 			Name:     e.Name,
 			Optional: e.Optional,
 			Probe: internalhealth.NewProbe(func(ctx context.Context) internalhealth.Result {
-				if err := readier.Ready(context.WithValue(ctx, infraKey{}, infra)); err != nil {
+				if err := readier.Ready(ContextWithLogger(ctx, logger)); err != nil {
 					return internalhealth.FailureResult(err)
 				}
 				return internalhealth.SuccessResult()
