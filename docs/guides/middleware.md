@@ -327,7 +327,7 @@ Recovery is the outermost layer and covers everything: user middleware, handlers
 
 ```go
 app, _ := credo.New(credo.WithRecoverConfig(credo.RecoverConfig{
-    Logger:            panicLogger, // nil: the request-scoped logger (carries request_id)
+    Logger:            panicLogger, // nil: the logger attached to the request, else the App's
     DisableStackTrace: false,
     StackSize:         8192,        // maximum bytes of stack trace; 0 selects 8192
 }))
@@ -378,7 +378,7 @@ RequestID and AccessLog are independent: access records carry an empty `request_
 
 ```go
 app.UseAccessLog(credo.AccessLogConfig{
-    Logger:   accessLogger,    // nil: the request-scoped logger
+    Logger:   accessLogger,    // nil: the logger attached to the request, else the App's
     MinLevel: slog.LevelInfo,  // nil: Info
     Skipper:  func(c *credo.Context) bool { return c.Request().URL.Path == "/metrics" },
     ResultFilter: func(ex *credo.Exchange) bool {
@@ -414,7 +414,7 @@ ResultFilter: func(ex *credo.Exchange) bool {
 
 - **Attrs** adds the application's attributes to a record that will be emitted — after meta silencing, MinLevel and ResultFilter, and only when the logger is enabled for the record's level — inside one `attrs` group, so an attribute such as `status` never shadows the framework's. `attrs` is reserved on the access record. Return a fresh slice; the framework keeps it. An `Attrs` that panics is logged and the record is emitted without the group.
 
-- **Logger** routes access records to a dedicated sink, for example a JSON logger on its own file. It receives the standard fields and an explicit request ID, but it is not derived from `c.Logger()` and therefore does not inherit attributes added with `c.AddLogAttrs` or `c.SetLogger`.
+- **Logger** routes access records to a dedicated sink. The record is written with the request's context and carries the request ID once, whatever the target. A logger derived from the App's, `app.Logger().With("stream", "access")`, also carries what the request's context does, the attributes added with `c.AddLogAttrs` included; one with a handler of its own, a JSON logger on its own file, receives the standard fields and the request ID alone.
 
 When the final served path differs from the client path because of `middleware.Rewrite()`, the entry includes `path_original`. Every entry carries `otel.event.name=credo.http.access`, which names the record's class for a log pipeline. When a route matched, it also carries `route`, the registered pattern (`/v1/jobs/{job_id}`) rather than the concrete path. Credo does not transform log fields itself; a deployment that must not persist identifiers from paths keeps `route` and drops `path`/`path_original` in the configured logger, using `slog.HandlerOptions.ReplaceAttr`.
 

@@ -22,10 +22,13 @@ const defaultRecoverStackSize = 8192
 // [WithRecoverConfig]; disable it with [WithoutRecover], which wins regardless
 // of option order. The zero value selects every default.
 type RecoverConfig struct {
-	// Logger receives the "panic recovered" record. nil logs through the
-	// request-scoped logger (c.Logger()), which already carries the request
-	// ID when that feature is installed; a dedicated logger gets the request
-	// ID as an explicit attribute instead.
+	// Logger receives the "panic recovered" record. nil writes it to the
+	// logger attached to the request with [Context.SetLogger], else to the
+	// App's. The record is written with the request's context and carries
+	// request_id explicitly, once whatever the target. A dedicated logger
+	// with a handler of its own receives nothing from the request's context
+	// but request_id: the attributes of [Context.AddLogAttrs] reach the
+	// App's logger and one attached to the request.
 	Logger *slog.Logger
 
 	// DisableStackTrace omits the stack trace from the panic record.

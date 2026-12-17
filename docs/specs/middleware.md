@@ -43,7 +43,7 @@ The request executor wraps the compiled user chain in a fixed order ([request ex
 - `PreRouting` middleware already sees the request ID (`c.RequestID()`, empty when `UseRequestID` is not installed), the decoded body when `UseDecompress` applied, and writes through the compressing writer when `UseCompress` negotiated an encoding.
 - The access record is observed after the chain and cannot be altered or replaced by middleware; select it with `AccessLogConfig` and the `credo.MetaAccessLog` route meta.
 - Recovery has no per-group or per-route variant; a group that needs its own panic policy writes an ordinary middleware that recovers and returns an error.
-- Middleware that enriches the logger derives from `c.Logger()` through `c.AddLogAttrs`; a wholesale `c.SetLogger` replacement drops the request ID ([request_id sourcing](http-features.md#observability-contract)).
+- Middleware that enriches the request's records uses `c.AddLogAttrs`, which every record written with the request's context carries; `c.SetLogger` attaches another destination and keeps the request ID and the attributes ([request_id sourcing](http-features.md#observability-contract)).
 
 ## Tiers: PreRouting, routed, Group, Route
 
