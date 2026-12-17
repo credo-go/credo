@@ -20,6 +20,7 @@ import (
 
 	"github.com/credo-go/credo"
 	"github.com/credo-go/credo/internal/httpwriter"
+	"github.com/credo-go/credo/internal/lognode"
 )
 
 var protocolErrorHeaders = []string{
@@ -308,17 +309,24 @@ func (w *handshakeWriter) publishErrorHeaders() {
 	}
 }
 
-// connectionLogger returns the logger of one connection. With Config.Logger
-// it is the server's logger with connection_id and, when the request ID
-// feature is active, request_id; otherwise it is the request's logger, with
-// its own attributes, plus module=websocket and connection_id.
+// connectionLogger returns the logger of one connection, in the access
+// record's target order. With Config.Logger it is the server's logger with
+// connection_id and, when the request ID feature is active, request_id.
+// Otherwise it is a logger a middleware attached to the upgrade request with
+// Context.SetLogger, with module=websocket and connection_id and no
+// component, else the server's logger settled in Start, with connection_id.
+// The connection's records are written with the upgrade request's values,
+// so the last two carry the request's request_id and attributes.
 func (s *Server) connectionLogger(ctx *credo.Context, connectionID string) *slog.Logger {
-	if s.config.logger == nil {
-		return ctx.Logger().With("module", "websocket", "connection_id", connectionID)
+	if s.config.logger != nil {
+		logger := s.logger.With("connection_id", connectionID)
+		if id := ctx.RequestID(); id != "" {
+			logger = logger.With("request_id", id)
+		}
+		return logger
 	}
-	logger := s.logger.With("connection_id", connectionID)
-	if id := ctx.RequestID(); id != "" {
-		logger = logger.With("request_id", id)
+	if lognode.Attached(ctx.Context()) != nil {
+		return credo.Logger(ctx.Context()).With("module", "websocket", "connection_id", connectionID)
 	}
-	return logger
+	return s.logger.With("connection_id", connectionID)
 }

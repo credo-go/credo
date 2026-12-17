@@ -65,10 +65,11 @@ var modulePolicies = map[string]importPolicy{
 	"store":      {credo: []string{"fault"}},
 	"testutil":   {credo: []string{"", "config"}},
 	"validation": {},
-	"websocket":  {credo: []string{"", "internal/httpwriter", "internal/origin"}, external: []string{"github.com/coder/websocket"}},
+	"websocket":  {credo: []string{"", "internal/httpwriter", "internal/lognode", "internal/origin"}, external: []string{"github.com/coder/websocket"}},
 
 	"internal/di":          {credo: []string{"internal/observe", "internal/resourceid", "internal/startbuild"}},
 	"internal/faultstatus": {credo: []string{"fault"}},
+	"internal/lognode":     {},
 	"internal/machinecode": {},
 	"internal/health":      {},
 	"internal/host":        {},

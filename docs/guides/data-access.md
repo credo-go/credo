@@ -765,7 +765,7 @@ err := db.InTx(ctx, func(txCtx context.Context) error {
 })
 ```
 
-A failure of that work is logged at Error and does not change what `InTx` returns, since the transaction has committed. The work is held in memory, so a process that exits right after the commit loses it; work that must not be lost is written in the transaction itself, as an outbox row, and delivered from there.
+A failure of that work is logged at Error with `module=sqldb` (on the App's logger, with the `request_id` of the request whose context the transaction ran with) and does not change what `InTx` returns, since the transaction has committed. The work is held in memory, so a process that exits right after the commit loses it; work that must not be lost is written in the transaction itself, as an outbox row, and delivered from there.
 
 The zero `RetryConfig` runs the transaction up to three times. Only the outermost call retries: inside another transaction `InTxRetry` runs once and returns the error to it. The callback runs again from the start, so it must not do work outside the database that a second run would repeat.
 

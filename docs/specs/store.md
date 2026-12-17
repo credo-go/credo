@@ -214,7 +214,7 @@ func NewReportRepo(db AnalyticsDB) *ReportRepo { return &ReportRepo{db: db.DB} }
 
 #### Logging
 
-`sqldb` follows the framework-module logger rule ([ADR-004](../adr/004-dependency-injection-and-infra.md)): `sqldb.WithLogger(l)` gives the database a logger of its own, used unscoped; otherwise `Start` logs to `credo.InfraFrom(ctx).Logger`, the App's logger scoped to the component, which falls back to the framework default outside an App's call. Every record `sqldb` writes carries `module=sqldb`, whichever logger it goes to. `sqldb` therefore imports the root package for `InfraFrom`, and `store/sqldb/go.mod` requires the root module of the same release.
+`sqldb` follows the framework-module logger rule ([ADR-004](../adr/004-dependency-injection-and-infra.md)): `sqldb.WithLogger(l)` gives the database a logger of its own, used unscoped; otherwise `Start` logs to `credo.Logger(ctx)`, the App's logger scoped to the component, or `slog.Default()` outside an App's call. The database keeps the logger `Start` settled: a record it later writes with a request's context — the failure of work run after a commit — shows `component`, `module` and that request's `request_id` together. A database never started writes such a record to `WithLogger`'s logger, else to `slog.Default()`. Every record `sqldb` writes carries `module=sqldb`, whichever logger it goes to. `sqldb` therefore imports the root package for `credo.Logger`, and `store/sqldb/go.mod` requires the root module of the same release.
 
 #### Other adapters
 
@@ -609,7 +609,6 @@ import (
 )
 
 type OrderService struct {
-    infra     credo.Infra
     db        *sqldb.DB
     orderRepo *OrderRepo
     stockRepo *StockRepo
@@ -626,6 +625,9 @@ func (s *OrderService) PlaceOrder(ctx context.Context, input OrderInput) (*Order
         order, err = s.orderRepo.Create(ctx, input)
         return err // nil = commit, error = rollback
     })
+    if err == nil {
+        credo.Logger(ctx).Info("order placed", "order_id", order.ID)
+    }
     return order, err
 }
 ```

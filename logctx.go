@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+
+	"github.com/credo-go/credo/internal/lognode"
 )
 
 // Log enrichment travels in the context.Context. A context carries a chain of
@@ -15,47 +17,16 @@ import (
 // returns the logger for a context: the one attached to it, else the logger
 // of the App the context names (appKey), else slog.Default().
 
-// logNodeKey is the context key of the innermost log node.
-type logNodeKey struct{}
-
-// logNode is one link of a context's log enrichment. A node is never modified
-// after it is built, so a context handed to another goroutine keeps the
-// attributes it had. A new node links to the one before it and inherits its
-// attached logger and its request ID, so the innermost node answers both with
-// no walk.
-type logNode struct {
-	prev      *logNode
-	attrs     []slog.Attr  // the attributes this node adds; nil for none
-	logger    *slog.Logger // the attached logger, inherited; nil for none
-	requestID string       // the request ID, inherited
-}
+// logNodeKey is the context key of the innermost log node, and logNode one
+// link of the chain (internal/lognode).
+type (
+	logNodeKey = lognode.Key
+	logNode    = lognode.Node
+)
 
 // logNodeFrom returns the innermost log node ctx carries, nil for none or for
 // a nil ctx.
-func logNodeFrom(ctx context.Context) *logNode {
-	if ctx == nil {
-		return nil
-	}
-	n, _ := ctx.Value(logNodeKey{}).(*logNode)
-	return n
-}
-
-// child returns a node over n, which may be nil, that adds attrs and inherits
-// n's logger and request ID.
-func (n *logNode) child(attrs []slog.Attr) *logNode {
-	c := &logNode{prev: n, attrs: attrs}
-	if n != nil {
-		c.logger, c.requestID = n.logger, n.requestID
-	}
-	return c
-}
-
-// withLogger returns a node over n, which may be nil, that attaches l.
-func (n *logNode) withLogger(l *slog.Logger) *logNode {
-	c := n.child(nil)
-	c.logger = l
-	return c
-}
+func logNodeFrom(ctx context.Context) *logNode { return lognode.From(ctx) }
 
 // appKey is the context key under which a context names the App that made
 // it: the base context of the requests the App's managed server serves, the
@@ -112,7 +83,7 @@ func ContextWithLogger(ctx context.Context, l *slog.Logger) context.Context {
 	if l == nil {
 		panic("credo: ContextWithLogger: nil *slog.Logger")
 	}
-	return context.WithValue(ctx, logNodeKey{}, logNodeFrom(ctx).withLogger(l))
+	return context.WithValue(ctx, logNodeKey{}, logNodeFrom(ctx).WithLogger(l))
 }
 
 // Logger returns the logger for ctx: the one attached with
@@ -150,8 +121,8 @@ func Logger(ctx context.Context) *slog.Logger {
 	n := logNodeFrom(ctx)
 	var l *slog.Logger
 	switch {
-	case n != nil && n.logger != nil:
-		l = n.logger
+	case n != nil && n.Logger != nil:
+		l = n.Logger
 	case appFrom(ctx) != nil:
 		l = appFrom(ctx).Logger()
 	case n == nil:
@@ -363,7 +334,7 @@ func ContextWithLogAttrs(ctx context.Context, args ...any) context.Context {
 	if len(args) == 0 {
 		return ctx
 	}
-	return context.WithValue(ctx, logNodeKey{}, logNodeFrom(ctx).child(argsToAttrs(args)))
+	return context.WithValue(ctx, logNodeKey{}, logNodeFrom(ctx).Child(argsToAttrs(args)))
 }
 
 // joinStack is the number of context attributes a join collects without an
@@ -378,16 +349,16 @@ const joinStack = 8
 // attributes, then inner ones.
 func joinCandidates(n *logNode, root []handlerStep, dst []slog.Attr) []slog.Attr {
 	start := len(dst)
-	for node := n; node != nil; node = node.prev {
-		for i := len(node.attrs) - 1; i >= 0; i-- {
-			a := node.attrs[i]
+	for node := n; node != nil; node = node.Prev {
+		for i := len(node.Attrs) - 1; i >= 0; i-- {
+			a := node.Attrs[i]
 			if a.Key == "" || stepsHaveKey(root, a.Key) || hasAttrKey(dst[start:], a.Key) {
 				continue
 			}
 			dst = append(dst, a)
 		}
 	}
-	if id := n.requestID; id != "" && !stepsHaveKey(root, requestIDLogKey) && !hasAttrKey(dst[start:], requestIDLogKey) {
+	if id := n.RequestID; id != "" && !stepsHaveKey(root, requestIDLogKey) && !hasAttrKey(dst[start:], requestIDLogKey) {
 		dst = append(dst, slog.String(requestIDLogKey, id))
 	}
 	// Collected innermost first; reverse into output order.

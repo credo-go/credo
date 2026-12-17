@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -137,15 +136,13 @@ func (db *DB) Ready(ctx context.Context) error {
 	return nil
 }
 
-// startLogger is the logger of what Start logs: WithLogger's, else the App
-// call's, else the framework default, with module=sqldb.
+// startLogger is the logger of what Start logs: WithLogger's, else the one
+// ctx carries (credo.Logger: the App call's, or slog.Default() for a context
+// that carries none), with module=sqldb.
 func (db *DB) startLogger(ctx context.Context) *slog.Logger {
 	logger := db.logger
 	if logger == nil {
 		logger = credo.Logger(ctx)
-	}
-	if logger == nil {
-		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	return logger.With("module", "sqldb")
 }

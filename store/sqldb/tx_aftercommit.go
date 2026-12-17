@@ -86,8 +86,8 @@ func (db *DB) runAfterCommitHook(ctx context.Context, index int, hook func(conte
 }
 
 // hookLogger is the logger of work run after a commit: the logger Start
-// settled on (WithLogger's, else the App's), else WithLogger's or the
-// framework default for a DB never started.
+// settled on (WithLogger's, else the App's), else WithLogger's or
+// slog.Default() for a DB never started.
 func (db *DB) hookLogger() *slog.Logger {
 	if logger := db.runLogger.Load(); logger != nil {
 		return logger

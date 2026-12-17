@@ -173,7 +173,7 @@ A database is a component, and its `Ready` fails whenever its `Health` is not up
 - **A transactional migration's COMMIT counts.** Bun v1.3.0 returns the COMMIT or ROLLBACK error of a `.tx.up.sql` file, so a failed commit leaves the migration unapplied. Mark-on-success depends on that contract, which earlier Bun releases broke ([Bun #1389](https://github.com/uptrace/bun/issues/1389)), so a conformance test on SQLite and PostgreSQL pins it.
 - **Signature compatibility, not coupling.** `Migrate` matches the `App.OnStart` hook signature and depends on no hook. Registration misuse (a nil set, a second registration) panics per the panic-vs-error policy; `Migrate` itself only returns errors.
 
-`sqldb` imports the root package for `credo.InfraFrom`, which `DB.Start` reads for its logger, so `store/sqldb/go.mod` requires the root module of the same release.
+`sqldb` imports the root package for `credo.Logger`, which `DB.Start` reads for its logger, so `store/sqldb/go.mod` requires the root module of the same release.
 
 ### A Database Is a Component
 
@@ -234,4 +234,4 @@ app.ProvideValue(db) // pinged before its dependants start, reported by /ready, 
 - A paginated query the wrapper cannot prove — built with an escape hatch, a raw projection without `GroupExpr` or `Distinct`, or a model with a `BeforeSelect` hook — costs its repository a count of its own (`PageWithCount`)
 - Error mapping is driver-family-aware but cannot cover every custom driver until a classifier seam exists
 - Every bound database gates readiness unless it is bound with `credo.OptionalReadiness()`
-- `sqldb` imports the root package for `credo.InfraFrom` and is released with the root it requires
+- `sqldb` imports the root package for `credo.Logger` and is released with the root it requires
