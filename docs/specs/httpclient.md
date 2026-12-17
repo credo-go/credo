@@ -25,7 +25,7 @@ It is built as a **composable `http.RoundTripper` chain**, not a custom client i
 
 ## Non-Goals (deliberate)
 
-- **No trace propagation of its own** — no `traceparent` written, no span created: the observability module's OpenTelemetry transport does both, passed with `WithBaseTransport` ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)).
+- **No trace propagation of its own** — no `traceparent` written, no span created: the observability module's OpenTelemetry transport does both, passed with `WithBaseTransport` ([ADR-014](../adr/014-observability.md#the-telemetry-seams-v1-freezes)).
 - **No circuit breaker** — deferred until an application needs one; the core stays lean.
 - **No `app.HTTPClient()` sugar** — plain DI registration ([decision 7](#design-decisions)).
 - **No request hedging, no per-attempt timeout option** — `http.Client.Timeout` bounds the _total_ call including retries; per-call deadlines come from the request context.

@@ -53,7 +53,7 @@ The framework's records use four keys to say where a record comes from or what i
 | `request_id` | the request | every record written with the request's context under `UseRequestID` |
 | `connection_id` | a WebSocket connection | the WebSocket server's connection records |
 
-`component` and `module` name the writer and are `With` steps of its logger; `request_id` describes the operation and travels in the context ([ADR-004](../adr/004-dependency-injection-and-infra.md#the-logger-travels-in-the-context)). The framework's machine-read records name their event class with `otel.event.name` — the access record `credo.http.access`, the worker's `worker failed` line `credo.worker.failed` — and plain diagnostics carry none ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)).
+`component` and `module` name the writer and are `With` steps of its logger; `request_id` describes the operation and travels in the context ([ADR-004](../adr/004-dependency-injection-and-infra.md#the-logger-travels-in-the-context)). The framework's machine-read records name their event class with `otel.event.name` — the access record `credo.http.access`, the worker's `worker failed` line `credo.worker.failed` — and plain diagnostics carry none ([ADR-014](../adr/014-observability.md#the-telemetry-seams-v1-freezes)).
 
 ### The Component's Logger
 
@@ -70,7 +70,7 @@ A framework module whose value is built outside the App and started by it takes 
 | Domain services | Constructor param | Behavior-defining |
 | Typed config struct | Constructor param ([ADR-005](../adr/005-configuration-architecture.md)) | Structural, read at startup |
 | Logger | `credo.Logger(ctx)` in a method; a `*slog.Logger` the application binds, for code without a context | Correlated with the call it serves |
-| Metrics / Tracer | Constructor param (`trace.TracerProvider`, `metric.MeterProvider`) | Bound by the observability module ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)) |
+| Metrics / Tracer | Constructor param (`trace.TracerProvider`, `metric.MeterProvider`) | Bound by the observability module ([ADR-014](../adr/014-observability.md#the-telemetry-seams-v1-freezes)) |
 | i18n | App (`UseI18n`) | [ADR-013](../adr/013-internationalization.md) |
 | Request ID | Context | `credo.RequestID(ctx)` --- per-request |
 

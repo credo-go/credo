@@ -17,6 +17,16 @@ Each row is one change on `main` since v0.27.0: the old call or behavior, then w
 | `if S.Exists(cfg) { … } else { defaults }` to treat an absent section as its defaults | `S.WithDefault(fn).Optional()`, or `S.Optional()` for the zero value. |
 | An absent `log` section: the framework default logger; a `log` section added by a reload was reported in `restart_required`, and removing it aborted the reload | The section's defaults (text on stderr at Info, the same records); a reload that adds it reconfigures the logger, and one that removes it returns to the defaults. Compiles unchanged. |
 | An `OnChange` callback, and an entry in `Replaced`, on every reload that changed a key under the section | Only when the decoded value differs (`reflect.DeepEqual`); `Changed` still lists the keys. A callback that must run on every touch has no replacement. Compiles unchanged. |
+| `func NewX(infra credo.Infra, repo Repo) *X` with `infra.Logger.Info(…)` | `func NewX(repo Repo) *X`, and `credo.Logger(ctx).Info(…)` in the method. Code without a context takes a logger: `func NewX(log *slog.Logger, repo Repo) *X` with `app.ProvideValue(app.Logger())` once. A constructor that still takes `credo.Infra` does not compile (`undefined: credo.Infra`); one that takes `*slog.Logger` with no binding fails `Finalize`: `di: missing dependency: *x.X → *slog.Logger (not registered); provide *slog.Logger before Finalize`. |
+| `credo.InfraFrom(ctx).Logger` in `Start`, `Ready`, `Shutdown` or a hook | `credo.Logger(ctx)`. |
+| `app.NewInfra(name).Logger` | `app.Logger().With("component", name)`. |
+| `credo.Infra{Logger: l}` passed to a constructor in a test | Drop the argument. To capture a method's records, `ctx := credo.ContextWithLogger(t.Context(), l)`. |
+| A service's records carried `component=<type>` | They carry it only when the service keeps a logger with the key; the logger of a call the App makes on a component still writes it. |
+| A logger taken with `c.Logger()` and kept (a goroutine, a struct field) carried the request's `request_id` and attributes on every record | It carries what the context it writes with carries: pass the context (`log.InfoContext(ctx, …)`), or for work that outlives the request `context.WithoutCancel(ctx)`. Written without a context it carries what the request's context held when it was obtained. |
+| `c.HasRequestLogger()` | Removed. The framework's records about a request go to the logger attached with `c.SetLogger`, else the App's, and carry `request_id` once. |
+| `c.SetLogger(nil)` to return to the App's logger | Panics. A scope that wants the earlier logger keeps the earlier context. |
+| A `Context` from `credo.NewContext`, and `sqldb` or a WebSocket server before `Start`, logged to a text handler on stderr | They log to `slog.Default()`. |
+| Without `websocket.Config.Logger`, a connection's records went to the request's logger | They go to a logger attached to the upgrade request with `c.SetLogger`, else to the server's own, with the request's `request_id` and attributes from the context. |
 
 ## v0.27.0 at a glance
 
