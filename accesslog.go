@@ -39,11 +39,14 @@ func accessLogSilenced(ctx *Context) bool {
 // AccessLogConfig configures the access-log feature installed by
 // [App.UseAccessLog]. The zero value selects every default.
 type AccessLogConfig struct {
-	// Logger is a dedicated sink for access records. nil logs through the
-	// request-scoped logger, which already carries request_id when
-	// [App.UseRequestID] is installed and the handler materialized it; a
-	// dedicated logger never inherits [Context.AddLogAttrs]/[Context.SetLogger]
-	// enrichment, so the framework attaches request_id explicitly.
+	// Logger is a dedicated sink for access records. nil writes them to the
+	// logger attached to the request with [Context.SetLogger], else to the
+	// App's. The record is written with the request's context and carries
+	// request_id explicitly, once whatever the target. A dedicated logger
+	// derived from the App's, such as app.Logger().With("stream", "access"),
+	// also carries what the request's context does, the attributes of
+	// [Context.AddLogAttrs] included; one with a handler of its own receives
+	// nothing from the context but request_id.
 	Logger *slog.Logger
 
 	// MinLevel is the minimum status-derived level a record must reach to be

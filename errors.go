@@ -417,12 +417,12 @@ func (app *App) handleError(err error, ctx *Context) {
 	defer app.recoverErrorPipelinePanic(err, ctx)
 
 	if ctx.Response().Hijacked() {
-		ctx.Logger().LogAttrs(ctx.Request().Context(), slog.LevelWarn,
+		ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelWarn,
 			"credo: error after response hijacked", slog.Any("error", err))
 		return
 	}
 	if ctx.Response().Committed() {
-		ctx.Logger().LogAttrs(ctx.Request().Context(), slog.LevelWarn,
+		ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelWarn,
 			"credo: error after response committed", slog.Any("error", err))
 		return
 	}
@@ -489,7 +489,7 @@ func requestEndOf(err error, c *Context) requestEnd {
 
 func (app *App) recoverErrorPipelinePanic(err error, ctx *Context) {
 	if r := recover(); r != nil {
-		ctx.Logger().LogAttrs(ctx.Request().Context(), slog.LevelError,
+		ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelError,
 			"credo: error pipeline panic", slog.Any("panic", r), slog.Any("error", err))
 		if !ctx.Response().Hijacked() && !ctx.Response().Committed() {
 			// A marshal failure inside panic recovery is deliberately
@@ -520,7 +520,7 @@ func (app *App) logError(err error, status int, ctx *Context) {
 	if cause := internalCause(err); cause != nil {
 		logErr = cause
 	}
-	ctx.Logger().LogAttrs(ctx.Request().Context(), slog.LevelError,
+	ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelError,
 		message, slog.Int("status", status), slog.Any("error", logErr))
 }
 
@@ -540,7 +540,7 @@ func logClientErrorCause(err error, status int, ctx *Context) {
 	if cause == nil {
 		return
 	}
-	ctx.Logger().LogAttrs(ctx.Request().Context(), slog.LevelDebug,
+	ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelDebug,
 		"credo: client error", slog.Int("status", status), slog.Any("error", cause))
 }
 
@@ -616,7 +616,7 @@ func (app *App) renderError(ctx *Context, info *ErrorInfo) {
 	}
 
 	if !isValidHTTPStatus(info.Status) {
-		ctx.Logger().LogAttrs(ctx.Request().Context(), slog.LevelError,
+		ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelError,
 			"credo: ErrorRenderer returned an invalid status",
 			slog.Int("status", info.Status), slog.Any("error", info.Err))
 		info = safeInternalErrorInfo()
@@ -638,7 +638,7 @@ func (app *App) renderError(ctx *Context, info *ErrorInfo) {
 		ctx.Response().exemptJSON = true
 		defer func() { ctx.Response().exemptJSON = false }()
 		if err := writeRenderedError(ctx, info.Status, body); err != nil {
-			ctx.Logger().LogAttrs(ctx.Request().Context(), slog.LevelError,
+			ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelError,
 				"credo: failed to write error response", slog.Any("error", err))
 		}
 		return
@@ -779,7 +779,7 @@ func safeInternalErrorInfo() *ErrorInfo {
 // defaultRenderError writes Credo's default JSON error envelope.
 func defaultRenderError(ctx *Context, info *ErrorInfo) {
 	if err := writeDefaultError(ctx, info); err != nil {
-		ctx.Logger().LogAttrs(ctx.Request().Context(), slog.LevelError,
+		ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelError,
 			"credo: failed to write error response", slog.Any("error", err))
 	}
 }
@@ -826,7 +826,7 @@ func (app *App) noteCatalogMiss(ctx *Context, key MessageKey, code string) {
 	if app == nil || !app.debug {
 		return
 	}
-	ctx.Logger().LogAttrs(ctx.Request().Context(), slog.LevelWarn,
+	ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelWarn,
 		"credo: message key is not in the catalog; the built-in message for the code is rendered",
 		slog.String("key", string(key)), slog.String("code", code), slog.String("route", routeLabel(ctx.route)))
 }
@@ -838,7 +838,7 @@ func (app *App) noteTranslationMiss(ctx *Context, key MessageKey) {
 	if !app.debug {
 		return
 	}
-	ctx.Logger().LogAttrs(ctx.Request().Context(), slog.LevelWarn,
+	ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelWarn,
 		"credo: translation key is not in the catalog; the key is returned as the text: add the key to the catalog or correct it at the call",
 		slog.String("key", string(key)), slog.String("locale", ctx.locale), slog.String("route", routeLabel(ctx.route)))
 }

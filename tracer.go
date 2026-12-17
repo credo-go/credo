@@ -147,7 +147,7 @@ func (app *App) tracerPanicked(c *Context, rvr any) {
 		panic(rvr)
 	}
 	r := c.request.Request
-	c.Logger().LogAttrs(c.Context(), slog.LevelError, "credo: request tracer panicked",
+	c.recordLogger().LogAttrs(c.Context(), slog.LevelError, "credo: request tracer panicked",
 		slog.String("panic", fmt.Sprint(rvr)),
 		slog.String("method", r.Method),
 		slog.String("path", r.URL.Path),

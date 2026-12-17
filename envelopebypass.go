@@ -40,7 +40,7 @@ func (app *App) warnEnvelopeBypass(ctx *Context) {
 			attrs = append(attrs, slog.String("route_name", rt.Name))
 		}
 	}
-	ctx.Logger().LogAttrs(ctx.Request().Context(), slog.LevelWarn,
+	ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelWarn,
 		"credo: response bypassed the success envelope; use ctx.Render or mark the route with MetaRawResponse",
 		attrs...)
 }
