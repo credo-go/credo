@@ -144,6 +144,11 @@ func (h *conformanceLogHandler) WithGroup(string) slog.Handler {
 	return h
 }
 
+// A logger kept past its request is bound to the request's context as it
+// stood when the logger was obtained: written without a context, as a
+// connection's goroutine may write, it carries that request's request_id and
+// attributes; written with another context, it carries that context's, and
+// none of its request's. The next request's logger shares nothing with it.
 func TestContextLifetimeContractSnapshotsLoggerAcrossRequests(t *testing.T) {
 	capture := &conformanceLogCapture{}
 	logger := slog.New(&conformanceLogHandler{capture: capture})
@@ -186,7 +191,19 @@ func TestContextLifetimeContractSnapshotsLoggerAcrossRequests(t *testing.T) {
 		t.Fatalf("next request ID = %q, want request-1", nextRequestID)
 	}
 
-	loggerSnapshot.InfoContext(t.Context(), "connection-finished")
+	loggerSnapshot.Info("connection-finished")
+	loggerSnapshot.InfoContext(t.Context(), "connection-other-context")
+
+	otherLog, ok := capture.find("connection-other-context")
+	if !ok {
+		t.Fatal("connection-other-context log was not captured")
+	}
+	assertConformanceLogAttrs(t, otherLog, map[string]string{"connection_id": "conn-one"})
+	for _, attr := range otherLog.attrs {
+		if attr.Key == "request_id" || attr.Key == "tenant_id" || attr.Key == "user_id" {
+			t.Fatalf("a record written with another context carries its request's %q", attr.Key)
+		}
+	}
 
 	connectionLog, ok := capture.find("connection-finished")
 	if !ok {

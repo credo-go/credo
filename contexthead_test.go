@@ -137,33 +137,63 @@ func TestContextHead_Acceptance(t *testing.T) {
 	}
 }
 
+// Std copies the embedded request only when it lags the head. Under the
+// App's managed server the request's context names the App, so a request
+// that set nothing is in step and Std returns it. Served through ServeHTTP
+// directly, the head is the adapter that names the App, so the first Std
+// copies the request once, and a second does not.
 func TestContextHead_StdCopiesOnlyWhenBehind(t *testing.T) {
-	app := mustNew(t)
-	app.GET("/x", func(c *credo.Context) error {
-		embedded := c.Request().Request
-		if got := c.Request().Std(); got != embedded {
-			t.Error("Std copied a request that already carries the head")
+	for _, managed := range []bool{true, false} {
+		name := "direct"
+		if managed {
+			name = "managed"
 		}
-		c.Set(keyTenant, "acme")
-		first := c.Request().Std()
-		if first == embedded {
-			t.Error("Std did not copy after a Set")
-		}
-		if first != c.Request().Request {
-			t.Error("Std did not install its copy as the embedded request")
-		}
-		if first.Context().Value(keyTenant) != "acme" {
-			t.Error("Std's copy does not carry the head")
-		}
-		if again := c.Request().Std(); again != first {
-			t.Error("a second Std without a new Set copied again")
-		}
-		if c.Request().Request.Context() != c.Context() {
-			t.Error("the installed request lags the head")
-		}
-		return c.Response().NoContent(http.StatusNoContent)
-	})
-	app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x", nil))
+		t.Run(name, func(t *testing.T) {
+			app := mustNew(t)
+			var ran bool
+			app.GET("/x", func(c *credo.Context) error {
+				ran = true
+				embedded := c.Request().Request
+				std := c.Request().Std()
+				switch {
+				case managed && std != embedded:
+					t.Error("Std copied a request that already carries the head")
+				case !managed && std == embedded:
+					t.Error("Std did not copy the request the adapter put behind the head")
+				}
+				if again := c.Request().Std(); again != std {
+					t.Error("a second Std without a Set copied again")
+				}
+				embedded = c.Request().Request
+				c.Set(keyTenant, "acme")
+				first := c.Request().Std()
+				if first == embedded {
+					t.Error("Std did not copy after a Set")
+				}
+				if first != c.Request().Request {
+					t.Error("Std did not install its copy as the embedded request")
+				}
+				if first.Context().Value(keyTenant) != "acme" {
+					t.Error("Std's copy does not carry the head")
+				}
+				if again := c.Request().Std(); again != first {
+					t.Error("a second Std without a new Set copied again")
+				}
+				if c.Request().Request.Context() != c.Context() {
+					t.Error("the installed request lags the head")
+				}
+				return c.Response().NoContent(http.StatusNoContent)
+			})
+			if managed {
+				getManaged(t, serveManaged(t, app), "/x", "")
+			} else {
+				app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x", nil))
+			}
+			if !ran {
+				t.Fatal("the handler did not run")
+			}
+		})
+	}
 }
 
 func TestContextHead_EmbeddedRequestLagsAfterSet(t *testing.T) {

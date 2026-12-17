@@ -103,13 +103,12 @@ var InvoicesSection = config.NewSection[InvoicesConfig]("invoices")
 
 // InvoiceService holds the invoice rules.
 type InvoiceService struct {
-	infra credo.Infra
-	repo  InvoiceRepository
-	cfg   InvoicesConfig
+	repo InvoiceRepository
+	cfg  InvoicesConfig
 }
 
-func NewInvoiceService(infra credo.Infra, repo InvoiceRepository, cfg InvoicesConfig) *InvoiceService {
-	return &InvoiceService{infra: infra, repo: repo, cfg: cfg}
+func NewInvoiceService(repo InvoiceRepository, cfg InvoicesConfig) *InvoiceService {
+	return &InvoiceService{repo: repo, cfg: cfg}
 }
 
 // Get returns the tenant's invoice, and waits for the repository no longer
@@ -125,7 +124,7 @@ func (s *InvoiceService) Add(ctx context.Context, inv *Invoice) error {
 	if err := s.repo.Add(ctx, inv); err != nil {
 		return err
 	}
-	s.infra.Logger.InfoContext(ctx, "invoice added", "tenant", inv.TenantID, "invoice", inv.ID)
+	credo.Logger(ctx).Info("invoice added", "tenant", inv.TenantID, "invoice", inv.ID) //nolint:sloglint // the logger is bound to ctx
 	return nil
 }
 
@@ -384,6 +383,21 @@ func TestCreateInvoice_Logs(t *testing.T) {
 	})
 }
 
+func TestInvoiceService_AddLogs(t *testing.T) {
+	buf := testutil.NewLogBuffer()
+	ctx := credo.ContextWithLogger(t.Context(), slog.New(buf.Handler()))
+	svc := NewInvoiceService(newFakeInvoices(), InvoicesConfig{LookupTimeout: time.Second})
+
+	if err := svc.Add(ctx, &Invoice{ID: "inv-1", TenantID: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	buf.AssertHas(t, testutil.LogEntry{
+		Level:   "INFO",
+		Message: "invoice added",
+		Attrs:   map[string]any{"tenant": "acme", "invoice": "inv-1"},
+	})
+}
+
 // stalledInvoices is a repository whose Find answers only when its context
 // ends.
 type stalledInvoices struct{ InvoiceRepository }
@@ -395,8 +409,7 @@ func (stalledInvoices) Find(ctx context.Context, _, _ string) (*Invoice, error) 
 
 func TestInvoiceService_GetTimesOut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		infra := credo.Infra{Logger: slog.New(slog.DiscardHandler)}
-		svc := NewInvoiceService(infra, stalledInvoices{}, InvoicesConfig{LookupTimeout: 2 * time.Second})
+		svc := NewInvoiceService(stalledInvoices{}, InvoicesConfig{LookupTimeout: 2 * time.Second})
 
 		start := time.Now()
 		_, err := svc.Get(t.Context(), "acme", "inv-1")

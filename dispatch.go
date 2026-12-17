@@ -531,12 +531,13 @@ func (app *App) Mount(pattern string, handler http.Handler) {
 		}
 	}
 
+	mounted, _ := handler.(*App)
 	mountHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveMounted(handler, w, mountChildRequest(r, mountRemainder(r, exact)))
+		serveMounted(handler, w, mountChildRequest(r, mountRemainder(r, exact), mounted))
 	})
 	// Also handle exact pattern match (without trailing path)
 	exactHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveMounted(handler, w, mountChildRequest(r, "/"))
+		serveMounted(handler, w, mountChildRequest(r, "/", mounted))
 	})
 
 	// A prefix with parameters is not text that could be cut off the path, and
@@ -544,10 +545,10 @@ func (app *App) Mount(pattern string, handler http.Handler) {
 	// handlers above.
 	if len(names) > 0 {
 		mountHandler = func(w http.ResponseWriter, r *http.Request) {
-			serveMounted(handler, w, mountParamChildRequest(r, names, mountRemainderBelow(r, segments)))
+			serveMounted(handler, w, mountParamChildRequest(r, names, mountRemainderBelow(r, segments), mounted))
 		}
 		exactHandler = func(w http.ResponseWriter, r *http.Request) {
-			serveMounted(handler, w, mountParamChildRequest(r, names, "/"))
+			serveMounted(handler, w, mountParamChildRequest(r, names, "/", mounted))
 		}
 	}
 
@@ -603,10 +604,36 @@ func serveMounted(handler http.Handler, w http.ResponseWriter, child *http.Reque
 // mountChildRequest creates a child request for a mounted sub-handler.
 // It rewrites the URL path and strips the parent's RouteContext so the
 // child dispatch creates a fresh one — preventing internal params (e.g.
-// _mount) from leaking to child handlers.
-func mountChildRequest(r *http.Request, newPath string) *http.Request {
+// _mount) from leaking to child handlers. A mounted App (app, nil for another
+// handler) is named by the child's context.
+func mountChildRequest(r *http.Request, newPath string, app *App) *http.Request {
 	r2 := rewriteRequest(r, newPath)
-	return r2.WithContext(context.WithValue(r2.Context(), routeCtxKey, (*radix.RouteContext)(nil)))
+	return r2.WithContext(newMountChildContext(r2.Context(), app))
+}
+
+// mountChildContext is the context of a mounted handler's request: it hides
+// the parent's RouteContext and, for a mounted App, names that App, so the
+// child finds its own logger with no adapter. One node does both, the
+// allocation the mount makes for the RouteContext alone.
+type mountChildContext struct {
+	context.Context
+	app *App // the mounted App; nil for another handler
+}
+
+func newMountChildContext(parent context.Context, app *App) context.Context {
+	return &mountChildContext{Context: parent, app: app}
+}
+
+// Value answers the RouteContext key with a nil RouteContext, appKey with the
+// mounted App, and forwards every other key.
+func (m *mountChildContext) Value(key any) any {
+	if key == routeCtxKey {
+		return (*radix.RouteContext)(nil)
+	}
+	if m.app != nil && key == (appKey{}) {
+		return m.app
+	}
+	return m.Context.Value(key)
 }
 
 // mountParamChildRequest creates the child request for a handler mounted
@@ -622,9 +649,9 @@ func mountChildRequest(r *http.Request, newPath string) *http.Request {
 // one an http.ServeMux in front of the app matched, or the child of a
 // parametric mount one level up. A clone inherits the values set so far and
 // keeps its own.
-func mountParamChildRequest(r *http.Request, names []string, newPath string) *http.Request {
+func mountParamChildRequest(r *http.Request, names []string, newPath string, app *App) *http.Request {
 	rctx := getRouteContext(r)
-	child := r.Clone(context.WithValue(r.Context(), routeCtxKey, (*radix.RouteContext)(nil)))
+	child := r.Clone(newMountChildContext(r.Context(), app))
 	if err := wirepath.SetPath(child.URL, newPath); err != nil {
 		child.URL.Path = newPath
 		child.URL.RawPath = ""

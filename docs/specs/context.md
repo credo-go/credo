@@ -6,7 +6,7 @@
 
 ## Overview
 
-`credo.Context` is Credo's HTTP request context: a request-scoped **struct** (not interface) that holds the `*Request`, `*Response`, matched `*Route`, a logger, and the request's current `context.Context`, its head, over which typed keys carry the request's values ([Context head and typed keys](#context-head-and-typed-keys)). `Context()` returns the head; the struct deliberately does **not** itself implement `context.Context`, because its head moves as scopes open and return. Documentation and examples name the parameter `c *credo.Context`, since `ctx` conventionally names a `context.Context`.
+`credo.Context` is Credo's HTTP request context: a request-scoped **struct** (not interface) that holds the `*Request`, `*Response`, matched `*Route`, and the request's current `context.Context`, its head, over which typed keys carry the request's values ([Context head and typed keys](#context-head-and-typed-keys)). `Context()` returns the head; the struct deliberately does **not** itself implement `context.Context`, because its head moves as scopes open and return. Documentation and examples name the parameter `c *credo.Context`, since `ctx` conventionally names a `context.Context`.
 
 A `*Context` kept past its request reads that request's state, never another request's ([Allocation](#allocation)).
 
@@ -35,10 +35,9 @@ func (c *Context) Request() *Request
 func (c *Context) Response() *Response
 func (c *Context) Route() RouteInfo         // the matched route's view; the zero RouteInfo when no route matched (404/405)
 func (c *Context) HasRoute() bool           // true when a route matched; tells a route from the zero view
-func (c *Context) Logger() *slog.Logger    // c.logger → app.logger → framework default (stderr)
-func (c *Context) SetLogger(*slog.Logger)  // replace logger wholesale; derive from Logger() or enrichment (request_id) is silently lost
+func (c *Context) Logger() *slog.Logger    // credo.Logger(c.Context()): the attached logger, else the App's, bound to the request's context
+func (c *Context) SetLogger(*slog.Logger)  // attach a logger to the request's context; panics for nil
 func (c *Context) AddLogAttrs(args ...any) // push attrs onto the request's context: every record written with it carries them
-func (c *Context) HasRequestLogger() bool  // true once a request-scoped logger was set; does not inspect its attributes
 func (c *Context) RequestID() string       // request ID installed by App.UseRequestID; "" without it
 func (c *Context) OriginalPath() string    // client path before any rewriting
 
@@ -57,6 +56,8 @@ func (c *Context) RequireUser[T any]() (T, error) // 401 wrapping ErrUserMissing
 func (c *Context) Context() context.Context
 func RequestID(ctx context.Context) string // the request ID a request's context carries; "" for a nil ctx or one without it
 func ContextWithLogAttrs(ctx context.Context, args ...any) context.Context // a copy whose records carry the attrs; panics for a nil ctx
+func Logger(ctx context.Context) *slog.Logger                              // the attached logger, else the App's, else slog.Default(); bound to ctx; never nil
+func ContextWithLogger(ctx context.Context, l *slog.Logger) context.Context // a copy that carries l; panics for a nil ctx or logger
 ```
 
 ```go
@@ -338,6 +339,25 @@ A context carries a chain of log nodes under one private key: each node adds att
 **A grouped logger** (`WithGroup`) keeps the context's attributes at the root: with a group open they are applied to the output's handler before the logger's steps are replayed, a cost only a grouped logger pays, about eleven allocations and three times the time per record written with an enriched context. Without a group the join adds to a clone of the record and allocates nothing until the record holds more than five attributes.
 
 The join runs in the App's handler, beneath the wrap installed with `UseLogHandler`, so the wrap sees the joined attributes, and a `log` reload keeps them. A record written without a context, as `slog.Logger.Info` writes one, carries the attributes of no context.
+
+### The logger for a context
+
+`credo.Logger(ctx)` returns the logger attached to `ctx`, else the logger of the App that made it — a request's, a worker run's, a call the App makes on a component, a reload callback's, a health check's — bound to `ctx`, so that `Info` writes as `InfoContext(ctx, …)` does and a handler that decides in `Enabled` from the context sees `ctx`. A call with a context of its own writes with that one. It never returns nil, and each call returns a new binding, two small allocations; code that writes many records keeps the logger it obtained. A logger kept past the call writes, without a context, what `ctx` carried when it was obtained, and with another context, that context's: a logger obtained during a request no longer carries the request's attributes by itself.
+
+```go
+func (s *Orders) Create(ctx context.Context, in NewOrder) error {
+    credo.Logger(ctx).Info("order created", "order_id", id) // request_id, tenant_id and the trace on the record
+    return nil
+}
+```
+
+`credo.ContextWithLogger(ctx, l)` attaches a logger, for a test that discards or captures records and for a scope that needs another destination; a logger attached later in a derived context replaces it there. In a handler, `c.SetLogger(l)` is the same attachment for the request, and outlives the scope it was made in as a `c.Set` value does; `c.Logger()` is `credo.Logger(c.Context())`, with no cached binding. A logger attached with a handler of its own receives the context's attributes from the binding, once; one derived from the App's receives them from the App's handler. Both panic for a nil logger, as `slog.New(nil)` does: code with an optional logger writes the `if`.
+
+The framework's records about a request — the error pipeline's, recovery's, the access record, a compression failure, an observer's panic — go to the logger attached to the request, else to the App's, unless a feature has a logger of its own ([http-features spec](http-features.md#observability-contract)).
+
+**Fallback.** A context no App made, and a nil context, give `slog.Default()`, bound to the context when it carries log attributes, so that they are written; an application that wants those records in its own sink writes `slog.SetDefault(app.Logger())` in `main`. A `Context` built with `NewContext` has no App and logs there too. The App's own logger never comes from `slog.Default()`: an App given no logger writes through its own handler, so a second App built after that line does not wrap the first.
+
+**Where a request finds its App.** A request served by the App's managed server names the App in its base context, beneath a `BaseContext` a `WithHTTPServer` callback set, at no cost per request. One served through `ServeHTTP` directly — by a server the App does not manage, `httptest`, a test — carries an adapter embedded in the `Context`, installed only when the request's own context does not name the App: it costs no allocation, and the first `Request.Std()` of such a request copies the request even when it set nothing. A request that set a value before `Std()` copies there anyway, and a request ID is such a value. A child App behind `Mount` is named by the node the mount builds for its request, the one that hides the parent's route context, at no added allocation. The request tracer receives the request as `net/http` delivered it, and the adapter is placed over the context the tracer returns before the head is first handed out.
 
 ## Original Client Path
 

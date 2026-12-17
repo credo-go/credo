@@ -84,18 +84,14 @@ func (app *App) recoverPanic(c *Context, rec *recoverFeature, rvr any) {
 	if rec.stack {
 		stack = internalobserve.StackTrace(rec.stackSize)
 	}
-	// Add request_id explicitly only when the logger does not already carry
-	// it: a dedicated logger never does; c.Logger() does whenever a
-	// request-scoped logger was set.
-	requestID := ""
-	if rec.logger != nil || !c.HasRequestLogger() {
-		requestID = c.RequestID()
-	}
-	attrs := internalobserve.PanicAttrs(rvr, r.Method, r.URL.Path, requestID, stack)
+	// The record carries request_id explicitly, as the access record does:
+	// a dedicated logger gets it from nothing else, and for a logger that
+	// joins the context the one-key rule makes it the only copy.
+	attrs := internalobserve.PanicAttrs(rvr, r.Method, r.URL.Path, c.RequestID(), stack)
 
 	logger := rec.logger
 	if logger == nil {
-		logger = c.Logger()
+		logger = c.recordLogger()
 	}
 	logger.LogAttrs(c.Context(), slog.LevelError, "panic recovered", attrs...)
 

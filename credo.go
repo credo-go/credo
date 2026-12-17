@@ -266,6 +266,7 @@ func assembleApp(
 	}
 	app.root = &Group{registrar: app}
 	app.lifecycle = &lifecycleManager{deps: lifecycleDeps{
+		app:        app,
 		logger:     app.Logger(),
 		container:  c,
 		config:     app.rawConfig,

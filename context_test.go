@@ -23,12 +23,13 @@ func TestContext_SetLogger(t *testing.T) {
 	app := mustNew(t, credo.WithLogger(logger))
 	buf.Reset() // drop the record of the automatic configuration load
 
-	var hasBefore, hasAfter []bool
+	first := true
 	app.PreRouting(func(next credo.Handler) credo.Handler {
 		return func(ctx *credo.Context) error {
-			hasBefore = append(hasBefore, ctx.HasRequestLogger())
-			ctx.SetLogger(ctx.Logger().With("tenant_id", "acme"))
-			hasAfter = append(hasAfter, ctx.HasRequestLogger())
+			if first {
+				first = false
+				ctx.SetLogger(ctx.Logger().With("tenant_id", "acme"))
+			}
 			return next(ctx)
 		}
 	})
@@ -37,28 +38,33 @@ func TestContext_SetLogger(t *testing.T) {
 		return ctx.Response().NoContent(200)
 	})
 
-	// Two requests: the second starts with no request logger of its own.
+	// Two requests: the second attaches nothing and starts with no logger of
+	// the first's.
 	for range 2 {
 		app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
 	}
 
-	for i := range 2 {
-		if hasBefore[i] {
-			t.Errorf("request %d: HasRequestLogger before SetLogger = true, want false", i+1)
-		}
-		if !hasAfter[i] {
-			t.Errorf("request %d: HasRequestLogger after SetLogger = false, want true", i+1)
-		}
+	entries := parseJSONLines(t, buf.Bytes())
+	if len(entries) != 2 {
+		t.Fatalf("records = %d, want 2\nraw: %s", len(entries), buf.String())
 	}
+	if entries[0]["tenant_id"] != "acme" {
+		t.Errorf("first request: tenant_id = %v, want acme (the attached logger)", entries[0]["tenant_id"])
+	}
+	if entries[1]["tenant_id"] != nil {
+		t.Errorf("second request: tenant_id = %v, want none (the first request's logger leaked)", entries[1]["tenant_id"])
+	}
+}
 
-	var entry map[string]any
-	line, _, _ := bytes.Cut(buf.Bytes(), []byte("\n"))
-	if err := json.Unmarshal(line, &entry); err != nil {
-		t.Fatalf("parse log: %v\nraw: %s", err, buf.String())
-	}
-	if entry["tenant_id"] != "acme" {
-		t.Errorf("tenant_id = %v, want acme (handler log should use the request-scoped logger)", entry["tenant_id"])
-	}
+// A nil logger panics in SetLogger, as slog.New(nil) does.
+func TestContext_SetLoggerNilPanics(t *testing.T) {
+	c := credo.NewContext(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "nil *slog.Logger") {
+			t.Errorf("recover() = %v, want a nil logger panic", r)
+		}
+	}()
+	c.SetLogger(nil)
 }
 
 func TestContext_AddLogAttrs(t *testing.T) {
@@ -100,13 +106,14 @@ func TestContext_AddLogAttrs_NoArgsIsNoop(t *testing.T) {
 	app := mustNew(t)
 
 	app.GET("/", func(ctx *credo.Context) error {
+		before := ctx.Context()
 		ctx.AddLogAttrs()
-		if ctx.HasRequestLogger() {
-			t.Error("HasRequestLogger after AddLogAttrs() = true, want false (no-op)")
+		if ctx.Context() != before {
+			t.Error("AddLogAttrs() moved the request's context, want a no-op")
 		}
 		ctx.AddLogAttrs("k", "v")
-		if !ctx.HasRequestLogger() {
-			t.Error("HasRequestLogger after AddLogAttrs(\"k\", \"v\") = false, want true")
+		if ctx.Context() == before {
+			t.Error("AddLogAttrs(\"k\", \"v\") left the request's context as it was")
 		}
 		return ctx.Response().NoContent(200)
 	})
