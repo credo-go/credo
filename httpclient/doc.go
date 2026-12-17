@@ -4,14 +4,14 @@
 //
 // The package is stdlib-only: it imports neither the root credo package nor
 // any third-party library, so it can be used in any Go program. The logger
-// is a plain *slog.Logger (in app code, typically infra.Logger).
+// is a plain *slog.Logger (in app code, typically app.Logger()).
 //
 // # Quick Start
 //
 //	client := httpclient.New(
 //		httpclient.WithTimeout(10*time.Second),
 //		httpclient.WithRetry(),
-//		httpclient.WithLogging(infra.Logger),
+//		httpclient.WithLogging(app.Logger()),
 //	)
 //
 // New returns a *http.Client — anything that accepts one (SDKs, generated

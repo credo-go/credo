@@ -91,7 +91,7 @@ Rejected alternative: an exported `Router`, with `testutil` helpers that set par
 - Enterprise projects have a consistent, predictable structure
 - Once the planned CLI exists, its scaffold removes the layered structure's boilerplate
 - Small projects can avoid unnecessary ceremony
-- Domain types and services hold no HTTP or request types; services depend on Credo only for infrastructure and data-access types such as the `credo.Infra` carrier and store handles, which limits framework lock-in
+- Domain types and services hold no HTTP or request types; services depend on Credo only for infrastructure and data-access calls such as `credo.Logger` and store handles, which limits framework lock-in
 
 **Negative:**
 

@@ -42,7 +42,7 @@ func WithRetry(cfg ...RetryConfig) Option {
 }
 
 // WithLogging enables structured outbound logging through the given logger
-// (in app code, typically infra.Logger). See [NewLoggingTransport] for the
+// (in app code, typically app.Logger()). See [NewLoggingTransport] for the
 // attributes and level mapping. Panics if logger is nil (config misuse).
 func WithLogging(logger *slog.Logger) Option {
 	if logger == nil {

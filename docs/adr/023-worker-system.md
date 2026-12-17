@@ -185,7 +185,7 @@ Every started worker writes exactly one `worker started` and one `worker stopped
 
 ### State
 
-The shutdown deadline is the application's; there is no worker-specific shutdown timeout, which would only create ambiguity about which deadline wins. `WorkerStatusFailed` is permanent until the application restarts; there is no paused state and no per-worker cancellation. Runner state is guarded by a mutex rather than an `atomic.Value`, whose stores must share one concrete type. The registry logs through `App.Logger()` with `module=worker`, and each worker's records carry `component=worker:<name>`, rather than through a logger registered in DI, which would let services bypass the per-service logger of `credo.Infra`. Timing tests use `testing/synctest` instead of a clock abstraction that production code would carry only for tests.
+The shutdown deadline is the application's; there is no worker-specific shutdown timeout, which would only create ambiguity about which deadline wins. `WorkerStatusFailed` is permanent until the application restarts; there is no paused state and no per-worker cancellation. Runner state is guarded by a mutex rather than an `atomic.Value`, whose stores must share one concrete type. The registry logs through `App.Logger()` with `module=worker`, and each worker's records carry `component=worker:<name>`, rather than through a logger registered in DI, which would make the framework's records depend on an application binding. Timing tests use `testing/synctest` instead of a clock abstraction that production code would carry only for tests.
 
 ## Rejected Alternatives
 

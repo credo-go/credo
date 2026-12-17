@@ -357,6 +357,14 @@ The framework's records about a request — the error pipeline's, recovery's, th
 
 **Fallback.** A context no App made, and a nil context, give `slog.Default()`, bound to the context when it carries log attributes, so that they are written; an application that wants those records in its own sink writes `slog.SetDefault(app.Logger())` in `main`. A `Context` built with `NewContext` has no App and logs there too. The App's own logger never comes from `slog.Default()`: an App given no logger writes through its own handler, so a second App built after that line does not wrap the first.
 
+**Three limits.** A service that records a metric still takes `metric.MeterProvider` in its constructor: an instrument is created once and kept. A service's records during a request carry no `component=<type>` unless the service keeps a logger with the key (`app.Logger().With("component", "orders")`); the framework writes `component` only with the logger of a call the App makes on a component. And a record written without a context carries no enrichment, whichever logger writes it: `s.log.Info(…)` on a kept logger writes no `request_id`, where `s.log.InfoContext(ctx, …)` and `credo.Logger(ctx).Info(…)` write the context's.
+
+**A goroutine the application starts** keeps the enrichment when its context derives from the request's with `context.WithoutCancel(ctx)`, which keeps the values and drops the cancellation; one started with `context.Background()` carries nothing of the request, and `credo.Logger` gives it `slog.Default()`.
+
+```go
+go audit(context.WithoutCancel(c.Context()), entry) // its records carry request_id and tenant_id
+```
+
 **Where a request finds its App.** A request served by the App's managed server names the App in its base context, beneath a `BaseContext` a `WithHTTPServer` callback set, at no cost per request. One served through `ServeHTTP` directly — by a server the App does not manage, `httptest`, a test — carries an adapter embedded in the `Context`, installed only when the request's own context does not name the App: it costs no allocation, and the first `Request.Std()` of such a request copies the request even when it set nothing. A request that set a value before `Std()` copies there anyway, and a request ID is such a value. A child App behind `Mount` is named by the node the mount builds for its request, the one that hides the parent's route context, at no added allocation. The request tracer receives the request as `net/http` delivered it, and the adapter is placed over the context the tracer returns before the head is first handed out.
 
 ## Original Client Path

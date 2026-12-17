@@ -12,7 +12,7 @@ It is built as a **composable `http.RoundTripper` chain**, not a custom client i
 
 - `httpclient.New(opts...)` returns a plain `*http.Client` — everything that accepts an `http.Client` (SDKs, generated API clients, stdlib helpers) works unchanged.
 - Each concern is an `http.RoundTripper` wrapper, individually exported so users can compose them onto an existing transport.
-- The package is **stdlib-only**: it imports neither the root `credo` package nor any third-party library. The logger is a plain `*slog.Logger` (in app code, typically `infra.Logger`).
+- The package is **stdlib-only**: it imports neither the root `credo` package nor any third-party library. The logger is a plain `*slog.Logger` (in app code, typically `app.Logger()`).
 
 [ADR-014](../adr/014-observability.md) records why tracing an outbound call is the observability module's transport; the package's own design rationale is in [Design Decisions](#design-decisions).
 
@@ -133,7 +133,7 @@ The package writes no `traceparent` and creates no span. Tracing an outbound cal
 3. **POST not retried by default** — non-idempotent retries cause duplicate side effects (double payments). Users who have idempotency keys can opt in via `RetryIf`.
 4. **Returned response over wrapped error on exhaustion** — keeps stdlib semantics (`resp, nil` for HTTP-level failures); callers already must check status codes.
 5. **Query string, userinfo and fragment stripped from logs** — they routinely carry secrets (`?api_key=`, signed URLs, basic-auth credentials). Scheme, host and path are enough for diagnostics.
-6. **Stdlib-only, logger injected** — no `credo` import keeps the dependency direction clean (feature packages may import root, but this one needs nothing from it); `infra.Logger` is passed by the user at wiring time.
+6. **Stdlib-only, logger injected** — no `credo` import keeps the dependency direction clean (feature packages may import root, but this one needs nothing from it); `app.Logger()` is passed by the user at wiring time.
 7. **Plain DI registration** — an outbound client sits at an application boundary, so the application constructs it and binds it: `app.ProvideValue[*http.Client]`, or a wrapper type per client when it needs several. No `app.HTTPClient()` sugar.
 8. **QUERY redirect policy at the client seam** — retry without redirect correctness would still permit a silent method change. A small `CheckRedirect` policy restores only QUERY's method, replayable body, and body headers; a custom redirect transport would duplicate security-sensitive stdlib behavior.
 9. **`Retry-After` honored within the configured bound** — a server that names its wait is retried no sooner than it asks, so the retry is not spent while it is still unavailable. A wait beyond `MaxDelay` or the request's deadline is not taken: the caller gets the 503 at once and decides. Rejected: honoring any value, which lets a server hold a request for as long as it names; ignoring the header, which retries before the server is back.
