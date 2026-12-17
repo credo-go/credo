@@ -58,9 +58,25 @@ type headScope struct {
 	lastParent context.Context
 }
 
-// initHead makes ctx the head of a new request and forgets every value.
+// initHead makes r's context the head of a new request and forgets every
+// value.
+//
+// When r's context does not name the App — a request served through
+// App.ServeHTTP directly, not by the App's managed server, whose base context
+// names it — the head is the adapter the Context embeds, over that context,
+// so Logger(c.Context()) finds the App. The embedded request then lags the
+// head, and the first Std installs one copy. initHead runs at construction
+// and again after the request tracer's start, and nothing hands the head out
+// between the two (the tracer receives the request as net/http delivered
+// it), so re-parenting the adapter changes no context anyone holds.
 func (c *Context) initHead(r *http.Request) {
 	c.head = r.Context()
+	inStep := true
+	if app := c.app; app != nil && appFrom(c.head) != app {
+		c.adapter = appContext{Context: c.head, app: app}
+		c.head = &c.adapter
+		inStep = false
+	}
 	c.scope = headScope{base: c.head}
 	clear(c.values)
 	c.values = c.values[:0]
@@ -68,7 +84,10 @@ func (c *Context) initHead(r *http.Request) {
 	c.pending = false
 	c.headGen++
 	c.installed = r
-	c.installedGen = c.headGen
+	c.installedGen = 0 // never a headGen: the next Std installs a copy
+	if inStep {
+		c.installedGen = c.headGen
+	}
 }
 
 // Set stores val under key for the rest of the request. The value is a node
@@ -361,7 +380,7 @@ func (c *Context) foreignRequest() {
 		}
 	}
 	if flag.CompareAndSwap(false, true) {
-		c.baseLogger().LogAttrs(c.head, slog.LevelWarn,
+		c.recordLogger().LogAttrs(c.head, slog.LevelWarn,
 			"credo: c.Request().Request was replaced; the request's context is unchanged. "+
 				"Open a scope with c.Within(ctx, next) to change the context, and take the standard request with c.Request().Std()",
 			slog.String("route", pattern))

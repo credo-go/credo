@@ -156,24 +156,16 @@ func (f *accessLogFeature) Observe(ex *Exchange) {
 	// or inside a scope.
 	ctx := c.Context()
 
-	// The target logger depends only on the configuration and the request
-	// logger, never on the exchange, so it is selected first.
+	// The target: the configured logger, else the logger attached to the
+	// request, else the App's. It depends only on the configuration and the
+	// request, never on the exchange, so it is selected first. The record
+	// carries request_id explicitly: a configured logger with a handler of its
+	// own gets it from nothing else, and for a target that joins the context
+	// the one-key rule makes it the only copy, with no attribute slice grown
+	// for it.
 	logger := f.logger
-	explicitRequestID := true
-	switch {
-	case f.logger != nil:
-		// A configured logger never carries request-scoped enrichment;
-		// attach the ID explicitly.
-	case c.logger != nil:
-		// A materialized request logger already carries request_id
-		// (derivation contract on Context.SetLogger).
-		logger = c.logger
-		explicitRequestID = false
-	default:
-		// No materialized request logger: log through the base logger with
-		// an explicit request_id, so the deferred enrichment stays unpaid
-		// for handlers that never log.
-		logger = c.baseLogger()
+	if logger == nil {
+		logger = c.recordLogger()
 	}
 
 	// Without a result filter nobody sees the record but the logger, so a
@@ -200,9 +192,7 @@ func (f *accessLogFeature) Observe(ex *Exchange) {
 		RemoteAddr:   c.request.RealIP(),
 		UserAgent:    r.UserAgent(),
 	}
-	if explicitRequestID {
-		rec.RequestID = c.RequestID()
-	}
+	rec.RequestID = c.RequestID()
 	var attrs []slog.Attr
 	if f.attrs != nil {
 		attrs = f.runAttrs(ex)

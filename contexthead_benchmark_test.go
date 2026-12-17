@@ -65,8 +65,15 @@ func BenchmarkContextHead_NestedChain(b *testing.B) {
 
 // BenchmarkContextHead_EmptyScopeThenStd prices a scope that sets nothing —
 // a deadline middleware's — followed by a handler that hands the request to
-// stdlib code.
+// stdlib code. Under the App's managed server the request's context names the
+// App and the Std copies nothing; served through ServeHTTP directly, the head
+// is the adapter that names the App, and the Std copies the request once.
 func BenchmarkContextHead_EmptyScopeThenStd(b *testing.B) {
+	b.Run("Managed", func(b *testing.B) { benchEmptyScopeThenStd(b, true) })
+	b.Run("Direct", func(b *testing.B) { benchEmptyScopeThenStd(b, false) })
+}
+
+func benchEmptyScopeThenStd(b *testing.B, managed bool) {
 	app := mustNewBench(b)
 	scope := func(next credo.Handler) credo.Handler {
 		return func(c *credo.Context) error {
@@ -88,6 +95,9 @@ func BenchmarkContextHead_EmptyScopeThenStd(b *testing.B) {
 	}, scope)
 
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	if managed {
+		r = r.WithContext(credo.ManagedRequestContext(r.Context(), app))
+	}
 	benchExpect(b, app, r, http.StatusNoContent, "")
 	w := newNoopResponseWriter()
 	b.ReportAllocs()

@@ -1,6 +1,7 @@
 package credo
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"reflect"
@@ -45,4 +46,11 @@ func SameRouteView(a, b RouteInfo) bool {
 		a.Pattern == b.Pattern && a.Host == b.Host && a.Name == b.Name &&
 		a.Kind == b.Kind && a.AutoHead == b.AutoHead && a.RegisteredAt == b.RegisteredAt &&
 		a.route == b.route && reflect.DeepEqual(a.meta, b.meta)
+}
+
+// ManagedRequestContext returns ctx naming app, as the base context of the
+// requests the App's managed server serves names it, so a benchmark served
+// through ServeHTTP measures a managed server's request.
+func ManagedRequestContext(ctx context.Context, app *App) context.Context {
+	return context.WithValue(ctx, appKey{}, app)
 }

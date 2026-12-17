@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/credo-go/credo"
 )
@@ -195,4 +197,54 @@ func lineWith(text, needle string) string {
 		}
 	}
 	return ""
+}
+
+// serveManaged serves app with ServeContext on a loopback listener, the
+// App's managed server, and returns its base URL; the server stops when the
+// test ends.
+func serveManaged(t *testing.T, app *credo.App) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- app.ServeContext(ctx, l) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("ServeContext did not return")
+		}
+	})
+	url := "http://" + l.Addr().String()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if app.Addr() != nil {
+			return url
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the server did not start")
+	return ""
+}
+
+// getManaged runs one GET of url+path against a managed server, with
+// requestID as its incoming request ID when it is not empty.
+func getManaged(t *testing.T, url, path, requestID string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requestID != "" {
+		req.Header.Set("X-Request-Id", requestID)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
 }

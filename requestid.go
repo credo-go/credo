@@ -107,7 +107,6 @@ func (f *requestIDFeature) apply(c *Context) {
 	id := internalrequestid.Resolve(c.request.Header.Get(f.header), f.limit, f.generator)
 	c.setRequestID(id)
 	c.response.Header().Set(f.header, id)
-	c.pendingLogAttrID = id
 }
 
 // setRequestID pushes a log node that carries id over the head: a node of a

@@ -255,14 +255,14 @@ Without it, the module's first `MustResolve` panics while `newInvoicesApp` build
 
 ## Log Records
 
-`testutil.WithLogBuffer` routes the App's logger, and with it every `credo.Infra` logger the container hands a constructor, to a `testutil.LogBuffer`. The service records each invoice it adds:
+`testutil.WithLogBuffer` routes the App's logger, and with it every logger derived from it and the logger `credo.Logger(ctx)` returns for a request's context, to a `testutil.LogBuffer`. The service records each invoice it adds:
 
 ```go
 func (s *InvoiceService) Add(ctx context.Context, inv *Invoice) error {
     if err := s.repo.Add(ctx, inv); err != nil {
         return err
     }
-    s.infra.Logger.InfoContext(ctx, "invoice added", "tenant", inv.TenantID, "invoice", inv.ID)
+    credo.Logger(ctx).Info("invoice added", "tenant", inv.TenantID, "invoice", inv.ID)
     return nil
 }
 ```
@@ -285,6 +285,27 @@ func TestCreateInvoice_Logs(t *testing.T) {
 ```
 
 `AssertNotHas` fails when a record matches, and `AssertEmpty` when any record was captured. Without `WithLogBuffer`, the test App's logger discards every record.
+
+A test that builds the service directly, with no App, attaches the buffer to the context it passes, and `credo.Logger(ctx)` returns it:
+
+```go
+func TestInvoiceService_AddLogs(t *testing.T) {
+    buf := testutil.NewLogBuffer()
+    ctx := credo.ContextWithLogger(t.Context(), slog.New(buf.Handler()))
+    svc := NewInvoiceService(newFakeInvoices(), InvoicesConfig{LookupTimeout: time.Second})
+
+    if err := svc.Add(ctx, &Invoice{ID: "inv-1", TenantID: "acme"}); err != nil {
+        t.Fatal(err)
+    }
+    buf.AssertHas(t, testutil.LogEntry{
+        Level:   "INFO",
+        Message: "invoice added",
+        Attrs:   map[string]any{"tenant": "acme", "invoice": "inv-1"},
+    })
+}
+```
+
+Without an attached logger, a context no App made logs to `slog.Default()`, so a service test that passes `t.Context()` writes its records there.
 
 ---
 
@@ -312,8 +333,7 @@ func (stalledInvoices) Find(ctx context.Context, _, _ string) (*Invoice, error) 
 
 func TestInvoiceService_GetTimesOut(t *testing.T) {
     synctest.Test(t, func(t *testing.T) {
-        infra := credo.Infra{Logger: slog.New(slog.DiscardHandler)}
-        svc := NewInvoiceService(infra, stalledInvoices{}, InvoicesConfig{LookupTimeout: 2 * time.Second})
+        svc := NewInvoiceService(stalledInvoices{}, InvoicesConfig{LookupTimeout: 2 * time.Second})
 
         start := time.Now()
         _, err := svc.Get(t.Context(), "acme", "inv-1")

@@ -13,7 +13,7 @@ import (
 )
 
 // Context is the request-scoped struct that holds the Request, Response,
-// matched Route, logger, and the request's values.
+// matched Route and the request's values.
 //
 // Each request gets its own Context, one allocation that holds its Request,
 // its Response and the first route parameters. A *Context kept past its
@@ -35,16 +35,12 @@ type Context struct {
 	request  Request
 	response Response
 	route    *Route
-	logger   *slog.Logger
+	// adapter names the App on a request whose own context does not, one
+	// served through App.ServeHTTP directly; see initHead.
+	adapter appContext
 	// mountRouteCtx is the pooled RouteContext a mount's handler is given,
 	// set by dispatch for the mount's chain only (see dispatch).
 	mountRouteCtx *radix.RouteContext
-	// pendingLogAttrID defers the request ID tier's logger enrichment: the
-	// enriched logger (base.With("request_id", …)) is only built when
-	// Logger() is first called, so requests whose handlers never log skip
-	// the With allocations entirely. Framework emitters read it directly
-	// and attach the ID as an explicit attribute instead of materializing.
-	pendingLogAttrID string
 	// locale and localeState hold the lazily resolved request locale: the
 	// detector runs on the first Locale/translation access and the result is
 	// memoized for the request (see resolveLocale).
@@ -88,8 +84,8 @@ const (
 // request missing: no route ([Context.Route] is nil and there are no route
 // parameters), no request ID unless one is set, no translation (the
 // locale is empty and [Context.T] returns its key), no trusted proxies
-// ([Request.RealIP] and [Request.Scheme] read the peer alone), the package
-// default logger, the framework's default JSON profile and multipart memory
+// ([Request.RealIP] and [Request.Scheme] read the peer alone), [slog.Default]
+// as its logger unless one is attached, the framework's default JSON profile and multipart memory
 // limit, no strict body decoding, and no success renderer ([Context.Render]
 // writes plain JSON). Nothing finalizes it: a returned error is not rendered,
 // and no observer or access record sees the request.
@@ -158,90 +154,90 @@ func (c *Context) HasRoute() bool {
 	return c.route != nil
 }
 
-// Logger returns the request-scoped logger: the one set by the request ID
-// feature ([App.UseRequestID]), [Context.SetLogger] or [Context.AddLogAttrs],
-// else the App's logger ([WithLogger]). A Context built with [NewContext] has
-// no App and falls back to the framework default logger, a text handler
-// writing to stderr. Logger never returns nil.
+// Logger returns the logger for the request, [Logger](c.Context()): the
+// logger attached with [Context.SetLogger] or [ContextWithLogger], else the
+// App's, bound to the request's context, so that Info writes as
+// InfoContext(c.Context(), …) does and its records carry the request ID and
+// the attributes of [Context.AddLogAttrs]. A Context built with [NewContext]
+// has no App and logs to [slog.Default]. Logger never returns nil.
+//
+// The logger is bound to the context as it stands at the call. A logger kept
+// past a later [Context.AddLogAttrs] shows the later attribute on a record
+// written with c.Context(), and written without a context it shows what the
+// request's context carried when it was obtained. Each call returns a new
+// binding, two small allocations.
 func (c *Context) Logger() *slog.Logger {
-	if c.logger == nil && c.pendingLogAttrID != "" {
-		// Deferred request ID enrichment (see pendingLogAttrID): pay the
-		// With cost only when the logger is actually used.
-		c.logger = c.baseLogger().With("request_id", c.pendingLogAttrID)
-	}
-	if c.logger != nil {
-		return c.logger
-	}
-	return c.baseLogger()
+	return Logger(c.Context())
 }
 
-// baseLogger returns the app logger (or the package default) without any
-// request-scoped enrichment.
+// recordLogger returns the logger a framework record about the request is
+// written with, as LogAttrs(c.Context(), …): the logger attached to the
+// request, else the App's (slog.Default() for a Context without an App),
+// bound only when its handler does not join the context itself.
+func (c *Context) recordLogger() *slog.Logger {
+	l := c.baseLogger()
+	if n := c.logNode(); n != nil && n.logger != nil {
+		l = n.logger
+	}
+	if joinsItself(l.Handler()) {
+		return l
+	}
+	return bindLogger(l, c.Context())
+}
+
+// baseLogger returns the App's logger, or slog.Default() for a Context
+// without an App.
 func (c *Context) baseLogger() *slog.Logger {
 	if c.app != nil {
 		return c.app.Logger()
 	}
-	return defaultLogger
+	return slog.Default()
 }
 
-// SetLogger replaces the request-scoped logger for the remainder of this
-// request. It is the wholesale-replacement API: reach for it when the
-// logger itself must change (different handler, level, or destination).
-// To add request-bound attributes, prefer [Context.AddLogAttrs].
+// SetLogger attaches l to the request's context for the rest of the request,
+// as [ContextWithLogger] attaches one to a context: [Context.Logger] and
+// [Logger] return it, and the framework's records about the request, the
+// access record and the recovery record included unless they have a logger
+// of their own, go to it. It is for a destination of its own — a handler, a
+// level, an output; to add attributes, use [Context.AddLogAttrs].
 //
-// When replacing, derive the new logger from [Context.Logger] so existing
-// enrichment is preserved:
+// The request's attributes and request ID reach l's records written with the
+// request's context, whether l derives from the App's logger or has a handler
+// of its own. Like a value set with [Context.Set], the attachment outlives the
+// scope it was made in.
 //
-//	c.SetLogger(c.Logger().With("tenant_id", tenantID))
-//
-// A logger built from scratch silently drops attributes added earlier —
-// including the request_id added by the request ID tier — from all
-// subsequent log output (handler logs and the access log). The framework
-// cannot detect this; if you must start from a fresh logger, re-attach the
-// ID via [Context.RequestID].
-//
-// A Context is one allocation per request and is not reused, so the
-// replacement does not reach another request.
+// SetLogger panics for a nil logger, as slog.New(nil) does.
 func (c *Context) SetLogger(l *slog.Logger) {
-	c.logger = l
+	if l == nil {
+		panic("credo: Context.SetLogger: nil *slog.Logger")
+	}
+	c.setValue(logNodeKey{}, c.logNode().withLogger(l))
 }
 
-// AddLogAttrs adds attributes to the request-scoped logger for the
-// remainder of this request. The new logger is derived from
-// [Context.Logger], so enrichment added earlier — such as the request_id
-// attribute — is preserved by construction. args are key-value pairs as
-// accepted by [slog.Logger.With]:
+// AddLogAttrs adds attributes to every record written with the request's
+// context for the rest of the request: a handler's, a service's that keeps a
+// logger derived from the App's, a framework module's, the access record.
+// args are key-value pairs and Attrs as [slog.Logger.With] takes them:
 //
 //	c.AddLogAttrs("tenant_id", tenantID)
 //
-// Prefer this over [Context.SetLogger] when the goal is to add attributes
-// rather than replace the logger. Calling it with no arguments is a no-op.
+// It pushes a node onto the request's context, as [Context.Set] pushes a
+// value, so the attributes outlive the scope they were added in, and a
+// context taken before the call does not carry them. [ContextWithLogAttrs] is
+// the same for a context.Context. The one-key rule and the cost of a grouped
+// logger are described there. Calling AddLogAttrs with no arguments is a
+// no-op.
 func (c *Context) AddLogAttrs(args ...any) {
 	if len(args) == 0 {
 		return
 	}
 	c.setValue(logNodeKey{}, c.logNode().child(argsToAttrs(args)))
-	c.logger = c.Logger().With(args...)
 }
 
 // logNode returns the innermost log node of the request's head, nil for none.
 func (c *Context) logNode() *logNode {
 	n, _ := c.lookup(logNodeKey{}).(*logNode)
 	return n
-}
-
-// HasRequestLogger reports whether [Context.Logger] returns (or, for the
-// request ID tier's deferred enrichment, will return on first use) a
-// request-scoped logger — one set by the request ID feature
-// ([App.UseRequestID]), [Context.SetLogger], or [Context.AddLogAttrs]. It
-// does not inspect the logger's attributes.
-//
-// The framework's log emitters (access log, panic recovery) use it as a
-// convention-based signal: under the derivation contract documented on
-// [Context.SetLogger], a request-scoped logger is assumed to already carry
-// request_id, so the emitters skip adding the attribute explicitly.
-func (c *Context) HasRequestLogger() bool {
-	return c.logger != nil || c.pendingLogAttrID != ""
 }
 
 // RequestID returns the current request ID. It returns an empty string

@@ -153,6 +153,10 @@ type lifecycleManager struct {
 // preparation, the server build, a reload, the scoped Infra) it holds a
 // function value.
 type lifecycleDeps struct {
+	// app is the App the requests' base context names, so that Logger finds
+	// it with no per-request cost.
+	app *App
+
 	// logger is the App's logger; never nil.
 	logger *slog.Logger
 
@@ -653,10 +657,15 @@ func (lm *lifecycleManager) finishRun(run *startRun, err error) {
 
 // openSession creates the session context and the requests' base context,
 // and stores the server, nil under App.Start, made to serve its requests
-// under that base.
+// under that base. The base names the App, so a request finds the App's
+// logger at no cost per request, and its Context needs no adapter.
 func (lm *lifecycleManager) openSession(srv *http.Server) {
 	appCtx, appCancel := context.WithCancel(context.Background())
-	requests, cancelRequests := context.WithCancelCause(context.Background())
+	base := context.Background()
+	if lm.deps.app != nil {
+		base = context.WithValue(base, appKey{}, lm.deps.app)
+	}
+	requests, cancelRequests := context.WithCancelCause(base)
 	if srv != nil {
 		serveUnder(srv, requests)
 	}
@@ -671,7 +680,8 @@ func (lm *lifecycleManager) openSession(srv *http.Server) {
 
 // serveUnder makes base the parent of every request srv serves, beneath the
 // BaseContext a WithHTTPServer callback set, whose values the requests keep:
-// cancelling base cancels them with its cause.
+// cancelling base cancels them with its cause. The App base names is named
+// beneath the callback's context too, once per listener.
 func serveUnder(srv *http.Server, base context.Context) {
 	inner := srv.BaseContext
 	if inner == nil {
@@ -688,6 +698,9 @@ func serveUnder(srv *http.Server, base context.Context) {
 		// Released when base ends: the drain cancels it, or the session
 		// is cleared once the server has stopped.
 		context.AfterFunc(base, func() { cancel(context.Cause(base)) })
+		if app := appFrom(base); app != nil {
+			return context.WithValue(ctx, appKey{}, app)
+		}
 		return ctx
 	}
 }
