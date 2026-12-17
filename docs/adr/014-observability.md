@@ -19,7 +19,7 @@ Credo treats observability in two layers:
    - reload metrics: a `credo_reload_total{result}` counter and a reload-duration histogram ([ADR-020](020-reload-and-partial-config-reload.md#observability))
    - telemetry-wide cost guardrails, sampling and no-op defaults based on the real adapters (distinct from the access log's `MinLevel`/`ResultFilter`)
 
-When tracing and metrics land, they follow the wrap + pin strategy ([ADR-002](002-code-acquisition-strategy.md)): OpenTelemetry and Prometheus remain external, version-pinned libraries in a module of their own, and the root package imports none of their packages, the API included. `credo.Infra` stays logger-only, and the root gains the seams the module needs (The `Infra` shape and the seams v1 freezes).
+When tracing and metrics land, they follow the wrap + pin strategy ([ADR-002](002-code-acquisition-strategy.md)): OpenTelemetry and Prometheus remain external, version-pinned libraries in a module of their own, and the root package imports none of their packages, the API included. No framework carrier reaches a constructor, and the root gains the seams the module needs (The `Infra` shape and the seams v1 freezes).
 
 ### Observers read the request's values
 

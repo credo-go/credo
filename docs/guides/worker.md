@@ -158,12 +158,11 @@ Important points:
 A small job needs only a small type: anything whose `Run(ctx context.Context) error` method implements `credo.Worker` is a worker.
 
 ```go
-// Heartbeat logs a line every 30 seconds until the worker stops.
-type Heartbeat struct {
-    log *slog.Logger
-}
+// Heartbeat logs a line every 30 seconds until the worker stops. The run's
+// context carries the worker's logger, which writes component=worker:heartbeat.
+type Heartbeat struct{}
 
-func (h Heartbeat) Run(ctx context.Context) error {
+func (Heartbeat) Run(ctx context.Context) error {
     ticker := time.NewTicker(30 * time.Second)
     defer ticker.Stop()
     for {
@@ -171,12 +170,12 @@ func (h Heartbeat) Run(ctx context.Context) error {
         case <-ctx.Done():
             return nil
         case <-ticker.C:
-            h.log.InfoContext(ctx, "still alive")
+            credo.Logger(ctx).Info("still alive")
         }
     }
 }
 
-app.Workers().Continuous("heartbeat", Heartbeat{log: app.Logger()})
+app.Workers().Continuous("heartbeat", Heartbeat{})
 ```
 
 A function you already have needs no type at all: a `func(context.Context) error` is a worker as it is.
@@ -558,7 +557,7 @@ The context passed to `Run` carries the run's metadata. `credo.CurrentWorkerRun(
 ```go
 func (w *InvoiceWorker) Run(ctx context.Context) error {
     run, _ := credo.CurrentWorkerRun(ctx)
-    w.log.InfoContext(ctx, "processing invoices",
+    credo.Logger(ctx).Info("processing invoices",
         "run_id", run.ID, "scheduled_at", run.ScheduledAt)
     return w.repo.ProcessPending(ctx)
 }
@@ -737,7 +736,7 @@ A worker is a type with a `Run` method or a function, so its logic is tested by 
 ```go
 func TestInvoiceWorker(t *testing.T) {
     repo := &fakeInvoices{}
-    w := NewInvoiceWorker(credo.Infra{Logger: slog.New(slog.DiscardHandler)}, repo)
+    w := NewInvoiceWorker(repo)
 
     if err := w.Run(t.Context()); err != nil {
         t.Fatal(err)

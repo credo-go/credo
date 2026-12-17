@@ -679,13 +679,12 @@ Cron expressions are compiled into a `Schedule` at registration; no raw string i
 
 ```go
 type OrderConsumer struct {
-	log    *slog.Logger
 	queue  *Queue
 	orders *OrderService
 }
 
-func NewOrderConsumer(infra credo.Infra, q *Queue, svc *OrderService) *OrderConsumer {
-	return &OrderConsumer{log: infra.Logger, queue: q, orders: svc}
+func NewOrderConsumer(q *Queue, svc *OrderService) *OrderConsumer {
+	return &OrderConsumer{queue: q, orders: svc}
 }
 
 func (w *OrderConsumer) Run(ctx context.Context) error {
@@ -697,7 +696,7 @@ func (w *OrderConsumer) Run(ctx context.Context) error {
 		if err := w.orders.Process(ctx, msg); err != nil {
 			// One bad message must not stop the consumer.
 			run, _ := credo.CurrentWorkerRun(ctx)
-			w.log.ErrorContext(ctx, "process order failed",
+			credo.Logger(ctx).Error("process order failed", // component=worker:order-consumer
 				"error", err, "msg_id", msg.ID, "run_id", run.ID)
 		}
 	}
@@ -728,12 +727,11 @@ func main() {
 
 ```go
 type SessionCleanup struct {
-	log *slog.Logger
-	db  *sqldb.DB
+	db *sqldb.DB
 }
 
-func NewSessionCleanup(infra credo.Infra, db *sqldb.DB) *SessionCleanup {
-	return &SessionCleanup{log: infra.Logger, db: db}
+func NewSessionCleanup(db *sqldb.DB) *SessionCleanup {
+	return &SessionCleanup{db: db}
 }
 
 func (w *SessionCleanup) Run(ctx context.Context) error {
@@ -745,7 +743,7 @@ func (w *SessionCleanup) Run(ctx context.Context) error {
 	}
 	n, _ := result.RowsAffected()
 	run, _ := credo.CurrentWorkerRun(ctx)
-	w.log.InfoContext(ctx, "expired sessions cleaned", "count", n, "run_id", run.ID)
+	credo.Logger(ctx).Info("expired sessions cleaned", "count", n, "run_id", run.ID)
 	return nil
 }
 

@@ -32,7 +32,7 @@ Credo targets enterprise-grade support for mid-to-large scale projects. Clean ar
 
 Credo does not optimize for users manually assembling every framework layer. The framework wires its own infrastructure by documented convention: logging, panic recovery and config bootstrap work with no setup, and request IDs, access logs and health probes are one `Use*` call each ([ADR-010](010-middleware-architecture.md#built-in-http-feature-configuration-criterion)).
 
-At application boundaries, Credo stays explicit. Business dependencies remain visible in constructor signatures, config crosses module boundaries as typed structs via DI, and framework-managed infrastructure is carried through the documented `credo.Infra` type. Those boundaries are typed, reviewable, and override-friendly.
+At application boundaries, Credo stays explicit. Business dependencies remain visible in constructor signatures, config crosses module boundaries as typed structs via DI, and the framework produces no constructor parameter: the logger is read from the call's context with `credo.Logger(ctx)`. Those boundaries are typed, reviewable, and override-friendly.
 
 ### 4. Errors Are Values
 
@@ -44,7 +44,7 @@ Typed APIs are generic, so callers work with typed values instead of runtime typ
 
 ### 6. Observable by Default
 
-Structured `slog` logging works with no setup: each service receives a scoped logger through `credo.Infra`, and panics, server errors and `net/http` server diagnostics are logged as structured records. Request correlation and access records are explicit `Use*` features (goal 3). Tracing and metrics are deferred to the observability release ([ADR-014](014-observability.md)).
+Structured `slog` logging works with no setup: `credo.Logger(ctx)` returns a logger in any layer, a record written with a request's context carries the request's correlation, and panics, server errors and `net/http` server diagnostics are logged as structured records. Request correlation and access records are explicit `Use*` features (goal 3). Tracing and metrics are deferred to the observability release ([ADR-014](014-observability.md)).
 
 ### 7. stdlib as Secondary Priority
 
@@ -70,4 +70,4 @@ Credo tracks the current Go release and builds on its modern standard-library AP
 - Not being stdlib-first contradicts some Go developers' expectations
 - All-in-one structure makes independent use of individual components harder
 - Framework-managed conventions must stay documented and override-friendly
-- Framework lock-in risk (mitigated by the layering of [ADR-003](003-application-architecture.md): business logic lives in services that hold no HTTP or request types, and their framework dependencies are limited to infrastructure and data-access types such as the `credo.Infra` carrier and store handles)
+- Framework lock-in risk (mitigated by the layering of [ADR-003](003-application-architecture.md): business logic lives in services that hold no HTTP or request types, and their framework dependencies are limited to infrastructure and data-access calls such as `credo.Logger` and store handles)

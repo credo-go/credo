@@ -246,7 +246,7 @@ func main() {
     app.Provide(NewMyService)
 }
 
-func NewMyService(infra credo.Infra, cfg AppConfig) *MyService {
+func NewMyService(cfg AppConfig) *MyService {
     // cfg is fully typed — no string keys
     return &MyService{cfg: cfg}
 }

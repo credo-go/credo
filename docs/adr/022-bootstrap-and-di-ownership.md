@@ -12,7 +12,7 @@ Ownership has one more: when it is decided in more than one place, a resource he
 
 ## Decision
 
-Keep the App, typed constructors, the explicit `Infra`, singleton scope, aliases and ordered collections ([ADR-004](004-dependency-injection-and-infra.md)), and fix ownership and coordination around them. The [container spec](../specs/container.md) states the DI rules; the [lifecycle spec](../specs/lifecycle.md) states preparation, the start phase and the drain.
+Keep the App, typed constructors, singleton scope, aliases and ordered collections ([ADR-004](004-dependency-injection-and-infra.md)), and fix ownership and coordination around them. The [container spec](../specs/container.md) states the DI rules; the [lifecycle spec](../specs/lifecycle.md) states preparation, the start phase and the drain.
 
 ### Two freezes and one preparation
 
