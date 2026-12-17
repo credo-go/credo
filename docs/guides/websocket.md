@@ -52,7 +52,7 @@ func main() {
 
 ## Registering the Server
 
-`websocket.New(cfg...)` validates and freezes the configuration and returns the server. It takes zero or one `Config`, copies its slices, performs no I/O and registers nothing; more than one `Config` or an invalid one panics as startup misuse. The server settles its logger in `Start`: `Config.Logger` when set, else the App's logger, which it reads with `credo.InfraFrom` from the `Start` context, else the framework default. Every record it writes carries `module=websocket`.
+`websocket.New(cfg...)` validates and freezes the configuration and returns the server. It takes zero or one `Config`, copies its slices, performs no I/O and registers nothing; more than one `Config` or an invalid one panics as startup misuse. The server settles its logger in `Start`: `Config.Logger` when set, else the App's logger, which it reads with `credo.Logger` from the `Start` context. Every record it writes carries `module=websocket`. A connection's records go to `Config.Logger` when set, else to a logger a middleware attached to the upgrade request with `c.SetLogger`, else to the server's; they carry the upgrade request's `request_id` and the attributes a middleware added.
 
 The server is an **ingress component** by its type, so the App starts it in the start phase and drains it beside the HTTP drain, before the internal components its handlers use, with no registration option. A server that only routes use is handed to `app.Manage(ws)`, as above. A server that controllers take as a dependency is bound instead:
 
@@ -98,7 +98,7 @@ Do not enable `InsecureSkipOriginCheck` merely to make a failed deployment work.
 
 ## Context and Data Access
 
-Use `conn.Context()` for connection work. It is independent of request cancellation but retains request values such as the authenticated user and scoped logger.
+Use `conn.Context()` for connection work. It is independent of request cancellation but retains request values such as the authenticated user and the log enrichment: `credo.Logger(conn.Context())` writes the upgrade request's `request_id` and attributes.
 
 Do not use `*credo.Context` or `*websocket.Conn` after the handler returns: the response cannot be written then, and adapter cleanup owns the connection. Snapshot small immutable values at handler entry:
 
@@ -109,9 +109,9 @@ func eventsHandler(req *credo.Context, conn *websocket.Conn) error {
         return err
     }
     userID := user.ID
-    logger := req.Logger().With("user_id", userID)
+    ctx := credo.ContextWithLogAttrs(conn.Context(), "user_id", userID)
 
-    return serveEvents(conn.Context(), conn, logger, userID)
+    return serveEvents(ctx, conn, userID) // logs through credo.Logger(ctx)
 }
 ```
 

@@ -53,10 +53,12 @@ func dialAndClose(t *testing.T, url string) {
 	}
 }
 
-// TestModuleLogger_RequestLoggerByDefault: without Config.Logger a
-// connection log goes to the request's logger, with connection_id,
-// module=websocket, request_id and the application's enrichment.
-func TestModuleLogger_RequestLoggerByDefault(t *testing.T) {
+// TestModuleLogger_ServerLoggerByDefault: without Config.Logger and with no
+// logger attached to the request, a connection log goes to the server's
+// logger settled in Start, with connection_id, and the upgrade request's
+// context adds request_id and the application's enrichment beside the
+// server's component and module.
+func TestModuleLogger_ServerLoggerByDefault(t *testing.T) {
 	capture := &conformanceLogCapture{}
 	url := moduleLogApp(t, slog.New(&conformanceLogHandler{capture: capture}), Config{})
 	dialAndClose(t, url)
@@ -65,8 +67,55 @@ func TestModuleLogger_RequestLoggerByDefault(t *testing.T) {
 		entry := waitCapturedLog(t, capture, message)
 		assertLogAttrCount(t, entry, "connection_id", 1)
 		assertLogString(t, entry, "module", "websocket")
+		assertLogString(t, entry, "component", "*websocket.Server")
 		assertLogAttrCount(t, entry, "request_id", 1)
 		assertLogString(t, entry, "tenant", "acme")
+	}
+}
+
+// TestModuleLogger_AttachedRequestLoggerTakesTheConnection: a logger a
+// middleware attached to the upgrade request with SetLogger takes the
+// connection's records, with module=websocket, connection_id, the request's
+// request_id and enrichment, and no component; the App's logger receives
+// none of them.
+func TestModuleLogger_AttachedRequestLoggerTakesTheConnection(t *testing.T) {
+	appSink, attachedSink := &conformanceLogCapture{}, &conformanceLogCapture{}
+	app, err := credo.New(credo.WithLogger(slog.New(&conformanceLogHandler{capture: appSink})),
+		credo.WithRawConfig(conformanceRawConfig{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.UseRequestID()
+	attached := slog.New(&conformanceLogHandler{capture: attachedSink})
+	app.PreRouting(func(next credo.Handler) credo.Handler {
+		return func(ctx *credo.Context) error {
+			ctx.SetLogger(attached)
+			ctx.AddLogAttrs(slog.String("tenant", "acme"))
+			return next(ctx)
+		}
+	})
+	server := useTestServer(app, Config{})
+	app.GET("/events", server.Handler(func(_ *credo.Context, conn *Conn) error {
+		_, _, readErr := conn.Read(conn.Context())
+		return readErr
+	}))
+	startTestApp(t, app)
+	httpServer := httptest.NewServer(app)
+	t.Cleanup(httpServer.Close)
+	dialAndClose(t, "ws"+strings.TrimPrefix(httpServer.URL, "http")+"/events")
+
+	for _, message := range []string{"websocket: connection opened", "websocket: connection closed"} {
+		entry := waitCapturedLog(t, attachedSink, message)
+		assertLogAttrCount(t, entry, "connection_id", 1)
+		assertLogString(t, entry, "module", "websocket")
+		assertLogAttrCount(t, entry, "component", 0)
+		assertLogAttrCount(t, entry, "request_id", 1)
+		assertLogString(t, entry, "tenant", "acme")
+	}
+	for _, entry := range appSink.snapshot() {
+		if strings.HasPrefix(entry.message, "websocket: connection") {
+			t.Errorf("the App's logger received %q", entry.message)
+		}
 	}
 }
 

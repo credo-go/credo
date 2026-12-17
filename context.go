@@ -176,8 +176,8 @@ func (c *Context) Logger() *slog.Logger {
 // bound only when its handler does not join the context itself.
 func (c *Context) recordLogger() *slog.Logger {
 	l := c.baseLogger()
-	if n := c.logNode(); n != nil && n.logger != nil {
-		l = n.logger
+	if n := c.logNode(); n != nil && n.Logger != nil {
+		l = n.Logger
 	}
 	if joinsItself(l.Handler()) {
 		return l
@@ -211,7 +211,7 @@ func (c *Context) SetLogger(l *slog.Logger) {
 	if l == nil {
 		panic("credo: Context.SetLogger: nil *slog.Logger")
 	}
-	c.setValue(logNodeKey{}, c.logNode().withLogger(l))
+	c.setValue(logNodeKey{}, c.logNode().WithLogger(l))
 }
 
 // AddLogAttrs adds attributes to every record written with the request's
@@ -231,7 +231,7 @@ func (c *Context) AddLogAttrs(args ...any) {
 	if len(args) == 0 {
 		return
 	}
-	c.setValue(logNodeKey{}, c.logNode().child(argsToAttrs(args)))
+	c.setValue(logNodeKey{}, c.logNode().Child(argsToAttrs(args)))
 }
 
 // logNode returns the innermost log node of the request's head, nil for none.
@@ -247,7 +247,7 @@ func (c *Context) logNode() *logNode {
 // Context reads the same ID with [RequestID].
 func (c *Context) RequestID() string {
 	if n := c.logNode(); n != nil {
-		return n.requestID
+		return n.RequestID
 	}
 	return ""
 }

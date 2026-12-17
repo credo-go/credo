@@ -40,10 +40,14 @@ type Config struct {
 	// Logger is the server's own logger. When set, every log the server
 	// writes goes to it, with module=websocket; each connection log carries
 	// connection_id, and request_id when the request ID feature is active.
-	// When nil, connection logs go to the request's logger, with
-	// module=websocket and connection_id beside the request's attributes,
-	// and the server's own records go to the App's logger, scoped to the
-	// server's component.
+	// When nil, the server's own records go to the App's logger, scoped to
+	// the server's component, and a connection's records go to a logger a
+	// middleware attached to the upgrade request with
+	// [credo.Context.SetLogger], else to the server's. Either way they carry
+	// module=websocket and connection_id and are written with the upgrade
+	// request's values, so a logger derived from the App's adds the
+	// request's request_id and attributes; an attached logger carries no
+	// component.
 	Logger *slog.Logger
 }
 

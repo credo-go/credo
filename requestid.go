@@ -28,7 +28,7 @@ import (
 // the request's log attributes. Only the feature issues an ID.
 func RequestID(ctx context.Context) string {
 	if n := logNodeFrom(ctx); n != nil {
-		return n.requestID
+		return n.RequestID
 	}
 	return ""
 }
@@ -113,7 +113,7 @@ func (f *requestIDFeature) apply(c *Context) {
 // mount's parent or of a base context is inherited, and its request ID
 // replaced.
 func (c *Context) setRequestID(id string) {
-	n := c.logNode().child(nil)
-	n.requestID = id
+	n := c.logNode().Child(nil)
+	n.RequestID = id
 	c.setValue(logNodeKey{}, n)
 }

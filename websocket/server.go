@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"slices"
 	"sync"
 	"time"
@@ -55,8 +54,8 @@ type connectionRecord struct {
 type Server struct {
 	config resolvedConfig
 	// logger is the server's own logger, settled by Start: Config.Logger,
-	// else the App's logger scoped to the server's component, else the
-	// framework default; always with module=websocket. Written under mu
+	// else the logger Start's context carries, the App's scoped to the
+	// server's component; always with module=websocket. Written under mu
 	// before admission opens.
 	logger *slog.Logger
 
@@ -111,8 +110,8 @@ func New(cfg ...Config) *Server {
 // Start opens admission. The App calls it in the start phase; until it has
 // run, the handler refuses every upgrade with an error naming the missing
 // registration. Start settles the server's logger — [Config.Logger], else
-// the App's logger that ctx carries ([credo.Logger]), else the framework
-// default — does no I/O and starts no goroutine; it fails once the server
+// the logger ctx carries ([credo.Logger]), the App's scoped to the server's
+// component — does no I/O and starts no goroutine; it fails once the server
 // has been started or shut down.
 func (s *Server) Start(ctx context.Context) error {
 	s.mu.Lock()
@@ -135,14 +134,11 @@ func (s *Server) Start(ctx context.Context) error {
 func (*Server) IngressTier() {}
 
 // moduleLogger applies the framework module rule: the module's own logger,
-// else the App's, else the framework default, each with module=websocket.
+// else the App's, each with module=websocket.
 func moduleLogger(own, app *slog.Logger) *slog.Logger {
 	logger := own
 	if logger == nil {
 		logger = app
-	}
-	if logger == nil {
-		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	return logger.With("module", "websocket")
 }

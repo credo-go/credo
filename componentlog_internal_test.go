@@ -20,7 +20,7 @@ func (s *componentLoggerSeen) note(ctx context.Context) {
 	defer s.mu.Unlock()
 	var l *slog.Logger
 	if n := logNodeFrom(ctx); n != nil {
-		l = n.logger
+		l = n.Logger
 	}
 	s.loggers = append(s.loggers, l)
 }
