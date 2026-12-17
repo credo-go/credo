@@ -8,11 +8,13 @@
 
 ## Context Log Enrichment
 
-Log enrichment moves into the `context.Context` and `credo.Infra` is removed: the App's log handler adds what a record's context carries, and `credo.Logger(ctx)` returns the logger for a context. The decision is recorded in [ADR-004](docs/adr/004-dependency-injection-and-infra.md#no-infrastructure-carrier), [ADR-008](docs/adr/008-context-design.md#logger) and [ADR-014](docs/adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes); the delivery plan is [docs/plans/context-log-enrichment.md](docs/plans/context-log-enrichment.md).
+Log enrichment travels in the `context.Context` and `credo.Infra` is removed: the App's log handler adds what a record's context carries, and `credo.Logger(ctx)` returns the logger for a context. The decision is recorded in [ADR-004](docs/adr/004-dependency-injection-and-infra.md#no-infrastructure-carrier), [ADR-008](docs/adr/008-context-design.md#logger) and [ADR-014](docs/adr/014-observability.md#the-telemetry-seams-v1-freezes).
 
 - [x] Part A: the spike and the decision record — the join, the accessor and its binding, where a request finds its App, the component's logger, and the measurements (2026-12-16)
 - [x] Part B: context accessors — `Key[T].From`, `Key[T].With` and `credo.RequestID(ctx)` (2026-12-16)
-- [ ] Part C: the join in the App's handler with `ContextWithLogAttrs`; `credo.Logger(ctx)` and `ContextWithLogger`; the framework's own records; lifecycle calls, workers, reload callbacks and health checks; `Infra`, `NewInfra`, `InfraFrom` and `HasRequestLogger` removed; `sqldb` and `websocket`; guides and records
+- [x] Part C: the join in the App's handler with `ContextWithLogAttrs`; `credo.Logger(ctx)` and `ContextWithLogger`; the framework's own records; lifecycle calls, workers, reload callbacks and health checks; `Infra`, `NewInfra`, `InfraFrom` and `HasRequestLogger` removed; `sqldb` and `websocket`; guides and records (2026-12-18)
+- [ ] An attribute or a logger that a scope's context carries stays on the request's records after the scope when `c.AddLogAttrs` or `c.SetLogger` was called inside it, since the node pushed links to the scope's; decide whether the request's own nodes skip a scope's — [Context spec](docs/specs/context.md#log-enrichment)
+- [ ] A logger a component keeps from `credo.Logger(ctx)` in its `Start` stays bound to that call's context, which a record it later writes without a context is written with; settle it with the root-span seam of the observability module — [ADR-014](docs/adr/014-observability.md#the-telemetry-seams-v1-freezes)
 - [ ] A mounted child App that installs `UseRequestID` issues its own ID and writes it over its parent's on the shared response header, so the client's ID and the parent's access record differ; decide whether the child adopts the ID its context carries — [HTTP features spec](docs/specs/http-features.md)
 
 ## Pre-v1 Fixes
@@ -518,7 +520,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [ ] Prometheus metrics registry
 - [ ] `middleware/metrics.go` — request latency histograms
 - [ ] `middleware/tracer.go` — trace ID injection/propagation
-- [x] **`Exchange` against OpenTelemetry's HTTP server conventions** (design question) — decided: the record gains read-only methods for what the conventions read ([ADR-014](docs/adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)); implemented under the [v1 Gate](#v1-gate) (2026-12-08)
+- [x] **`Exchange` against OpenTelemetry's HTTP server conventions** (design question) — decided: the record gains read-only methods for what the conventions read ([ADR-014](docs/adr/014-observability.md#the-telemetry-seams-v1-freezes)); implemented under the [v1 Gate](#v1-gate) (2026-12-08)
 - [ ] Auto-wired on `app.New()` with zero-config defaults
 - [ ] No-op defaults, sampling config, and cost guardrails from day one
 - [ ] The module's features on the seams ADR-014 froze (`UseRequestTracer`, `Workers.UseRunTracer`, `UseLogHandler`, the bound providers): OTLP push beside the Prometheus pull endpoint, SQL statement spans with literal values written as placeholders, spans for outbound HTTP attempts (its transport passed with `httpclient.WithBaseTransport`), cache calls and mail, reload metrics ([ADR-020](docs/adr/020-reload-and-partial-config-reload.md)), and a test exporter that fails a test when a planted marker value reaches an exported span; may ship after v1.0.0
@@ -589,7 +591,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [ ] `app.Subscribe("topic", handler)` registration
 - [ ] Typed in-process events — generics sugar over the channel backend (absorbs the old `app.Emit()`/`app.On()` plan)
 - [ ] Outbox pattern for DB transaction safety (later — `store` + `pubsub` integration)
-- [ ] Span links for message consumers, following the rule [ADR-014](docs/adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes) records
+- [ ] Span links for message consumers, following the rule [ADR-014](docs/adr/014-observability.md#the-telemetry-seams-v1-freezes) records
 - [ ] Backend implementations (demand-driven, one at a time): `pubsub/redis/` first (shares the Redis story with store contracts), then NATS / Kafka
 - [ ] Tests
 - [ ] Update NOTICES
@@ -747,7 +749,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 
 **Must land before v1** (each touches a surface that v1 freezes):
 
-- [x] **Phase 3.5 observability — the `Infra` shape decision** — `credo.Infra` stays logger-only for v1; telemetry reaches a constructor as OpenTelemetry's `trace.TracerProvider` and `metric.MeterProvider`, which the observability module binds as ordinary values; the root package takes no OpenTelemetry type; the tracing wrap is one root hook with two ends at the executor's entry; an unconfigured module installs no hook. Decided by an adapter module and a service written against it, with the evidence in [ADR-014](docs/adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes); ADR-004, ADR-010 and ADR-023 record their part (2026-12-08). The root surface it requires:
+- [x] **Phase 3.5 observability — the `Infra` shape decision** — `credo.Infra` stays logger-only for v1; telemetry reaches a constructor as OpenTelemetry's `trace.TracerProvider` and `metric.MeterProvider`, which the observability module binds as ordinary values; the root package takes no OpenTelemetry type; the tracing wrap is one root hook with two ends at the executor's entry; an unconfigured module installs no hook. Decided by an adapter module and a service written against it, with the evidence in [ADR-014](docs/adr/014-observability.md#the-telemetry-seams-v1-freezes); ADR-004, ADR-010 and ADR-023 record their part (2026-12-08). The root surface it requires:
   - [x] The tracing hook: one registration, called at the executor's entry before the request ID, returning the request's starting context and an end function called after the observers with the final `Exchange`; a panic in either end contained; health probes not passed to it ([ADR-010](docs/adr/010-middleware-architecture.md#framework-features-around-the-user-chain))
   - [x] `Exchange` gains the scheme, the host, the protocol version, the transport peer's address and port, and request and response header values by name, as read-only methods; `error.type` comes from `ErrorCode`, else the status
   - [x] `httpclient`'s manual `traceparent` API (`TraceContext`, `TraceContextFromRequest`, `SetTraceContext`, `GetTraceContext`, `NewTraceTransport`, `WithTracePropagation`) is removed in favour of the module's propagating transport, under its own **BREAKING** heading

@@ -26,6 +26,8 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - `config.Section[T].Key()`: the section's dotted key.
 - `Key[T].From` and `Key[T].With`: a typed key reads its value from any `context.Context` and attaches one to it, for a service, a stdlib handler, a worker's run or a test that holds no `*Context`.
 - `credo.RequestID(ctx)`: the request ID a request's context carries, beside `c.RequestID()`; `""` for a nil context or one without it.
+- `credo.Logger(ctx)`: the logger for a context — the one attached to it, else the logger of the App that made it, else `slog.Default()` — bound to the context, so that `Info` writes as `InfoContext(ctx, …)` does. It never returns nil.
+- `credo.ContextWithLogger(ctx, l)` attaches a logger to a context and `credo.ContextWithLogAttrs(ctx, args...)` adds log attributes to it, as `c.SetLogger` and `c.AddLogAttrs` do for a request.
 
 ### Changed
 
@@ -33,10 +35,18 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - **BREAKING (Go API): `config.Section[T]` is a struct built by `config.NewSection[T](key)`.** `config.Section[T]("k")` becomes `config.NewSection[T]("k")`, a `const` section becomes a `var`, and the untyped-key form `app.GetConfig[T]("app")` and `app.ConfigExists[T]("cache")` takes a declared section or `config.NewSection[T]("app")`. `NewSection[T]("")` panics, and so do `Decode`, `Live` and `Exists` on the zero `Section`, where an empty key returned an error or `false`.
 - The `log` section is optional and live when absent: a reload that adds it reconfigures the logger and one that removes it returns the logger to the defaults, where the first was reported in `restart_required` and the second aborted. `log` is recorded as live and `server` as static whether or not the sources have them, so a read of either the other way fails when the section is absent too.
 - `ReloadResult.Replaced` leaves out a live section whose decoded value did not change (`reflect.DeepEqual`), and its `OnChange` callbacks do not run; its keys stay in `Changed`.
+- A record written with a context carries that context's `request_id` and the attributes added with `c.AddLogAttrs` or `credo.ContextWithLogAttrs`, whichever logger derived from the App's writes it: a service's, a framework module's, the framework's own.
+- **BREAKING (logs): a logger kept from a request no longer carries that request's attributes by itself.** A record it writes with another context carries that context's, and one it writes without a context carries what the request's context held when the logger was obtained.
+- **BREAKING (behavior): `c.SetLogger(nil)` panics**, as `credo.ContextWithLogger` does for a nil logger; a scope that wants the earlier logger keeps the earlier context.
+- **BREAKING (logs): a `Context` without an App (`credo.NewContext`) and a context no App made log to `slog.Default()`**, where the first wrote to a text handler of the framework's own. `sqldb` and the WebSocket server fall back to it too, before their `Start`.
+- Every call the App makes on a component, and every worker run, carries the component's logger (`component=<name>`), read with `credo.Logger(ctx)`. A service's records carry `component` only when the service keeps a logger with the key.
+- **BREAKING (logs): a WebSocket connection's records go to `Config.Logger`, else to a logger attached to the upgrade request with `c.SetLogger`, else to the server's own**, which names the server's component; they went to the request's logger.
 
 ### Removed
 
 - **BREAKING (Go API): `httpclient`'s manual `traceparent` API.** `TraceContext`, `TraceContextFromRequest`, `SetTraceContext`, `GetTraceContext`, `NewTraceTransport` and `WithTracePropagation` go, and the logging transport's `trace_id` attribute with them: the observability module's OpenTelemetry transport, passed with `WithBaseTransport`, propagates the trace, and the logging line is written with the request's context.
+- **BREAKING (Go API): `credo.Infra`, `App.NewInfra` and `credo.InfraFrom`.** The container produces nothing for a constructor parameter: a method logs through `credo.Logger(ctx)`, and code without a context takes a `*slog.Logger` the application binds once with `app.ProvideValue(app.Logger())`.
+- **BREAKING (Go API): `Context.HasRequestLogger`.** The framework's records about a request carry `request_id` once, whichever logger receives them.
 
 ### Fixed
 
