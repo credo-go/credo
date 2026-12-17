@@ -131,6 +131,11 @@ func (app *App) Reload(ctx context.Context) (config.ReloadResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(lifecycleCtx, cancel)()
+	// The callbacks' context names the App, so Logger(ctx) in a callback
+	// returns the App's logger unless the caller attached another.
+	if appFrom(ctx) != app {
+		ctx = context.WithValue(ctx, appKey{}, app)
+	}
 	// The slot's fast path does not consult ctx: a caller that arrives with an
 	// already-cancelled context, or whose context ended while it waited, must
 	// not load a candidate or run a single callback.

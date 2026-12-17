@@ -171,7 +171,7 @@ Managed serving (`Run`, `RunContext`, `ServeContext`) writes one Info line after
 
 ### Server diagnostics (`http.Server.ErrorLog`)
 
-`net/http` reports its own problems — TLS handshake failures, listener accept errors, panics that escape the framework recovery, superfluous `WriteHeader` calls, hijacked-connection writes — through `http.Server.ErrorLog`. Credo wires that to the application logger, so those records arrive as structured entries at `ERROR` with `module=net/http` — `module` names the framework package that wrote a record, as it does for every framework module ([The scoped `Infra` carrier](#the-scoped-infra-carrier)) — instead of going to the standard `log` package's stderr output. The stdlib message text is preserved verbatim (`http: TLS handshake error from …`), so existing greps and alerts keep matching. The redirect listener from `WithHTTPRedirect` shares the same bridge.
+`net/http` reports its own problems — TLS handshake failures, listener accept errors, panics that escape the framework recovery, superfluous `WriteHeader` calls, hijacked-connection writes — through `http.Server.ErrorLog`. Credo wires that to the application logger, so those records arrive as structured entries at `ERROR` with `module=net/http` — `module` names the framework package that wrote a record, as it does for every framework module ([The component's logger](#the-components-logger)) — instead of going to the standard `log` package's stderr output. The stdlib message text is preserved verbatim (`http: TLS handshake error from …`), so existing greps and alerts keep matching. The redirect listener from `WithHTTPRedirect` shares the same bridge.
 
 Two rejections are **not** observable this way: a request that exceeds the header limits (`max_header_bytes` or `max_header_value_count`) is answered with `431 Request Header Fields Too Large`, and an unsupported transfer encoding with `501`, both written straight to the connection by `net/http` without ever reaching `ErrorLog`.
 
@@ -341,15 +341,11 @@ Every context the lifecycle hands out lives as long as its call:
 
 Work that outlives `Start` runs on a goroutine whose context derives from `context.WithoutCancel(ctx)` with its own cancel, which `Shutdown` calls; `Shutdown` is the one stop signal. A loop that keeps `Start`'s context stops as soon as `Start` returns. The session context the App keeps internally is observed only by reload ([`app.Reload`](#appreloadctx-contextcontext-configreloadresult-error)).
 
-### The scoped `Infra` carrier
+### The component's logger
 
-```go
-// InfraFrom returns the scoped Infra of the component whose call ctx belongs
-// to, or the zero Infra outside such a call.
-func InfraFrom(ctx context.Context) credo.Infra
-```
+Every call the App makes on a component — `Start`, `Ready`, `Shutdown` and `Close(ctx)` — every `OnStart` and `OnStop` hook and every run of a worker receives a context carrying the component's logger, read with `credo.Logger(ctx)`, a readiness check included. The logger is the App's with `component=<name>`, derived once per unit, where the name is the component's unit name: the name its readiness entry, a `LifecycleError` and the lifecycle's own records show, the one `credo.ComponentName` sets, else its type as the lifecycle prints it (`*users.Service`), `OnStart[i]`/`OnStop[i]` for a hook and `worker:<name>` for a worker. `context.WithoutCancel` keeps values, so work derived from the `Start` context logs to the same logger. The context of an `OnChange` callback and of a health check names the App, so `credo.Logger(ctx)` there returns the App's logger, or a logger the caller attached ([context spec](context.md#log-enrichment)).
 
-Every call the App makes on a component — `Start`, `Ready`, `Shutdown` and `Close(ctx)` — and every `OnStart` and `OnStop` hook receives a context carrying the component's scoped `Infra`, read with `credo.InfraFrom(ctx)`, a readiness check included. The scoped `Infra` carries the App's logger with `component=<name>`, the component's unit name: the name its readiness entry, a `LifecycleError` and the lifecycle's own records show, the one `credo.ComponentName` sets, else its type as the lifecycle prints it (`*users.Service`), `OnStart[i]`/`OnStop[i]` for a hook and `worker:<name>` for a worker. `context.WithoutCancel` keeps values, so work derived from the `Start` context sees the same `Infra`. Outside such a call `InfraFrom` returns the zero `Infra`, whose logger falls back to the framework default — a call in a handler compiles and logs there, so `InfraFrom`'s godoc names the other two paths: request code logs through `c.Logger()`, the request's logger or else the App's, and a constructor takes `credo.Infra`.
+What describes the operation travels in the context, and what describes the writer stays on the logger: `component` and `module` name the writer. A module that keeps the logger it settled in `Start` therefore writes `component` on every later record, a request's included, and a service a worker calls writes the worker's `component` only on the records it writes with the run's context.
 
 One key names an application part in the framework's records. The logger a constructor receives through an `Infra` parameter writes `component=<name>` too, with the name of the binding it builds — its type as the lifecycle prints it (`*users.Service`), or its `credo.ComponentName` name — and `app.NewInfra(name)`, a scope for code outside a lifecycle call, writes `component=<name>`. `*users.Service` and `*orders.Service` therefore stay apart. `module=<name>` names the framework package that wrote a record — the `http.Server.ErrorLog` bridge's `module=net/http` included — beside `request_id` and `connection_id`. Only framework infrastructure travels in the context, never application services.
 
@@ -527,7 +523,7 @@ Not guaranteed: the mechanisms behind the contract above, as they are now. A rel
 
 ### Components and readiness
 
-- The root installs the scoped `Infra` carrier around each call `internal/di` makes, through an internal hook, and around each readiness check its aggregation runs.
+- The root attaches the component's logger to the context of each call `internal/di` makes, through an internal hook, and to each readiness check its aggregation runs; the logger is derived once per unit and kept.
 - A resource is started once, through its owner: `Container.CallsStart` is false for a plain holder and a borrowed owner.
 - The container records the owner of each resource identity when the owner's value becomes known; the teardown snapshot and the readiness entries read it. The build of a constructor's value checks that the owner came before a plain holder of its resource (`ownerOrderErrorLocked`), and that a plain holder it builds reaches the owner through its constructor's parameters (`unorderedHolderErrorLocked`).
 - `componentReadiness` builds the one check per resource; `planUnit` records `credo.OptionalReadiness()` on the unit, and `componentReadiness` carries it on the resource's check.

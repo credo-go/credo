@@ -35,12 +35,13 @@ import (
 type App struct {
 	// logger is the application-level logger, set via WithLogger.
 	// Used by framework internals (error pipeline, server lifecycle, i18n setup).
-	// Component-scoped loggers (Infra.Logger, component=<name>) are derived
-	// from this. It writes through logOut, which UseLogHandler wraps once
-	// (logWrapped).
-	logger     *slog.Logger
-	logOut     *logOutput
-	logWrapped bool
+	// The loggers of the units the App calls (component=<name>) are derived
+	// from it once each, in componentLogs. It writes through logOut, which
+	// UseLogHandler wraps once (logWrapped).
+	logger        *slog.Logger
+	logOut        *logOutput
+	logWrapped    bool
+	componentLogs *componentLoggers
 
 	// lifecycle owns the state machine, the start phase, the bound server and
 	// session context, the start and stop hooks, and the drain in tiers. The
@@ -116,6 +117,7 @@ func New(opts ...Option) (*App, error) {
 		return nil, err
 	}
 	baseInfra := newInfra(slog.New(&appHandler{out: logOut}))
+	components := &componentLoggers{base: baseInfra.Logger}
 	logAutoLoad(baseInfra.Logger, o.autoLoaded)
 	serverCfg, err := resolveServerConfig(&o)
 	if err != nil {
@@ -125,9 +127,10 @@ func New(opts ...Option) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("credo: invalid trusted proxies: %w", err)
 	}
-	c := buildContainer(o.rawConfig, baseInfra)
+	c := buildContainer(o.rawConfig, baseInfra, components)
 	app := assembleApp(&o, serverCfg, c, baseInfra.Logger, trustedProxies)
 	app.logOut = logOut
+	app.componentLogs = components
 	return app, nil
 }
 
@@ -204,17 +207,17 @@ func resolveServerConfig(o *appOptions) (serverConfig, error) {
 // buildContainer creates the DI container with the framework-provided
 // bindings: Infra auto-injection (Model 1) and the always-available RawConfig
 // (auto-loaded or explicit).
-func buildContainer(rawConfig RawConfig, baseInfra Infra) *di.Container {
+func buildContainer(rawConfig RawConfig, baseInfra Infra, components *componentLoggers) *di.Container {
 	c := di.New()
 	c.SetFrameworkProvider(di.FrameworkProvider{
 		Type: reflect.TypeFor[Infra](),
 		Factory: func(unitName string) any {
-			return Infra{Logger: baseInfra.Logger.With("component", unitName)}
+			return Infra{Logger: components.get(unitName)}
 		},
 	})
 	c.SetLogger(baseInfra.Logger)
 	c.SetCallContext(func(ctx context.Context, unitName string) context.Context {
-		return context.WithValue(ctx, infraKey{}, Infra{Logger: baseInfra.Logger.With("component", unitName)})
+		return ContextWithLogger(ctx, components.get(unitName))
 	})
 	c.MustProvideValue[RawConfig](rawConfig)
 	return c
@@ -273,8 +276,10 @@ func assembleApp(
 		server:     &app.appServer,
 		reloadSlot: &app.reload,
 		prep:       &app.appPrep,
-		newInfra:   app.NewInfra,
-		prepare:    app.prepare,
+		componentLogger: func(name string) *slog.Logger {
+			return app.componentLogs.get(name)
+		},
+		prepare: app.prepare,
 		newServer: func() *http.Server {
 			return buildServer(app.serverCfg, app, app.Logger(), app.configureServer)
 		},

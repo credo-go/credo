@@ -150,7 +150,7 @@ type lifecycleManager struct {
 
 // lifecycleDeps is what the lifecycle manager takes from its App. New builds
 // it from the App's own groups; where the manager needs App behaviour (the
-// preparation, the server build, a reload, the scoped Infra) it holds a
+// preparation, the server build, a reload, a unit's logger) it holds a
 // function value.
 type lifecycleDeps struct {
 	// app is the App the requests' base context names, so that Logger finds
@@ -178,8 +178,9 @@ type lifecycleDeps struct {
 	// to freeze registration.
 	prep *appPrep
 
-	// newInfra returns the scoped Infra of the component name.
-	newInfra func(name string) Infra
+	// componentLogger returns the logger of the unit name: the App's with
+	// component=<name>, derived once.
+	componentLogger func(name string) *slog.Logger
 
 	// prepare returns the App's preparation, running it on first call.
 	prepare func(entry string) *preparation
