@@ -55,16 +55,17 @@ func (h *markHandler) WithGroup(n string) slog.Handler {
 
 type wrapService struct{ log *slog.Logger }
 
-func newWrapService(infra credo.Infra) *wrapService { return &wrapService{log: infra.Logger} }
+func newWrapService(log *slog.Logger) *wrapService { return &wrapService{log: log} }
 
 // TestUseLogHandler_WrapsEveryLogger: with WithLogger, the wrap sees the
 // records of the App's logger, of a logger derived from it before the wrap
-// was installed and of a component's scoped logger, and writes them through
-// the given logger's handler.
+// was installed and of a derived logger a constructor received, and writes
+// them through the given logger's handler.
 func TestUseLogHandler_WrapsEveryLogger(t *testing.T) {
 	var own bytes.Buffer
 	app := mustNew(t, credo.WithLogger(slog.New(slog.NewTextHandler(&own, nil))))
 	before := app.Logger().With("k", "v")
+	app.ProvideValue(app.Logger().With("component", "wrap"))
 	app.Provide(newWrapService)
 
 	wrap, seen := markWrap()
@@ -83,7 +84,7 @@ func TestUseLogHandler_WrapsEveryLogger(t *testing.T) {
 			t.Fatalf("a record did not go through the wrap: %s", line)
 		}
 	}
-	if !strings.Contains(own.String(), "k=v") || !strings.Contains(own.String(), "component=*credo_test.wrapService") {
+	if !strings.Contains(own.String(), "k=v") || !strings.Contains(own.String(), "component=wrap") {
 		t.Fatalf("derived attributes lost:\n%s", own.String())
 	}
 }

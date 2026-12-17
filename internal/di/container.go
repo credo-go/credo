@@ -51,9 +51,6 @@ type Container struct {
 	unreached      map[reflect.Type]string
 	unreachedOrder []reflect.Type
 	dropped        map[reflect.Type]string
-	// frameworkProviders produces constructor parameters the framework injects
-	// without a registration (credo.Infra, Model 1). Written at setup only.
-	frameworkProviders map[reflect.Type]FrameworkProvider
 	// callContext derives the context of a teardown call; see
 	// SetCallContext. Written at setup only.
 	callContext func(ctx context.Context, unitName string) context.Context
@@ -146,9 +143,8 @@ func New() *Container {
 		unreached:      make(map[reflect.Type]string),
 		dropped:        make(map[reflect.Type]string),
 
-		frameworkProviders: make(map[reflect.Type]FrameworkProvider),
-		logger:             slog.New(slog.DiscardHandler),
-		buildDone:          make(chan struct{}, 1),
+		logger:    slog.New(slog.DiscardHandler),
+		buildDone: make(chan struct{}, 1),
 	}
 }
 
@@ -250,4 +246,21 @@ func (c *Container) closedLocked(op string, types ...reflect.Type) error {
 		return misuse(op, types, "called after the container was finalized by %s; %s", c.trigger.By,
 			c.trigger.Remedy)
 	}
+}
+
+// SetCallContext installs the function that derives the context of every
+// teardown call the container makes on a component — Shutdown or Close —
+// from the drain context and the unit's name. The root attaches the
+// component's logger to it. Must be called before any Shutdown; nil leaves
+// the context as it is.
+func (c *Container) SetCallContext(fn func(ctx context.Context, unitName string) context.Context) {
+	c.callContext = fn
+}
+
+// callCtx returns the context of a call on u.
+func (c *Container) callCtx(ctx context.Context, u *Unit) context.Context {
+	if c.callContext == nil {
+		return ctx
+	}
+	return c.callContext(ctx, u.Name())
 }

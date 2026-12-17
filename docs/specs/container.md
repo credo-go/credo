@@ -1,51 +1,46 @@
-# DI Container & credo.Infra Spec
+# DI Container Spec
 
-**Status:** Implemented (beta) **Package:** `internal/di/`; root `di.go`, `component.go`, `infra.go`, `dierrors.go`, `lifecycle_error.go` **ADR:** [ADR-003](../adr/003-application-architecture.md), [ADR-004](../adr/004-dependency-injection-and-infra.md), [ADR-022](../adr/022-bootstrap-and-di-ownership.md), [ADR-024](../adr/024-lifecycle-components.md) **Guide:** [Dependency injection guide](../guides/dependency-injection.md) **Sources:** samber/do (MIT)
+**Status:** Implemented (beta) **Package:** `internal/di/`; root `di.go`, `component.go`, `dierrors.go`, `lifecycle_error.go` **ADR:** [ADR-003](../adr/003-application-architecture.md), [ADR-004](../adr/004-dependency-injection-and-infra.md), [ADR-022](../adr/022-bootstrap-and-di-ownership.md), [ADR-024](../adr/024-lifecycle-components.md) **Guide:** [Dependency injection guide](../guides/dependency-injection.md) **Sources:** samber/do (MIT)
 
-> **Normative:** the sections [credo.Infra --- Explicit Infrastructure Carrier](#credoinfra-----explicit-infrastructure-carrier), [Injection Models](#injection-models), [API Surface](#api-surface) and [Sequential Bootstrap](#sequential-bootstrap). The others illustrate the contract or describe current behaviour, which is not guaranteed.
+> **Normative:** the sections [Logging](#logging), [Constructors](#constructors), [API Surface](#api-surface) and [Sequential Bootstrap](#sequential-bootstrap). The others illustrate the contract or describe current behaviour, which is not guaranteed.
 
-This spec states the DI container: its surface, registration and its options, `Finalize` and the three error phases, resolution, resource identity, the container's part in teardown, `credo.Infra`, and the [sequential bootstrap](#sequential-bootstrap) with its documented order. Preparation, the start phase and the drain sequence are the [lifecycle spec](lifecycle.md)'s.
+This spec states the DI container: its surface, registration and its options, `Finalize` and the three error phases, resolution, resource identity, the container's part in teardown, how a service obtains its logger, and the [sequential bootstrap](#sequential-bootstrap) with its documented order. Preparation, the start phase and the drain sequence are the [lifecycle spec](lifecycle.md)'s.
 
 ## Overview
 
-Credo's DI system has two parts: a generics-based container in `internal/di`, adapted from samber/do and exposed as methods on `*App` — `app.Provide(constructor)`, `app.BindMany[I, T]()`, `app.Resolve[T]()`, `app.ResolveAll[I]()` — with no code generation; and `credo.Infra`, a framework-managed carrier defined in the root package, which the container produces for a constructor parameter while it stays visible in the constructor's signature. The container is Credo-specific, not a standalone DI library ([ADR-004](../adr/004-dependency-injection-and-infra.md)).
+Credo's DI system is a generics-based container in `internal/di`, adapted from samber/do and exposed as methods on `*App` — `app.Provide(constructor)`, `app.BindMany[I, T]()`, `app.Resolve[T]()`, `app.ResolveAll[I]()` — with no code generation. Every constructor parameter is a binding, an alias or a collection: the container produces nothing for a parameter by itself, and the one binding the framework makes is `credo.RawConfig`. The container is Credo-specific, not a standalone DI library ([ADR-004](../adr/004-dependency-injection-and-infra.md)).
 
 ## Goals
 
 1. **Generics over reflection**: `Resolve[T]` is fully compile-time typed. `Provide`'s `constructor` parameter is necessarily `any` (Go cannot express "a function with arbitrary parameters"), so its signature is checked at the `Provide` call and the dependency graph when the container is finalized. Reflection stays on the cold path ([Registration](#registration-root-package)).
-2. **Framework-managed infrastructure, explicit boundary**: `credo.Infra` is a visible constructor parameter; services do not receive hidden field population or struct-tag injection.
+2. **Explicit boundary**: a constructor's parameters are its dependencies; services do not receive hidden field population, struct-tag injection or a parameter the framework produces.
 3. **Composition root first**: registrations, then resolution, whose first call finalizes the container ([Resolution](#resolution-root-package)).
-4. **Always available**: `credo.Infra` works without a configured logger ([below](#always-available-default-logger-fallback)).
+4. **Logging without a registration**: `credo.Logger(ctx)` returns a logger for any context, so a service logs without a binding ([Logging](#logging)).
 5. **Single lifecycle: Singleton**: One instance per container lifetime.
 6. **Ordered interface collections**: Components can depend on `[]I` when startup wiring needs an ordered set of implementations (hooks, senders, subscribers) without named services or keyed lookups.
 
-## credo.Infra --- Explicit Infrastructure Carrier
+## Logging
 
-### Definition
-
-`credo.Infra` is a framework-defined, non-extensible struct in the **root package**. It carries infrastructure that most services need:
+A service obtains its logger from the context of the call it serves, not from its constructor:
 
 ```go
-// root package (credo)
-type Infra struct {
-    _ struct{} // forces keyed literals so new fields can be added compatibly
+func NewUserService(repo *UserRepo) *UserService { return &UserService{repo: repo} }
 
-    Logger *slog.Logger
+func (s *UserService) Create(ctx context.Context, in NewUser) error {
+    // ...
+    credo.Logger(ctx).Info("user created", "user_id", id)
+    return nil
 }
 ```
 
-Users cannot add fields to `Infra`. The framework defines the set, and v1 freezes it logger-only. Metrics and tracing are not on `Infra`: a service that measures a step takes OpenTelemetry's `trace.TracerProvider` or `metric.MeterProvider` as a constructor dependency, bound by the observability module ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)). The keyed-literal guard (`_ struct{}`) keeps a field added after v1 compatible with existing `credo.Infra{Logger: ...}` literals.
+`credo.Logger(ctx)` returns the logger a request or a call the App makes on a component carries, else the App's, and never nil; a record written with the context carries the request's `request_id` and the attributes a middleware added ([context spec](context.md#log-enrichment)). Code without a context — a domain package that imports nothing from Credo, a loop the application starts — takes a `*slog.Logger` as an ordinary dependency: wired by hand it is passed `app.Logger()`, and under DI the application binds it once:
 
-### Always Available (Default-Logger Fallback)
+```go
+app.ProvideValue(app.Logger())
+app.Provide(billing.New) // func New(log *slog.Logger, repo Repo) *Billing
+```
 
-When no logger is configured, the framework produces `Infra` with a safe fallback:
-
-- `Logger`: a framework-owned stderr logger (deliberately independent of `slog.SetDefault`, so framework behavior does not change under global mutable state)
-
-This guarantees:
-
-- **Tests work without container setup.** Construct a service directly, pass a custom `Infra{Logger: testLogger}`. No panics.
-- **Gradual opt-in.** Services work immediately; observability is layered on when ready.
+The binding plans no lifecycle work and takes no option. A logger kept that way carries a request's enrichment on a record written with the request's context (`log.InfoContext(ctx, …)`), since every logger derived from the App's passes through the App's handler. A service's records carry `component=<name>` only when it keeps such a logger and adds the key itself (`app.Logger().With("component", "billing")`).
 
 ### Log Keys
 
@@ -53,44 +48,18 @@ The framework's records use four keys to say where a record comes from or what i
 
 | Key | Names | Written by |
 | --- | --- | --- |
-| `component` | the application part a record comes from or is about | the lifecycle's records; the scoped `Infra` of a component's call ([The Context Carrier](#the-context-carrier)); a constructor's `Infra` logger; `app.NewInfra(name)`; a worker's records |
+| `component` | the application part a record comes from or is about | the lifecycle's records; the logger a call the App makes on a component carries ([The Component's Logger](#the-components-logger)); a worker's records |
 | `module` | the framework package that wrote the record | every framework module (`module=websocket`, `module=sqldb`, `module=worker`); the `http.Server.ErrorLog` bridge (`module=net/http`) |
-| `request_id` | the request | the request's logger under `UseRequestID` |
+| `request_id` | the request | every record written with the request's context under `UseRequestID` |
 | `connection_id` | a WebSocket connection | the WebSocket server's connection records |
 
-When the container produces `Infra` for a constructor, its Logger is scoped with the name of the binding the constructor builds — its type as the lifecycle prints it, or its `credo.ComponentName` name:
+`component` and `module` name the writer and are `With` steps of its logger; `request_id` describes the operation and travels in the context ([ADR-004](../adr/004-dependency-injection-and-infra.md#the-logger-travels-in-the-context)). The framework's machine-read records name their event class with `otel.event.name` — the access record `credo.http.access`, the worker's `worker failed` line `credo.worker.failed` — and plain diagnostics carry none ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)).
 
-```go
-// Container internally does, for app.Provide(users.NewService):
-infra.Logger = appLogger.With("component", "*users.Service")
+### The Component's Logger
 
-// and for app.Provide(NewPrimaryDB, credo.ComponentName("primary")):
-infra.Logger = appLogger.With("component", "primary")
-```
+Every call the App makes on a component — `Start`, `Ready`, `Shutdown`, the `Close` of a `credo.CloseOnShutdown()` binding, and the `OnStart` and `OnStop` hooks — receives a context carrying the component's logger: the App's logger with `component=<name>`, derived once per unit, where the name is the component's unit name, which its readiness entry, a `LifecycleError` and the lifecycle's records show and `credo.ComponentName` sets. `credo.Logger(ctx)` returns it. The root attaches it to the context of each call `internal/di` makes, through an internal hook, and of each readiness check the aggregation runs. `context.WithoutCancel` keeps values, so work derived from the `Start` context logs to the same logger. Only runtime infrastructure and request metadata travel in the context, never an application service; the [lifecycle spec](lifecycle.md#the-components-logger) states the logger's place in the start walk and the drain.
 
-`appLogger` is the App's logger — writing through the handler of the one `credo.WithLogger` configures, else the one built from the `log` section, wrapped by `App.UseLogHandler` when the observability module installs it — captured at `credo.New`; a `*slog.Logger` binding in the container is never consulted. `*users.Service` and `*orders.Service` therefore stay apart, and a component's records from its constructor and the lifecycle's records about it share one key and value. For code outside the DI container — middleware factories, startup helpers, manually created workers — `app.NewInfra(name)` returns an Infra whose Logger is scoped with `component=name`; it is nil-safe, falling back to the framework default logger when the App has no logger configured:
-
-```go
-rbacMW := rbac.NewMiddleware(app.NewInfra("rbac")) // logs component=rbac
-```
-
-The framework's machine-read records name their event class with `otel.event.name` — the access record `credo.http.access`, the worker's `worker failed` line `credo.worker.failed` — and plain diagnostics carry none ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)).
-
-### The Context Carrier
-
-```go
-// InfraFrom returns the Infra the App scoped to the component whose call
-// received ctx, or the zero Infra outside such a call.
-func InfraFrom(ctx context.Context) Infra
-```
-
-Every call the App makes on a component — `Start`, `Ready`, `Shutdown`, the `Close` of a `credo.CloseOnShutdown()` binding, and the `OnStart` and `OnStop` hooks — receives a context carrying the component's scoped `Infra`: the App's logger with `component=<name>`, the component's unit name, which its readiness entry, a `LifecycleError` and the lifecycle's records show and `credo.ComponentName` sets. The root installs it around each call `internal/di` makes, through an internal hook, and around each readiness check the aggregation runs. Outside such a call `InfraFrom` returns the zero `Infra`, whose logger falls back to the framework default. `context.WithoutCancel` keeps values, so work derived from the `Start` context sees the same `Infra`. Only framework infrastructure travels in the context, never an application service. Request code logs through `c.Logger()`, and a constructor takes `credo.Infra`; the [lifecycle spec](lifecycle.md) states the carrier's place in the start walk and the drain.
-
-A framework module whose value is built outside the App and started by it takes an optional logger in its own configuration (`websocket.Config.Logger`; `sqldb.WithLogger(l)` for the database's `Start`, [store spec](store.md#logging)) and otherwise uses the App's, in this precedence: the logger given to the module, unscoped; then `InfraFrom(ctx).Logger`; then the framework default. Every record a module writes carries `module=<name>`, added with `Logger.With`, whichever logger it goes to. The App's own subsystems — the `Use*` features and the worker registry — log to the App's logger and are outside the rule; `httpclient` takes a `*slog.Logger` and does not import the root package.
-
-### Config Is Not in Infra
-
-Config is not part of `credo.Infra`; typed config sections are constructor parameters ([ADR-005](../adr/005-configuration-architecture.md#config-is-not-in-infra)).
+A framework module whose value is built outside the App and started by it takes an optional logger in its own configuration (`websocket.Config.Logger`; `sqldb.WithLogger(l)` for the database's `Start`, [store spec](store.md#logging)) and otherwise uses the App's, in this precedence: the logger given to the module, unscoped; then `credo.Logger(ctx)` of its `Start` call. Every record a module writes carries `module=<name>`, added with `Logger.With`, whichever logger it goes to. The App's own subsystems — the `Use*` features and the worker registry — log to the App's logger and are outside the rule; `httpclient` takes a `*slog.Logger` and does not import the root package.
 
 ### What Goes Where
 
@@ -99,53 +68,25 @@ Config is not part of `credo.Infra`; typed config sections are constructor param
 | DB connections | Constructor param | Behavior-defining, must be mockable |
 | Repositories | Constructor param | Behavior-defining |
 | Domain services | Constructor param | Behavior-defining |
-| Typed config struct | Constructor param | Structural, read at startup |
-| Logger | `infra.Logger` (via `credo.Infra`) | Ubiquitous, cross-cutting |
+| Typed config struct | Constructor param ([ADR-005](../adr/005-configuration-architecture.md)) | Structural, read at startup |
+| Logger | `credo.Logger(ctx)` in a method; a `*slog.Logger` the application binds, for code without a context | Correlated with the call it serves |
 | Metrics / Tracer | Constructor param (`trace.TracerProvider`, `metric.MeterProvider`) | Bound by the observability module ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)) |
 | i18n | App (`UseI18n`) | [ADR-013](../adr/013-internationalization.md) |
-| Request ID | Context | `ctx.RequestID()` --- per-request |
+| Request ID | Context | `credo.RequestID(ctx)` --- per-request |
 
-## Injection Models
+## Constructors
 
-The container supports two injection models. Developers choose per-service.
+Every constructor parameter is resolved from the container: a binding, an alias, or the collection of a `[]I` parameter. The container inspects the constructor's signature at registration and produces nothing for a parameter by itself, so a parameter whose type has no binding is a missing dependency, which `Finalize` reports with the binding that needs it:
 
-### The Infra Parameter
-
-Convention: `credo.Infra` is the first parameter, like `context.Context`.
-
-```go
-func NewUserService(infra credo.Infra, repo *UserRepo, db *sql.DB) *UserService {
-    infra.Logger.Info("user service initialized")
-    return &UserService{
-        infra: infra,
-        repo:  repo,
-        db:    db,
-    }
-}
+```text
+di: missing dependency: *billing.Billing → *slog.Logger (not registered); provide *slog.Logger before Finalize
 ```
-
-Best for services needing infrastructure alongside business dependencies.
-
-### Pure Constructor Injection (No Infra)
-
-Services that don't need infrastructure simply omit `credo.Infra`:
 
 ```go
 func NewUserRepo(db *sql.DB) *UserRepo {
     return &UserRepo{db: db}
 }
 ```
-
-The container resolves all parameters normally. No Infra magic.
-
-### Container Detection Logic
-
-The container inspects the constructor signature at registration time. Each parameter is checked independently:
-
-1. Parameter type is `credo.Infra` --- **the Infra parameter**: produced specially (scoped Logger, default-logger fallback), never resolved from a registration. Convention: place `credo.Infra` as the first parameter.
-2. Otherwise --- **Pure constructor injection**: parameter resolved normally from the container.
-
-The root package registers `credo.Infra` with the container as a framework-provided type, so producing it is one map lookup per constructor parameter on the cold path --- no extra reflection beyond what the container already does for constructor inspection.
 
 ## API Surface
 
@@ -335,7 +276,7 @@ The `constructor` parameter accepts any function whose parameters are resolvable
 // All valid constructor signatures:
 func NewUserRepo(db *sql.DB) *UserRepo
 func NewUserRepo(db *sql.DB) (*UserRepo, error)
-func NewUserRepo(infra credo.Infra, db *sql.DB) (*UserRepo, error)
+func NewUserRepo(db *sql.DB, cfg RepoConfig) (*UserRepo, error)
 ```
 
 Constructor parameter types are inspected via reflection at registration time and matched against registered types. The first construction of each singleton invokes the constructor with `reflect.Value.Call`; a variadic constructor is called with `CallSlice`, its last parameter resolved as the collection `[]I` (the `BindMany` entries of `I`, or none), as the worker forms call it. A constructor that returns a nil interface, pointer, func or chan, with no error, fails its build: `di: constructing *Mailer: the constructor returned a nil *Mailer; return a value, or an error`. Resolving a built singleton afterwards is a map lookup with no `reflect.Value` call; `ResolveAll` assembles its slice with reflection on each call.
@@ -703,7 +644,7 @@ The package documentation's "Panics and Errors" names three phases:
 
 ## Design Decisions
 
-- The DI surface, `credo.Infra`, the registration options and several instances of one type: [ADR-004](../adr/004-dependency-injection-and-infra.md).
+- The DI surface, the logger outside the container, the registration options and several instances of one type: [ADR-004](../adr/004-dependency-injection-and-infra.md).
 - The bootstrap phases, the registration window that ends at the first resolution, terminal construction, closing admission and the dependency-ordered, bounded teardown: [ADR-022](../adr/022-bootstrap-and-di-ownership.md).
 - Components, tiers, ownership and resource identity: [ADR-024](../adr/024-lifecycle-components.md).
 
@@ -733,13 +674,13 @@ The dependency bookkeeping and the teardown diagnostics were reviewed against [s
 
 ## File Layout
 
-The container is `internal/di` — registration, resolution and validation, and the component registry the start walk and the drain run on — and its public API is the root package's `di.go`, `component.go`, `infra.go`, `dierrors.go` and `lifecycle_error.go`.
+The container is `internal/di` — registration, resolution and validation, and the component registry the start walk and the drain run on — and its public API is the root package's `di.go`, `component.go`, `dierrors.go` and `lifecycle_error.go`.
 
 ## Examples
 
 The bootstrap as a whole is the [Documented Order](#documented-order) example; aliasing and collections are shown with their API above.
 
-### Service with Infra
+### A Service That Logs
 
 ```go
 type UserStore interface {
@@ -747,16 +688,15 @@ type UserStore interface {
 }
 
 type UserService struct {
-    infra credo.Infra
-    repo  UserStore
+    repo UserStore
 }
 
-func NewUserService(infra credo.Infra, repo UserStore) *UserService {
-    return &UserService{infra: infra, repo: repo}
+func NewUserService(repo UserStore) *UserService {
+    return &UserService{repo: repo}
 }
 
 func (s *UserService) Create(ctx context.Context, input CreateUserInput) (*User, error) {
-    s.infra.Logger.InfoContext(ctx, "creating user", "email", input.Email)
+    credo.Logger(ctx).Info("creating user", "email", input.Email)
 
     user, err := s.repo.Create(ctx, input)
     if err != nil {
@@ -776,7 +716,7 @@ func (fakeUserStore) Create(_ context.Context, input CreateUserInput) (*User, er
 }
 
 func TestUserService_Create(t *testing.T) {
-    svc := NewUserService(credo.Infra{Logger: slog.New(slog.DiscardHandler)}, fakeUserStore{})
+    svc := NewUserService(fakeUserStore{})
 
     user, err := svc.Create(t.Context(), CreateUserInput{Email: "alice@example.com"})
     if err != nil {
@@ -788,4 +728,4 @@ func TestUserService_Create(t *testing.T) {
 }
 ```
 
-Infra is a plain struct --- construct it directly, no ceremony. Set the Logger your test needs to observe; a zero-value `Infra{}` leaves Logger nil (the default-logger fallback applies only to container-produced Infra).
+The constructor takes the test's fakes and nothing else. A test that captures the records attaches a logger to the context it passes: `credo.ContextWithLogger(t.Context(), slog.New(handler))`; without one, the records go to `slog.Default()`.

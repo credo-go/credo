@@ -13,7 +13,6 @@ Credo's container exists to wire application components at startup:
 - services
 - controllers
 - typed config structs
-- framework-managed infrastructure via `credo.Infra`
 
 Credo's DI is intentionally simple:
 
@@ -131,16 +130,15 @@ func (r *PgUserRepository) FindByID(ctx context.Context, id string) (*User, erro
 }
 
 type UserService struct {
-    infra credo.Infra
-    repo  UserRepository
+    repo UserRepository
 }
 
-func NewUserService(infra credo.Infra, repo UserRepository) *UserService {
-    infra.Logger.Info("user service initialized")
-    return &UserService{infra: infra, repo: repo}
+func NewUserService(repo UserRepository) *UserService {
+    return &UserService{repo: repo}
 }
 
 func (s *UserService) FindByID(ctx context.Context, id string) (*User, error) {
+    credo.Logger(ctx).Debug("finding user", "user_id", id)
     return s.repo.FindByID(ctx, id)
 }
 
@@ -287,9 +285,7 @@ The rules:
 
 ## Constructors
 
-Credo supports two constructor shapes:
-
-### Pure constructor injection
+A constructor lists its dependencies, and every parameter is resolved from the container: a binding, an alias or a `[]I` collection. The container produces nothing for a parameter by itself.
 
 ```go
 func NewPgUserRepository(db *DB) *PgUserRepository {
@@ -297,36 +293,32 @@ func NewPgUserRepository(db *DB) *PgUserRepository {
 }
 ```
 
-### Constructor injection with `credo.Infra`
+---
+
+## Logging
+
+A service logs through `credo.Logger(ctx)` in the method that serves a call. Its constructor takes no logger:
 
 ```go
-func NewUserService(infra credo.Infra, repo UserRepository) *UserService {
-    infra.Logger.Info("user service initialized")
-    return &UserService{repo: repo}
+func (s *UserService) Create(ctx context.Context, in NewUser) error {
+    // ...
+    credo.Logger(ctx).Info("user created", "user_id", id)
+    return nil
 }
 ```
 
-Use `credo.Infra` when a type needs framework infrastructure such as logging. The recommended convention is to place it first.
+`credo.Logger(ctx)` returns the logger the context carries — the request's in a handler's call, the component's in a call the App makes on a component, else the App's — and never nil. A record written with the context carries the request's `request_id` and what a middleware added with `c.AddLogAttrs`, whichever layer writes it.
 
----
+Code without a context — a domain package that imports nothing from Credo, a loop it starts — takes a `*slog.Logger` as an ordinary dependency. The application binds the App's logger once:
 
-## `credo.Infra`
+```go
+app.ProvideValue(app.Logger())
+app.Provide(billing.New) // func New(log *slog.Logger, repo Repo) *Billing
+```
 
-`credo.Infra` carries cross-cutting infrastructure:
+Such a logger is correlated too when it is called with a context, `log.InfoContext(ctx, "charged")`, since every logger derived from the App's passes through the App's handler. It writes no `component` unless the service adds one (`app.Logger().With("component", "billing")`).
 
-- `Logger`
-
-The container creates `credo.Infra` automatically when a constructor asks for it. You do not register it yourself. This is framework-managed infrastructure, not a service locator: the boundary stays visible because `credo.Infra` appears in the constructor signature.
-
-Important rules:
-
-- `credo.Infra` is for infrastructure, not business dependencies
-- config does not belong in `credo.Infra`
-- request data does not belong in `credo.Infra`
-- the logger is scoped automatically: it writes `component=<name>`, the name of the binding the constructor builds (`*users.Service`)
-- services can still be tested by constructing `credo.Infra` directly or by using `app.NewInfra(name)` outside DI
-
-`Infra` carries the logger alone. A service that measures a step takes OpenTelemetry's `trace.TracerProvider` or `metric.MeterProvider` as a constructor dependency, like any other, bound by the observability module the application installs ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)); its unit test passes OpenTelemetry's no-op providers.
+A service that records a metric or a span takes OpenTelemetry's `trace.TracerProvider` or `metric.MeterProvider` as a constructor dependency, like any other, bound by the observability module the application installs ([ADR-014](../adr/014-observability.md#the-infra-shape-and-the-seams-v1-freezes)); its unit test passes OpenTelemetry's no-op providers.
 
 ---
 
@@ -436,7 +428,7 @@ app.Alias[UserRepository, *PgUserRepository]()
 After that:
 
 ```go
-func NewUserService(infra credo.Infra, repo UserRepository) *UserService {
+func NewUserService(repo UserRepository) *UserService {
     return &UserService{repo: repo}
 }
 ```
@@ -723,7 +715,7 @@ if err != nil {
 }
 
 repo := NewPgUserRepository(db)
-svc := NewUserService(app.NewInfra("UserService"), repo)
+svc := NewUserService(repo)
 ctrl := NewUserController(svc)
 
 app.GET("/users/{id}", ctrl.Show)
@@ -736,7 +728,7 @@ Use manual wiring when:
 - you prefer direct construction
 - you do not need container validation or lifecycle management
 
-Use `app.NewInfra(name)` to get a scoped Infra with Logger from the app's base infrastructure. For tests without an App instance, construct `credo.Infra` directly with the fields your code uses.
+A service logs through `credo.Logger(ctx)` either way; a type that keeps a logger is passed `app.Logger()`.
 
 ---
 
@@ -760,7 +752,7 @@ The App shuts a component down after its consumers: a consumer stops before the 
 ```go
 type Consumer struct{ /* ... */ }
 
-func NewConsumer(infra credo.Infra, orders *OrderService) *Consumer { /* ... */ }
+func NewConsumer(orders *OrderService) *Consumer { /* ... */ }
 
 func (c *Consumer) Start(ctx context.Context) error {
     if err := c.client.Connect(ctx); err != nil {
@@ -844,7 +836,7 @@ type RateLimiter struct {
     bucket atomic.Pointer[Bucket] // derived from the section
 }
 
-func NewRateLimiter(infra credo.Infra, limits *config.Live[Limits]) *RateLimiter {
+func NewRateLimiter(limits *config.Live[Limits]) *RateLimiter {
     rl := &RateLimiter{limits: limits}
     rl.bucket.Store(NewBucket(limits.Load()))
     limits.OnChange(func(ctx context.Context, prev, next Limits) error {
@@ -869,7 +861,7 @@ Most unit tests do not need the container at all. Construct the type directly:
 
 ```go
 repo := &FakeUserRepository{}
-svc := NewUserService(credo.Infra{Logger: slog.Default()}, repo)
+svc := NewUserService(repo)
 ```
 
 Use the container in tests when you want to verify wiring:
@@ -929,7 +921,7 @@ Good rule:
 
 Do not try to inject request ID, auth user, or transactions through DI. Use `*credo.Context` / `context.Context`.
 
-### Putting config into `credo.Infra`
+### Reading config from `RawConfig` in a service
 
 RawConfig should be decoded into typed structs through a section descriptor and bound with `app.Provide(DatabaseSection.Decode)`, or read with `app.GetConfig(DatabaseSection)` and registered with `ProvideValue`.
 

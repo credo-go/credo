@@ -60,17 +60,21 @@ func ExampleApp_Workers() {
 
 // invoiceSweeper is a scheduled worker built by the DI container.
 type invoiceSweeper struct {
-	log *slog.Logger
+	store *invoiceStore
 }
 
-func newInvoiceSweeper(infra credo.Infra) *invoiceSweeper {
-	return &invoiceSweeper{log: infra.Logger}
+// invoiceStore is the binding the sweeper depends on.
+type invoiceStore struct{}
+
+func newInvoiceSweeper(store *invoiceStore) *invoiceSweeper {
+	return &invoiceSweeper{store: store}
 }
 
-// Run performs one activation.
+// Run performs one activation. The run's context carries the worker's
+// logger, which writes component=worker:invoice-sweeper.
 func (s *invoiceSweeper) Run(ctx context.Context) error {
 	run, _ := credo.CurrentWorkerRun(ctx)
-	s.log.InfoContext(ctx, "sweeping invoices", "run_id", run.ID)
+	credo.Logger(ctx).InfoContext(ctx, "sweeping invoices", "run_id", run.ID)
 	return nil
 }
 

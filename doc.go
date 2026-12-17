@@ -103,9 +103,11 @@
 //
 // The container binds one singleton per type. [App.Provide] registers a
 // constructor, whose first result type is the binding's type and whose
-// parameters are resolved from the container — [Infra] first by convention,
-// produced by the container for the binding it builds; [App.ProvideValue]
-// binds a value built by the application, such as an opened database;
+// parameters are resolved from the container, which produces none of them
+// itself; [App.ProvideValue] binds a value built by the application, such as
+// an opened database, or the App's logger for code without a context
+// (app.ProvideValue(app.Logger())), while code with one logs through
+// [Logger](ctx);
 // [App.Alias] binds an interface to a bound type, and [App.BindMany] adds a
 // type to the collection [App.ResolveAll] returns. Nothing is built at
 // registration. The first [App.Resolve], [App.ResolveAll], [App.MustResolve]
@@ -145,9 +147,9 @@
 // built from its binding; an owner a constructor builds after a holder
 // exists fails its build, and so does a holder a constructor builds whose
 // parameters do not lead to its owner. Every call the App makes on a
-// component carries its scoped [Infra], read with [InfraFrom], whose logger
-// writes component=<name>. Start and drain failures are reported as a
-// [*LifecycleError].
+// component carries the component's logger, which [Logger] returns from the
+// call's context and which writes component=<name>. Start and drain failures
+// are reported as a [*LifecycleError].
 //
 // # Workers
 //

@@ -311,10 +311,6 @@ func (c *Container) notifyBuildDone() {
 }
 
 func (c *Container) resolveParamValue(paramType reflect.Type, name string, stack []reflect.Type) (reflect.Value, error) {
-	if fp, ok := c.frameworkProvider(paramType); ok {
-		return reflect.ValueOf(fp.Factory(name)), nil
-	}
-
 	if isInterfaceSlice(paramType) && !c.hasDirectRegistration(paramType) {
 		return c.resolveMany(paramType.Elem(), stack)
 	}

@@ -11,7 +11,7 @@
 //     features, i18n, health, pre-routing middleware, the 404 answer and
 //     the authenticated API group
 //  4. Modules: one UseModules call runs every module's Services (the
-//     constructors, Infra first, a scheduled worker and the WebSocket
+//     constructors, a scheduled worker and the WebSocket
 //     server), then every module's Handlers (Resolve and routes)
 //  5. Hooks built from a resolved value
 //  6. Run: signal-aware serving with a graceful drain
@@ -203,10 +203,10 @@ func (s *TenantStore) Start(context.Context) error { return nil }
 func (s *TenantStore) Ready(context.Context) error { return nil }
 
 // Shutdown closes the store and makes it a component. The App's call
-// carries the component's scoped Infra, so the record names the component
+// carries the component's logger, so the record names the component
 // (component=tenants-db), as a framework module such as sqldb logs.
 func (s *TenantStore) Shutdown(ctx context.Context) error {
-	credo.InfraFrom(ctx).Logger.InfoContext(ctx, "tenant store closed")
+	credo.Logger(ctx).InfoContext(ctx, "tenant store closed")
 	return nil
 }
 
@@ -234,13 +234,13 @@ func (s *TenantStore) All() []Tenant {
 
 // TenantService handles tenant business logic.
 type TenantService struct {
-	infra credo.Infra
 	store *TenantStore
 }
 
-// NewTenantService is a DI constructor (Infra as first parameter).
-func NewTenantService(infra credo.Infra, store *TenantStore) *TenantService {
-	return &TenantService{infra: infra, store: store}
+// NewTenantService is a DI constructor: it lists the service's dependencies
+// alone, and the methods log through credo.Logger(ctx).
+func NewTenantService(store *TenantStore) *TenantService {
+	return &TenantService{store: store}
 }
 
 // Create creates a new tenant.
@@ -254,7 +254,8 @@ func (s *TenantService) Create(ctx context.Context, req *CreateTenantRequest) (*
 		CreatedAt: time.Now(),
 	}
 	s.store.Save(tenant)
-	s.infra.Logger.InfoContext(ctx, "tenant created", "tenant_id", tenant.ID)
+	// The record carries the request's request_id.
+	credo.Logger(ctx).InfoContext(ctx, "tenant created", "tenant_id", tenant.ID)
 	return &tenant, nil
 }
 
@@ -266,7 +267,7 @@ func (s *TenantService) List(context.Context) ([]Tenant, error) {
 // Shutdown makes TenantService a credo.Component: the App shuts it down
 // after its consumers (the HTTP drain) and before the store it uses.
 func (s *TenantService) Shutdown(ctx context.Context) error {
-	s.infra.Logger.InfoContext(ctx, "TenantService shutting down")
+	credo.Logger(ctx).InfoContext(ctx, "TenantService shutting down")
 	return nil
 }
 
@@ -278,19 +279,19 @@ func (s *TenantService) Shutdown(ctx context.Context) error {
 // returns. The container builds it in the start walk, after the store it
 // depends on, and the App stops it with the HTTP drain.
 type UsageReporter struct {
-	infra credo.Infra
 	store *TenantStore
 }
 
 // NewUsageReporter is the worker's constructor, whose parameters the
 // container supplies.
-func NewUsageReporter(infra credo.Infra, store *TenantStore) *UsageReporter {
-	return &UsageReporter{infra: infra, store: store}
+func NewUsageReporter(store *TenantStore) *UsageReporter {
+	return &UsageReporter{store: store}
 }
 
-// Run implements credo.Worker.
+// Run implements credo.Worker. The run's context carries the worker's
+// logger, which writes component=worker:usage-report.
 func (r *UsageReporter) Run(ctx context.Context) error {
-	r.infra.Logger.InfoContext(ctx, "usage report", "tenants", len(r.store.All()))
+	credo.Logger(ctx).InfoContext(ctx, "usage report", "tenants", len(r.store.All()))
 	return nil
 }
 

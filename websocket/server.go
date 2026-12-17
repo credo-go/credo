@@ -111,7 +111,7 @@ func New(cfg ...Config) *Server {
 // Start opens admission. The App calls it in the start phase; until it has
 // run, the handler refuses every upgrade with an error naming the missing
 // registration. Start settles the server's logger — [Config.Logger], else
-// the App's logger that ctx carries ([credo.InfraFrom]), else the framework
+// the App's logger that ctx carries ([credo.Logger]), else the framework
 // default — does no I/O and starts no goroutine; it fails once the server
 // has been started or shut down.
 func (s *Server) Start(ctx context.Context) error {
@@ -119,7 +119,7 @@ func (s *Server) Start(ctx context.Context) error {
 	defer s.mu.Unlock()
 	switch s.state {
 	case serverNew:
-		s.logger = moduleLogger(s.config.logger, credo.InfraFrom(ctx).Logger)
+		s.logger = moduleLogger(s.config.logger, credo.Logger(ctx))
 		s.state = serverOpen
 		return nil
 	case serverOpen:

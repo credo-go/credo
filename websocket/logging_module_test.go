@@ -120,7 +120,7 @@ func TestModuleLogger_ShutdownIncompleteCarriesNoConnection(t *testing.T) {
 
 // TestModuleLogger_StartUsesTheAppLogger: without Config.Logger the server's
 // own logger is the App's, scoped to the server's component, which Start
-// receives through credo.InfraFrom.
+// receives through credo.Logger(ctx).
 func TestModuleLogger_StartUsesTheAppLogger(t *testing.T) {
 	capture := &conformanceLogCapture{}
 	app, err := credo.New(credo.WithLogger(slog.New(&conformanceLogHandler{capture: capture})),

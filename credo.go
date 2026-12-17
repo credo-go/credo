@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"reflect"
 	"slices"
 
 	"github.com/credo-go/credo/config"
@@ -116,9 +115,9 @@ func New(opts ...Option) (*App, error) {
 		logAutoLoad(defaultLogger, o.autoLoaded)
 		return nil, err
 	}
-	baseInfra := newInfra(slog.New(&appHandler{out: logOut}))
-	components := &componentLoggers{base: baseInfra.Logger}
-	logAutoLoad(baseInfra.Logger, o.autoLoaded)
+	logger := slog.New(&appHandler{out: logOut})
+	components := &componentLoggers{base: logger}
+	logAutoLoad(logger, o.autoLoaded)
 	serverCfg, err := resolveServerConfig(&o)
 	if err != nil {
 		return nil, err
@@ -127,8 +126,8 @@ func New(opts ...Option) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("credo: invalid trusted proxies: %w", err)
 	}
-	c := buildContainer(o.rawConfig, baseInfra, components)
-	app := assembleApp(&o, serverCfg, c, baseInfra.Logger, trustedProxies)
+	c := buildContainer(o.rawConfig, logger, components)
+	app := assembleApp(&o, serverCfg, c, logger, trustedProxies)
 	app.logOut = logOut
 	app.componentLogs = components
 	return app, nil
@@ -204,18 +203,12 @@ func resolveServerConfig(o *appOptions) (serverConfig, error) {
 	return cfg, nil
 }
 
-// buildContainer creates the DI container with the framework-provided
-// bindings: Infra auto-injection (Model 1) and the always-available RawConfig
-// (auto-loaded or explicit).
-func buildContainer(rawConfig RawConfig, baseInfra Infra, components *componentLoggers) *di.Container {
+// buildContainer creates the DI container with its one framework binding,
+// the always-available RawConfig (auto-loaded or explicit), and the
+// component logger every teardown call carries.
+func buildContainer(rawConfig RawConfig, logger *slog.Logger, components *componentLoggers) *di.Container {
 	c := di.New()
-	c.SetFrameworkProvider(di.FrameworkProvider{
-		Type: reflect.TypeFor[Infra](),
-		Factory: func(unitName string) any {
-			return Infra{Logger: components.get(unitName)}
-		},
-	})
-	c.SetLogger(baseInfra.Logger)
+	c.SetLogger(logger)
 	c.SetCallContext(func(ctx context.Context, unitName string) context.Context {
 		return ContextWithLogger(ctx, components.get(unitName))
 	})

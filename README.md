@@ -29,7 +29,7 @@ Credo is **Beta** overall. Shipped packages are usable for real development; the
 | --- | --- |
 | Routing, Context, Handlers, Middleware | Beta |
 | Rate limiting (`middleware/ratelimit`) | Beta |
-| Dependency Injection (`Provide`/`Resolve`, `Infra`) | Beta |
+| Dependency Injection (`Provide`/`Resolve`) | Beta |
 | Configuration (`config`, typed snapshot) | Beta |
 | Validation | Beta |
 | Authentication (`auth`: API key / Basic; JWT in `auth/jwtauth`) | Beta |
@@ -42,7 +42,7 @@ Credo is **Beta** overall. Shipped packages are usable for real development; the
 | Pagination | Beta |
 | Outbound HTTP client (`httpclient`) | Beta |
 | Server WebSocket adapter (`websocket`) | Beta |
-| Observability — structured logging (slog via `Infra`) | Beta |
+| Observability — structured logging (slog, `credo.Logger(ctx)`) | Beta |
 | Observability — tracing (OpenTelemetry) | Planned |
 | Observability — metrics (Prometheus) | Planned |
 | pubsub (incl. in-process events) · grpc · openapi · admin server · CLI | Planned |
@@ -138,12 +138,17 @@ A missing section or a failed `Validate()` is a constructor error at `Resolve` o
 
 ## Dependency Injection
 
-Credo uses generics-based DI. Cross-cutting infrastructure is carried explicitly via `credo.Infra`; business dependencies (including typed config) are normal constructor parameters. Single-interface wiring uses `Alias[I, T]`, and ordered interface collections use `BindMany[I, T]` + `ResolveAll[I]` or `[]I` constructor injection.
+Credo uses generics-based DI. A constructor lists its business dependencies (typed config included) and nothing else; a method logs through `credo.Logger(ctx)`, whose records carry the request's `request_id` and the attributes a middleware added. Single-interface wiring uses `Alias[I, T]`, and ordered interface collections use `BindMany[I, T]` + `ResolveAll[I]` or `[]I` constructor injection.
 
 ```go
-func NewOrderService(infra credo.Infra, cfg OrderConfig, repo OrderRepo) *OrderService {
-    infra.Logger.Info("order service initialized")
+func NewOrderService(cfg OrderConfig, repo OrderRepo) *OrderService {
     return &OrderService{cfg: cfg, repo: repo}
+}
+
+func (s *OrderService) Create(ctx context.Context, in NewOrder) error {
+    // ...
+    credo.Logger(ctx).Info("order created", "order_id", id)
+    return nil
 }
 ```
 
@@ -184,7 +189,7 @@ if err := app.Run(); err != nil {             // 5. start, serve, drain
 | `credo.Component`, `credo.Starter`, `credo.Readier` | A value with `Shutdown` is a component the App stops after its consumers; `Start` and `Ready` on its binding's type are called in the start phase and by `/ready` |
 | `app.Manage(v)` | A component that is not a binding, such as a WebSocket server or a mounted child App |
 | `app.Workers()` | The App's worker registry: `Continuous` and `Scheduled` take a worker, a run function whose parameters the container supplies, or a constructor |
-| `credo.InfraFrom(ctx)` | The scoped `Infra` of a call the App makes on a component, whose logger writes `component=<name>` |
+| `credo.Logger(ctx)` | The logger for a context: the one a request or a call the App makes on a component carries (`component=<name>`), else the App's; a record written with the context carries its `request_id` and log attributes |
 | `app.OnStart`, `app.OnStop` | Leaf start and stop actions, run in their tier |
 | `app.Start(ctx)`, `testutil.Start(t, app)` | Run the start phase without a listener, for an external `http.Server` or a test |
 
