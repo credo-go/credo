@@ -239,12 +239,18 @@ func (o *logOutput) apply(cfg logConfig) {
 // output's current handler, so a format change and a wrap reach every logger
 // derived from it: a handler derived with WithAttrs or WithGroup keeps the
 // steps that derived it and replays them on the new handler the first time
-// it is used after a swap.
+// it is used after a swap. It joins what a record's context carries into the
+// record (see Handle), beneath the wrap, so the wrap sees the joined
+// attributes.
 type appHandler struct {
 	out *logOutput
 	// steps are the WithAttrs and WithGroup calls that lead from the
 	// output's handler to this one, in order. Never modified.
 	steps []handlerStep
+	// rootSteps is the number of steps before the first WithGroup: their
+	// attributes are at the root, and a group is open when it is less than
+	// len(steps).
+	rootSteps int
 	// derived is the output's handler with steps applied, and the generation
 	// it was derived from.
 	derived atomic.Pointer[derivedHandler]
@@ -274,9 +280,40 @@ func (h *appHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.current().handler.Enabled(ctx, level)
 }
 
-// Handle writes the record with the output's current handler.
+// Handle writes the record with the output's current handler, joined with
+// what ctx carries: the attributes of its log nodes and its request ID, at the
+// root, one value per key (see [ContextWithLogAttrs]). A context without a
+// log node costs one Value lookup.
 func (h *appHandler) Handle(ctx context.Context, r slog.Record) error {
-	return h.current().handler.Handle(ctx, r)
+	cur := h.current()
+	n := logNodeFrom(ctx)
+	if n == nil {
+		return cur.handler.Handle(ctx, r)
+	}
+	root := h.steps[:h.rootSteps]
+	if h.rootSteps == len(h.steps) {
+		// No group is open: the attributes join the record itself, after
+		// those the call passed.
+		var buf [joinStack]slog.Attr
+		add := dropRecordKeys(r, joinCandidates(n, root, buf[:0]))
+		if len(add) != 0 {
+			r = r.Clone()
+			r.AddAttrs(add...)
+		}
+		return cur.handler.Handle(ctx, r)
+	}
+	// A group is open, and every attribute added to the record would land in
+	// it. The context's attributes are applied to the output's handler before
+	// the logger's steps are replayed, so they stay at the root.
+	add := joinCandidates(n, root, nil)
+	if len(add) == 0 {
+		return cur.handler.Handle(ctx, r)
+	}
+	out := cur.base.handler.WithAttrs(add)
+	for _, s := range h.steps {
+		out = s.apply(out)
+	}
+	return out.Handle(ctx, r)
 }
 
 // WithAttrs returns a handler whose records carry attrs.
@@ -302,7 +339,10 @@ func (h *appHandler) derive(step handlerStep) *appHandler {
 	steps := make([]handlerStep, len(h.steps)+1)
 	copy(steps, h.steps)
 	steps[len(h.steps)] = step
-	child := &appHandler{out: h.out, steps: steps}
+	child := &appHandler{out: h.out, steps: steps, rootSteps: h.rootSteps}
+	if step.group == "" && h.rootSteps == len(h.steps) {
+		child.rootSteps = len(steps)
+	}
 	cur := h.current()
 	child.derived.Store(&derivedHandler{base: cur.base, handler: step.apply(cur.handler)})
 	return child

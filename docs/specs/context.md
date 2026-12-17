@@ -37,7 +37,7 @@ func (c *Context) Route() RouteInfo         // the matched route's view; the zer
 func (c *Context) HasRoute() bool           // true when a route matched; tells a route from the zero view
 func (c *Context) Logger() *slog.Logger    // c.logger → app.logger → framework default (stderr)
 func (c *Context) SetLogger(*slog.Logger)  // replace logger wholesale; derive from Logger() or enrichment (request_id) is silently lost
-func (c *Context) AddLogAttrs(args ...any) // add attrs, deriving from Logger() — preferred over SetLogger for enrichment
+func (c *Context) AddLogAttrs(args ...any) // push attrs onto the request's context: every record written with it carries them
 func (c *Context) HasRequestLogger() bool  // true once a request-scoped logger was set; does not inspect its attributes
 func (c *Context) RequestID() string       // request ID installed by App.UseRequestID; "" without it
 func (c *Context) OriginalPath() string    // client path before any rewriting
@@ -56,6 +56,7 @@ func (c *Context) RequireUser[T any]() (T, error) // 401 wrapping ErrUserMissing
 // Request context access — the request's context.Context
 func (c *Context) Context() context.Context
 func RequestID(ctx context.Context) string // the request ID a request's context carries; "" for a nil ctx or one without it
+func ContextWithLogAttrs(ctx context.Context, args ...any) context.Context // a copy whose records carry the attrs; panics for a nil ctx
 ```
 
 ```go
@@ -272,7 +273,7 @@ func (s *Orders) Create(ctx context.Context, in NewOrder) error {
 
 Runnable as `ExampleKey_From` and `ExampleKey_With`.
 
-The framework's own keys are typed too: `middleware.MetaContentType`, `MetaRequireHeaders`, `MetaRequireQuery`, `MetaAPIVersion` and `MetaScope` are `Key[[]string]`, `middleware.MetaMaxBody` is a `Key[int64]`, and `credo.MetaAccessLog` and `credo.MetaRawResponse` are `Key[bool]`. The request ID's typed key stays unexported, so only [the feature](http-features.md#observability-contract) issues an ID: `c.RequestID()` reads it in a handler, and `credo.RequestID(ctx)` from any context the request's is or derives from, runnable as `ExampleRequestID`.
+The framework's own keys are typed too: `middleware.MetaContentType`, `MetaRequireHeaders`, `MetaRequireQuery`, `MetaAPIVersion` and `MetaScope` are `Key[[]string]`, `middleware.MetaMaxBody` is a `Key[int64]`, and `credo.MetaAccessLog` and `credo.MetaRawResponse` are `Key[bool]`. The request ID has no key of its own: it is a field of the request's [log node](#log-enrichment), so only [the feature](http-features.md#observability-contract) issues an ID. `c.RequestID()` reads it in a handler, and `credo.RequestID(ctx)` from any context the request's is or derives from, runnable as `ExampleRequestID`.
 
 ### The head
 
@@ -314,6 +315,29 @@ Assigning `c.Request().Request` a request with a new context still compiles and 
 ### User accessors
 
 `SetUser`, `GetUser[T]` and `RequireUser[T]` stay, as shortcuts over a generic key whose type is unexported, so the user has no `context.Context` accessor ([auth spec](auth.md#user-accessors-generic-context-methods)). `SetUser` copies no request.
+
+## Log Enrichment
+
+Log enrichment travels in the request's `context.Context`. The App's log handler adds to a record what the record's context carries — the request ID and the attributes added with `c.AddLogAttrs` or `credo.ContextWithLogAttrs` — so every logger derived from the App's is correlated when it is called with the context: a handler's, a service's that keeps a `*slog.Logger`, a framework module's ([ADR-008](../adr/008-context-design.md#logger)).
+
+```go
+// A middleware adds an attribute to the request.
+c.AddLogAttrs("tenant_id", tenant.ID)
+
+// A service that keeps a logger derived from app.Logger() is correlated.
+s.log.InfoContext(ctx, "order created", "order_id", id) // request_id and tenant_id on the record
+
+// Code with a context and no Context adds attributes for what it calls.
+ctx = credo.ContextWithLogAttrs(ctx, "job", job.ID)
+```
+
+A context carries a chain of log nodes under one private key: each node adds attributes and links to the one before it, so one `Value` lookup finds them all. `c.AddLogAttrs` pushes a node onto the request's head, as `c.Set` pushes a value, so the attributes outlive a scope they were added in; `credo.ContextWithLogAttrs(ctx, args...)` returns a copy of `ctx` with one, for code that holds a context and no `Context`, and panics for a nil `ctx`, as `context.WithValue` does. Both take key-value pairs and `slog.Attr`s as `slog.Logger.With` does; a call with no arguments changes nothing. The request ID is a field of the request's node, inherited by every node pushed after it, so the join, `c.RequestID()` and `credo.RequestID(ctx)` read it with the one lookup that finds the attributes, and a record written with a context no request made pays one failed lookup and nothing else.
+
+**One key, one value, for what the join adds.** A context attribute is dropped when the record or the logger's `With` steps carry its key at the root; among the context's attributes the innermost node wins, then an outer one, then the request ID. The join never removes what the call or the logger supplied, so a call that repeats a key the logger holds from `With` is written twice, as `slog` writes it. It compares keys at the root only: an attribute under a group is another key, and a group with an empty key is not descended into (the members of one passed to `ContextWithLogAttrs` are inlined). Attributes that a handler other than the App's holds from `With` are invisible to the join.
+
+**A grouped logger** (`WithGroup`) keeps the context's attributes at the root: with a group open they are applied to the output's handler before the logger's steps are replayed, a cost only a grouped logger pays, about eleven allocations and three times the time per record written with an enriched context. Without a group the join adds to a clone of the record and allocates nothing until the record holds more than five attributes.
+
+The join runs in the App's handler, beneath the wrap installed with `UseLogHandler`, so the wrap sees the joined attributes, and a `log` reload keeps them. A record written without a context, as `slog.Logger.Info` writes one, carries the attributes of no context.
 
 ## Original Client Path
 

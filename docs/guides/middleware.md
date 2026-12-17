@@ -337,7 +337,7 @@ app, _ := credo.New(credo.WithRecoverConfig(credo.RecoverConfig{
 
 ### RequestID
 
-`app.UseRequestID()` gives every request an ID: the incoming `X-Request-Id` value when it is present, within the length limit and made of safe characters, otherwise a freshly generated 128-bit cryptographic ID. The ID is echoed on the response header, readable through `c.RequestID()` in a handler and `credo.RequestID(ctx)` from the request's context, and attached as `request_id` to the request-scoped logger the first time `c.Logger()` is used, so handler logs, the access log and panic records carry it automatically.
+`app.UseRequestID()` gives every request an ID: the incoming `X-Request-Id` value when it is present, within the length limit and made of safe characters, otherwise a freshly generated 128-bit cryptographic ID. The ID is echoed on the response header, readable through `c.RequestID()` in a handler and `credo.RequestID(ctx)` from the request's context, and written as `request_id` on every record written with the request's context through the App's logger or a logger derived from it, so handler logs, a service's logs, the access log and panic records carry it.
 
 ```go
 app.UseRequestID(credo.RequestIDConfig{
