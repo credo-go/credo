@@ -416,6 +416,7 @@ func TestLogger_MountedAppIsNamed(t *testing.T) {
 
 // A request that adds an attribute and writes no record allocates no logger.
 func TestLogger_RequestThatDoesNotLogBuildsNoLogger(t *testing.T) {
+	skipAllocationCountUnderRace(t)
 	app := mustNew(t, credo.WithLogger(slog.New(slog.NewJSONHandler(discard{}, nil))))
 	app.UseRequestID()
 	app.GET("/plain", func(c *credo.Context) error { return c.Response().NoContent(http.StatusNoContent) })

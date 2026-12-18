@@ -248,3 +248,14 @@ func getManaged(t *testing.T, url, path, requestID string) {
 	}
 	_ = res.Body.Close()
 }
+
+// skipAllocationCountUnderRace skips a test that pins an allocation count the
+// race detector changes: under it sync.Pool drops a quarter of what is put
+// back, so a slog handler allocates its buffers again. The count is pinned by
+// the run without the detector.
+func skipAllocationCountUnderRace(t *testing.T) {
+	t.Helper()
+	if raceEnabled {
+		t.Skip("allocation counts are not the product's under the race detector")
+	}
+}

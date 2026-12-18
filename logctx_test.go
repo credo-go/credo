@@ -240,6 +240,7 @@ func TestContextWithLogAttrs_UseLogHandlerWrapAndReload(t *testing.T) {
 // call's, and one whose context carries the request ID and a few attributes,
 // allocate nothing in the join.
 func TestContextWithLogAttrs_JoinAllocations(t *testing.T) {
+	skipAllocationCountUnderRace(t)
 	app := mustNew(t, credo.WithLogger(slog.New(slog.NewJSONHandler(discard{}, nil))))
 	log := app.Logger().With("component", "orders")
 	plain := context.Background()
