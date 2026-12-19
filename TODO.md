@@ -335,6 +335,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [x] Multipart form decoder (including `*multipart.FileHeader` and `[]*multipart.FileHeader` binding)
 - [x] Tests
 - [ ] **Absent and `null` body members** (design question): a body member that is absent and one that is `null` decode to the same zero value or nil pointer, so a partial update cannot tell "leave it" from "clear it". Decide whether Credo offers a type that keeps the difference.
+  - **Design input recorded 2026-12-18**, a measurement and not a decision: under `encoding/json/v2` (Go 1.27.3) a type with `UnmarshalJSONFrom` is not called for an absent member and is called for `null`, so one type can hold the three states (absent, `null`, a value) without a pointer inside it. Not tried, and where the cost of the design lies: what "absent" means for a form or query member, which arrives as text and has no `null`; how a rule runs on the value when it is present and is skipped when it is not (`NilSafe` covers pointers only); and how an update tells "leave the column" from "write NULL" in `store/sqldb`.
 
 **App Lifecycle State Machine** — [`docs/specs/lifecycle.md`](docs/specs/lifecycle.md)
 
@@ -698,6 +699,8 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 
 > Optional second HTTP server on an ops port — K8s-friendly separation of operational endpoints from public traffic. Internally stdlib `http.ServeMux` (few routes; no second router needed). **After Phase 3.5** (`/metrics` needs it; interim: `HealthConfig.Group` + IP restrict). **JSON only — no HTML dashboard** (an HTML UI was cut: bitrot and a security surface without differentiation — enterprises already run Grafana/Backstage).
 
+> **Design input recorded 2026-12-18** (GoFr v1.65.0), an input to this design and not a decision: the public `/health` and `/ready` stay where they are, minimal and with errors masked, and the admin port serves a detailed report beside them — one entry per component with its details, such as a database's pool statistics and a cache's counters. The report always answers 200 and is read by its `status` field: it is a report, not a probe target. This is another answer than the relocation item below; settle the two together.
+
 - [ ] `credo.WithAdminServer(addr)` option — starts/stops with app lifecycle
 - [ ] Health endpoint relocation when admin is active (`/health`, `/ready` move; behavior unchanged when absent)
 - [ ] `/metrics` — Prometheus (depends on Phase 3.5)
@@ -715,6 +718,26 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 > Small convention API completing the Clean Architecture story: controllers implement an interface and register their own routes.
 
 - [x] Superseded by `credo.Module` (v0.26.0, R8): a controller's routes are a method its module's `Handlers` calls on a group ([ADR-003](docs/adr/003-application-architecture.md#application-modules)); the `RegisterRoutes` interface, `app.Register(controllers...)` and their tests are not built
+
+### 4.11 Durable Workflows
+
+**Source**: Original (inspired by the workflows of Laravel for Go)
+
+> Post-v1, recorded 2026-12-18 and not designed. A process of several steps that spans hours or days and survives a restart and a deploy — wait for a payment, remind after 24 hours, cancel after 7 days — written as one function, without an external workflow engine. Each step runs once and its result is stored; a run that sleeps or waits for a signal holds no goroutine and no worker. It builds on durable, at-least-once delivery, so it comes after the delivery contract and the outbox of 4.1. An optional package of its own, expected to touch no root surface.
+
+- [ ] Design note, before any code: what stores a run, how a step is retried and what makes it safe to replay, how a run sleeps and is resumed, and what a deploy does to the runs in flight
+- [ ] Implementation, after 4.1's contracts and the outbox
+
+### 4.12 File Storage
+
+**Source**: undecided — a contract of Credo's own, or a wrapper over an existing neutral one (`gocloud.dev/blob`)
+
+> Post-v1, recorded 2026-12-18 and not designed. Credo validates an upload (`validation.MaxFileSize`, `validation.AllowedMimeTypes`) and leaves storing the file to the application. A small contract that writes, reads and deletes a file by key, with the local disk as the first backend and an object store as an adapter in a submodule of its own, since its SDK is a large dependency. By [ADR-002](docs/adr/002-code-acquisition-strategy.md#what-lives-in-the-root-package) the contract is a package that links no third-party module, not a part of the root package.
+
+> **Design input recorded 2026-12-18**, not a decision: the local-disk backend opens its directory as an `os.Root`, as static file serving does (`credo.DirFS`), so a key or a symlink that leads out of the directory is refused by the standard library, not by a path check the backend writes.
+
+- [ ] Design note, before any code: a contract of Credo's own or a wrapper; streaming and size limits; signed URLs; what the local-disk backend guarantees
+- [ ] Implementation
 
 ---
 
@@ -772,7 +795,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [ ] **Docs current**: every ADR reflects the shipped design (no shipped-then-removed residue), every spec has a status line, and `docs/releases/v1.0.0.md` points at the migration guide, where each deferred breaking change is recorded with the minor that shipped it under its own CHANGELOG heading.
 - [ ] `make lint` fully blocking again (Quality Gates) — the Go 1.27 linter canary back to green.
 
-**Explicitly post-v1** (additive, own packages, do not block the tag): pub/sub (4.1), gRPC (4.3), OpenAPI generation (4.5 — not a v1 blocker), admin server (4.9), CLI (5.1), performance budgets in CI, cursor pagination (3.6), Redis/cache contracts (3.3c).
+**Explicitly post-v1** (additive, own packages, do not block the tag): pub/sub (4.1), gRPC (4.3), OpenAPI generation (4.5 — not a v1 blocker), admin server (4.9), CLI (5.1), performance budgets in CI, cursor pagination (3.6), Redis/cache contracts (3.3c), durable workflows (4.11), file storage (4.12).
 
 ### Architecture Governance
 
@@ -812,6 +835,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [x] ~~**RequestScoped middleware**~~: Removed — RequestScoped lifecycle rejected in favor of context+middleware
 - [x] Static file serving — [ADR-017](docs/adr/017-static-file-serving.md), [Spec](docs/specs/static.md)
 - [ ] `BuildProxyURL` — deferred; no ADR or spec records it
+- [ ] A one-off task mode (recorded 2026-12-18): an entry point that prepares the App, starts the internal tier only, runs one `func(context.Context) error` and shuts down — a pre-deploy migration job, a backfill, a maintenance command. `App.Start` already runs the start phase without a listener, but it starts the ingress tier too (scheduled workers, a WebSocket server, later message consumers), which a job must not; additive, so it does not block v1; no ADR or spec records it
 - [ ] Optional `.Validate()` on Route — deferred (add if demand warrants); no spec records it
 - [ ] `embed.FS` config provider — [Config Spec](docs/specs/config.md), deferred beyond Phase 1.5
 - [x] Interface alias `Alias[I,T]()` for DI — implemented
