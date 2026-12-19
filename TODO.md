@@ -839,6 +839,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [x] `docs/guides/quick-start.md` — superseded by [`getting-started.md`](docs/guides/getting-started.md), which opens with a minimal "Hello, Credo" quickstart before the full walkthrough
 - [x] Write guide: Infra injection model (Model 1) — covered by [`docs/guides/dependency-injection.md`](docs/guides/dependency-injection.md)
 - [x] [`docs/guides/testing.md`](docs/guides/testing.md) — what testing an application against Credo has in common, and the requests an endpoint's tests send; the dependency-injection, routing and worker guides keep their testing sections, linked from it, so that a subject's testing stays on the page that explains the subject (2026-12-03)
+- [x] [`docs/security-model.md`](docs/security-model.md) — what holds by default, what the application turns on, what Credo trusts and where its protection ends, each statement linked to the spec or ADR that owns it; the ADRs keep the decisions and their reasons (2026-12-19)
 - [x] [`docs/guides/coding-agents.md`](docs/guides/coding-agents.md) — where the installed documents are, found with `go list`, which every application has, and a template for an application's agent instructions that restates only what agents get wrong; not a set of skill files, a second copy of the guides to keep in step with every break, and no `credo docs` command before the CLI (5.1) (2026-12-03)
 
 ### CI/CD
@@ -855,4 +856,10 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 
 - [x] 80%+ coverage for Phase 1-2 packages — every root-module package measures 83–100% (root 94.0%, config 94.3%, validation 96.5%, middleware 94.0%, internal/di 94.3%, internal/radix 92.1%; snapshot 2026-07-03)
 - [ ] Zero lint warnings on `make lint` — blocked on golangci-lint gaining full Go 1.27 support; CI runs a safe linter subset as blocking in the meantime
+- [ ] **Fuzz and differential tests for the router and the wire path** (accepted 2026-12-19, not scheduled): the router is the security-sensitive pure code that has no fuzz target today (`FuzzParse` in `internal/origin` and `FuzzResolveConfig` in `websocket` are the only ones). Each target states a property, not a sample:
+  - [ ] Differential match: `internal/radix` against a naive reference matcher written from [the router spec](docs/specs/router.md) (static > regex > parameter > catch-all, endpoint-owned names, the tail delimiter) over generated route sets and request paths; both agree on the route and on every capture, or both find none
+  - [ ] Round trip: every value `RouteInfo.BuildURI`/`BuildURL` accepts routes back to the same route with the same decoded parameters; every value it refuses names a reason the spec lists (invalid UTF-8, a tail delimiter in canonical form, a leading `//`)
+  - [ ] `internal/wirepath`: `Canonical` is idempotent and never decodes a reserved character or `%`; `Escape(Canonical(p))` canonicalizes back to `Canonical(p)`; `CandidateEnd` never cuts inside an escape; `SetPath` leaves `Path` and `RawPath` consistent
+  - [ ] `middleware.Rewrite` and the router agree on the canonical path a `From` pattern matches
+  - [ ] Seed corpora from the regressions already pinned by tests (`%3B` against `;`, `%2F` inside a segment, `%252F`, invalid UTF-8 captures), run in CI for a bounded time per target
 - [x] Benchmark suite for hot paths (router match, context allocation, DI resolve) — 34 benchmarks across 8 files: root `benchmark_test.go` (ServeHTTP static/param/JSON/middleware/parallel, exercising the router and the context pool), `internal/di` (Resolve variants), `internal/radix`, `middleware`, `validation`, i18n
