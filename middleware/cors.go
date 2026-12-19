@@ -33,10 +33,14 @@ type CORSConfig struct {
 	// matches "https://app.example.com" but not "https://example.com" or
 	// "https://a.b.example.com". Any other shape (mid-label "*", several
 	// wildcards, IP wildcards, empty entries) panics at construction.
-	// Default: ["*"].
+	// Default: ["*"]. "*" together with AllowCredentials panics at
+	// construction.
 	AllowOrigins []string
 
-	// AllowOriginFunc overrides AllowOrigins matching.
+	// AllowOriginFunc overrides AllowOrigins matching. It returns the value of
+	// Access-Control-Allow-Origin for an allowed origin, normally the origin
+	// itself. With AllowCredentials, a returned "*" is treated as not allowed:
+	// the response carries no CORS headers.
 	AllowOriginFunc func(ctx *credo.Context, origin string) (allowedOrigin string, allowed bool, err error)
 
 	// AllowMethods defines allowed methods for preflight.
@@ -47,7 +51,10 @@ type CORSConfig struct {
 	// If empty, Access-Control-Request-Headers is echoed.
 	AllowHeaders []string
 
-	// AllowCredentials enables Access-Control-Allow-Credentials.
+	// AllowCredentials enables Access-Control-Allow-Credentials. It needs the
+	// allowed origins named, in AllowOrigins or by AllowOriginFunc: with the
+	// "*" origin, explicit or the default, CORS panics at construction, since
+	// every site could then make requests that carry the user's cookies.
 	AllowCredentials bool
 
 	// ExposeHeaders defines exposed response headers.
@@ -68,11 +75,17 @@ type originMatcher struct {
 
 // CORS returns CORS middleware. With no config, or with a config that leaves
 // them out, every origin is allowed and a preflight allows GET, HEAD, PUT,
-// PATCH, POST, DELETE and QUERY.
+// PATCH, POST, DELETE and QUERY. AllowCredentials with the "*" origin panics.
 func CORS(cfg ...CORSConfig) credo.Middleware {
 	config := resolveConfig(cfg, normalizeCORSConfig)
 
 	matcher := compileOriginMatcher(config.AllowOrigins)
+	if config.AllowCredentials && matcher.allowAll {
+		panic(`credo: middleware.CORS: AllowCredentials with the "*" origin ` +
+			`(AllowOrigins' default when it is empty) would let every site make ` +
+			`credentialed requests; list the allowed origins in AllowOrigins, ` +
+			`or decide per request with AllowOriginFunc`)
+	}
 
 	allowMethods := strings.Join(config.AllowMethods, ",")
 	allowHeaders := strings.Join(config.AllowHeaders, ",")
@@ -100,15 +113,17 @@ func CORS(cfg ...CORSConfig) credo.Middleware {
 				return err
 			}
 
+			// Only AllowOriginFunc can answer "*" here: AllowOrigins' "*"
+			// beside AllowCredentials panicked at construction.
+			if config.AllowCredentials && allowedOrigin == "*" {
+				allowed = false
+			}
+
 			if !allowed {
 				if isPreflight {
 					return ctx.Response().NoContent(http.StatusNoContent)
 				}
 				return next(ctx)
-			}
-
-			if config.AllowCredentials && allowedOrigin == "*" {
-				allowedOrigin = origin
 			}
 
 			resHeaders.Set("Access-Control-Allow-Origin", allowedOrigin)

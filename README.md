@@ -216,6 +216,7 @@ A value the App should start or ask for readiness is provided as its concrete ty
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Architecture decisions: [`docs/adr/`](docs/adr/README.md)
 - Detailed specs: [`docs/specs/`](docs/specs/README.md)
+- Security model: [`docs/security-model.md`](docs/security-model.md)
 
 ## Repository Layout (High Level)
 

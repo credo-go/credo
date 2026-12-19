@@ -179,7 +179,7 @@ Runnable as `ExampleCORS`.
 | Middleware | Source | Description |
 | --- | --- | --- |
 | `Rewrite` | Credo | Pre-dispatch path rewriting with Credo route syntax |
-| `CORS` | Echo | Cross-Origin Resource Sharing; `AllowOrigins` uses the strict origin grammar shared with `websocket` (exact origin or one left-most wildcard label; invalid entries panic at construction) |
+| `CORS` | Echo | Cross-Origin Resource Sharing; `AllowOrigins` uses the strict origin grammar shared with `websocket` (exact origin or one left-most wildcard label; invalid entries panic at construction); `AllowCredentials` beside the `"*"` origin, written or the default, panics at construction, and a `"*"` that `AllowOriginFunc` returns beside it allows nothing |
 | `CSRF` | stdlib wrap | Cross-origin request rejection via `net/http.CrossOriginProtection` (Sec-Fetch-Site based, no tokens) |
 | `Secure` | Echo | Security headers: `nosniff` and `X-Frame-Options` by default, HSTS, CSP and `Referrer-Policy` when set ([Secure](#secure)) |
 | `Timeout` | Echo | Request timeout through a cooperative context deadline that handlers observe via `c.Context()` |

@@ -1,5 +1,7 @@
 # Security Policy
 
+This page is about reporting a vulnerability. What Credo guarantees by default, what it trusts and where its protection ends are in the [security model](docs/security-model.md).
+
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability in Credo, please report it privately so it can be fixed before public disclosure.

@@ -154,10 +154,40 @@ func TestCORS_Preflight_DisallowedOrigin(t *testing.T) {
 	}
 }
 
-func TestCORS_WildcardWithCredentials_UsesRequestOrigin(t *testing.T) {
+// Credentials beside the "*" origin would let every site send requests that
+// carry the user's cookies, so the configuration is refused at construction,
+// whether "*" is written or is AllowOrigins' default.
+func TestCORS_CredentialsWithWildcardOrigin_Panics(t *testing.T) {
+	tests := []struct {
+		name    string
+		origins []string
+	}{
+		{name: "explicit", origins: []string{"*"}},
+		{name: "default", origins: nil},
+		{name: "beside a named origin", origins: []string{"https://example.com", "*"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer func() {
+				r := recover()
+				if r == nil {
+					t.Fatal("CORS did not panic")
+				}
+				msg, _ := r.(string)
+				if !strings.Contains(msg, "credo: middleware.CORS: AllowCredentials") ||
+					!strings.Contains(msg, "AllowOrigins") || !strings.Contains(msg, "AllowOriginFunc") {
+					t.Fatalf("panic = %v, want it to name AllowCredentials and both remedies", r)
+				}
+			}()
+			middleware.CORS(middleware.CORSConfig{AllowOrigins: tt.origins, AllowCredentials: true})
+		})
+	}
+}
+
+func TestCORS_CredentialsWithNamedOrigin_EchoesTheOrigin(t *testing.T) {
 	app := mustNew(t)
 	app.PreRouting(middleware.CORS(middleware.CORSConfig{
-		AllowOrigins:     []string{"*"},
+		AllowOrigins:     []string{"https://*.example.com"},
 		AllowCredentials: true,
 	}))
 	app.GET("/", func(ctx *credo.Context) error {
@@ -171,6 +201,63 @@ func TestCORS_WildcardWithCredentials_UsesRequestOrigin(t *testing.T) {
 
 	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://tenant.example.com" {
 		t.Fatalf("Access-Control-Allow-Origin = %q, want request origin", got)
+	}
+	if got := w.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Fatalf("Access-Control-Allow-Credentials = %q, want true", got)
+	}
+}
+
+// AllowOriginFunc cannot be checked at construction; a "*" it returns beside
+// AllowCredentials is treated as a refusal, never as the request's origin.
+func TestCORS_CredentialsWithOriginFuncWildcard_IsNotAllowed(t *testing.T) {
+	app := mustNew(t)
+	app.PreRouting(middleware.CORS(middleware.CORSConfig{
+		AllowOriginFunc: func(_ *credo.Context, _ string) (string, bool, error) {
+			return "*", true, nil
+		},
+		AllowCredentials: true,
+	}))
+	app.GET("/", func(ctx *credo.Context) error {
+		return ctx.Response().NoContent(http.StatusOK)
+	})
+
+	simple := httptest.NewRequest(http.MethodGet, "/", nil)
+	simple.Header.Set("Origin", "https://evil.example")
+	preflight := httptest.NewRequest(http.MethodOptions, "/", nil)
+	preflight.Header.Set("Origin", "https://evil.example")
+	preflight.Header.Set("Access-Control-Request-Method", http.MethodPost)
+
+	for _, r := range []*http.Request{simple, preflight} {
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("%s: Access-Control-Allow-Origin = %q, want none", r.Method, got)
+		}
+		if got := w.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+			t.Fatalf("%s: Access-Control-Allow-Credentials = %q, want none", r.Method, got)
+		}
+	}
+}
+
+func TestCORS_CredentialsWithOriginFunc_EchoesWhatItReturns(t *testing.T) {
+	app := mustNew(t)
+	app.PreRouting(middleware.CORS(middleware.CORSConfig{
+		AllowOriginFunc: func(_ *credo.Context, origin string) (string, bool, error) {
+			return origin, origin == "https://app.example.com", nil
+		},
+		AllowCredentials: true,
+	}))
+	app.GET("/", func(ctx *credo.Context) error {
+		return ctx.Response().NoContent(http.StatusOK)
+	})
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Origin", "https://app.example.com")
+	app.ServeHTTP(w, r)
+
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://app.example.com" {
+		t.Fatalf("Access-Control-Allow-Origin = %q, want the origin", got)
 	}
 	if got := w.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
 		t.Fatalf("Access-Control-Allow-Credentials = %q, want true", got)

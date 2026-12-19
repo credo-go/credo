@@ -522,6 +522,8 @@ middleware.CORS(middleware.CORSConfig{
 
 Any other shape — a mid-label `*` such as `https://api-*-prod.example.com`, several wildcards, an IP wildcard, or an empty entry — is a configuration error and panics when the middleware is constructed.
 
+`AllowCredentials` needs the origins named. Beside `"*"` — written, or the default when `AllowOrigins` is empty — it would let every site send requests that carry the user's cookies and read the answers, so that configuration panics at construction too. List the origins the frontend is served from, or decide per request with `AllowOriginFunc` and return the request's origin; a `"*"` it returns beside `AllowCredentials` allows nothing.
+
 Behind a reverse proxy, let exactly one layer answer CORS. If the proxy (nginx `add_header`, an ingress annotation, a CDN rule) also appends `Access-Control-*` headers, the browser sees two values for `Access-Control-Allow-Origin` and rejects the response even though each value alone would have been accepted. Either remove the proxy rule or drop this middleware for the proxied routes.
 
 For dynamic origin validation:

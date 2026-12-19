@@ -14,6 +14,10 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ## [Unreleased]
 
+### Security
+
+- **BREAKING (behavior): `middleware.CORS` refuses `AllowCredentials` beside the `"*"` origin.** With `AllowOrigins` set to `"*"` or left empty, `AllowCredentials: true` answered each request with its own `Origin` and `Access-Control-Allow-Credentials: true`, so every site could make requests that carry the user's cookies and read the responses. The configuration now panics at construction, naming the remedies: list the origins in `AllowOrigins`, or decide per request with `AllowOriginFunc`. A `"*"` that `AllowOriginFunc` returns beside `AllowCredentials` is treated as not allowed. **Affected:** every release, in applications that allow credentials without naming their origins.
+
 ### Added
 
 - `App.UseRequestTracer` and `RequestTracer`: the one tracer, called at the executor's entry before the request ID, whose context the request's context starts from and whose end function sees the final `Exchange` after the observers; health probes are not traced.
