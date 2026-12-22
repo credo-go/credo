@@ -9,31 +9,39 @@ GOLANGCI_LINT ?= golangci-lint
 GOFLAGS ?=
 COVERPROFILE ?= coverage.out
 PKG := ./...
-SQLDB_DIR := store/sqldb
 
-## build: Build the root module and store/sqldb submodule
+# The nested modules released in lockstep with the root module, one per line
+# (CONTRIBUTING.md#adding-a-module).
+NESTED_MODULES :=
+NESTED_MODULES += store/sqldb
+
+# in_nested runs its argument in every nested module, stopping at the first
+# failure.
+in_nested = set -e; for module in $(NESTED_MODULES); do echo "cd $$module && $(1)"; (cd "$$module" && $(1)); done
+
+## build: Build the root module and every nested module
 build:
 	$(GO) build $(GOFLAGS) $(PKG)
-	cd $(SQLDB_DIR) && $(GO) build $(GOFLAGS) $(PKG)
+	@$(call in_nested,$(GO) build $(GOFLAGS) $(PKG))
 
-## test: Run all tests in the root module and store/sqldb submodule
+## test: Run all tests in the root module and every nested module
 test:
 	$(GO) test $(GOFLAGS) -race -count=1 $(PKG)
-	cd $(SQLDB_DIR) && $(GO) test $(GOFLAGS) -race -count=1 $(PKG)
+	@$(call in_nested,$(GO) test $(GOFLAGS) -race -count=1 $(PKG))
 
-## lint: Run golangci-lint for the root module and store/sqldb submodule
+## lint: Run golangci-lint for the root module and every nested module
 lint:
 	$(GOLANGCI_LINT) run $(PKG)
-	cd $(SQLDB_DIR) && $(GOLANGCI_LINT) run $(PKG)
+	@$(call in_nested,$(GOLANGCI_LINT) run $(PKG))
 
 ## fmt: Format all Go files
 fmt:
 	$(GO) fmt $(PKG)
 
-## vet: Run go vet for the root module and store/sqldb submodule
+## vet: Run go vet for the root module and every nested module
 vet:
 	$(GO) vet $(PKG)
-	cd $(SQLDB_DIR) && $(GO) vet $(PKG)
+	@$(call in_nested,$(GO) vet $(PKG))
 
 ## bench: Run benchmarks
 bench:

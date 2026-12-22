@@ -7,7 +7,7 @@ Thank you for your interest in contributing to Credo! This guide will help you g
 1. **Fork and clone** the repository.
 2. Ensure you have **Go 1.27+** installed.
 3. Install `golangci-lint` and a race-enabled Go toolchain.
-4. Run `make check` to vet, lint, and test both the root module and the `store/sqldb` submodule (the benchmark smoke step remains root-only).
+4. Run `make check` to vet, lint, and test the root module and every nested module (the benchmark smoke step remains root-only).
 
 ## Branch Strategy
 
@@ -70,30 +70,43 @@ The `.tx.up.sql` finalizer contract — a COMMIT or ROLLBACK error reaches `Migr
 
 ## Releasing
 
-Work accumulates on `main` under the CHANGELOG's `[Unreleased]` heading. A release is cut for a security fix (a patch, at once), for a consumer that needs a tag, or at a milestone the maintainer names — not because a plan or a work item finished. Work done together ships as one release, whatever version its plans named. A consumer that needs unreleased work tracks `main` with a pseudo-version (`go get github.com/credo-go/credo@main`, and the same for `store/sqldb`).
+Work accumulates on `main` under the CHANGELOG's `[Unreleased]` heading. A release is cut for a security fix (a patch, at once), for a consumer that needs a tag, or at a milestone the maintainer names — not because a plan or a work item finished. Work done together ships as one release, whatever version its plans named. A consumer that needs unreleased work tracks `main` with a pseudo-version (`go get github.com/credo-go/credo@main`, and the same for each nested module).
 
-Credo is a multi-module repository:
+Credo is a multi-module repository. The root module and its nested modules are released in lockstep, at one version:
 
-- `github.com/credo-go/credo` is the root framework module.
-- `github.com/credo-go/credo/store/sqldb` is a submodule for the Bun SQL wrapper and its heavier database dependencies.
+- `github.com/credo-go/credo` is the root framework module, tagged `vX.Y.Z`.
+- `github.com/credo-go/credo/store/sqldb` is a nested module for the Bun SQL wrapper and its heavier database dependencies, tagged `store/sqldb/vX.Y.Z`.
 
-Before the first root tag exists, `store/sqldb/go.mod` uses a bootstrap `replace github.com/credo-go/credo => ../..` so the submodule can test against the in-tree root module. Do not commit `go.work`; it is for local development only and is ignored by Git. CI's `Release gate (replace-free consumer)` job creates temporary lockstep tags and builds an external consumer, so the publishable module graph is tested without changing this bootstrap state.
+The tooling reads the nested modules from one list per file; [Adding a module](#adding-a-module) names them. The `examples/` modules are not released and are not in these lists.
+
+Before the first root tag exists, a nested module's `go.mod` uses a bootstrap `replace github.com/credo-go/credo => ../..` (the path back to the repository root) so it can test against the in-tree root module. Do not commit `go.work`; it is for local development only and is ignored by Git. CI's `Release gate (replace-free consumer)` job creates temporary lockstep tags and builds an external consumer of every nested module, so the publishable module graph is tested without changing this bootstrap state.
 
 The modules use the following compatibility rule:
 
-| `store/sqldb` version | Compatible root `credo` version |
+| Nested module version | Compatible root `credo` version |
 | --------------------- | ------------------------------- |
 | `vX.Y.Z`              | exactly `vX.Y.Z`                |
 
-Release both modules in this order:
+Release every module in this order:
 
 1. Ensure `main` is green and the working tree is clean.
 2. Finalize `CHANGELOG.md` and add reviewed, user-facing notes at `docs/releases/<version>.md`, both in the [short form](#changelog-and-release-notes) below.
-3. In `store/sqldb/go.mod`, require that exact root version. Run `go run ./scripts/releasegate tidy`; it preserves the canonical bootstrap `replace` when present, or adds and removes a temporary in-tree replacement when absent. Remove any root-module `replace` before committing the release preparation.
+3. In each nested module's `go.mod`, require that exact root version. Run `go run ./scripts/releasegate tidy`; for each nested module it preserves the canonical bootstrap `replace` when present, or adds and removes a temporary in-tree replacement when absent. Remove any root-module `replace` before committing the release preparation.
 4. Run `go run ./scripts/releasegate prepared vX.Y.Z` and `go run ./scripts/releasegate candidate vX.Y.Z`. The first command fails on dependency-version or `replace` drift; the second builds a temporary external consumer with isolated module and build caches. It fetches Credo's modules from a local clone and every other module from `proxy.golang.org`, checked against `sum.golang.org`, whatever `GOPROXY` and `GOSUMDB` the shell or `go env -w` sets.
-5. From the `main` branch, dispatch the `Release` GitHub Actions workflow with the exact version. It repeats the gates, atomically publishes the root and `store/sqldb/` tags, and creates one root GitHub Release. Stable `vX.Y.Z` releases are marked Latest; a prerelease semver such as `v0.3.0-beta.1` creates a GitHub pre-release instead.
+5. From the `main` branch, dispatch the `Release` GitHub Actions workflow with the exact version. It repeats the gates, publishes the root tag and one `<dir>/vX.Y.Z` tag per nested module in one atomic push, and creates one root GitHub Release. Stable `vX.Y.Z` releases are marked Latest; a prerelease semver such as `v0.3.0-beta.1` creates a GitHub pre-release instead.
 
-The release notes/CHANGELOG entry must retain the compatibility table above (with `X.Y.Z` replaced by the released version) whenever the lockstep policy changes. The release workflow waits for successful `CI` and `CodeQL` push runs on the exact release commit, then fails before tagging if the prepared `go.mod` version differs from its input or still contains the local replacement. Re-running the workflow is safe even after `main` advances: when both tags already exist, it checks out their shared commit, re-verifies it, and creates a missing GitHub Release. A partial tag pair or tags pointing at different commits fail loud.
+The release notes/CHANGELOG entry must retain the compatibility table above (with `X.Y.Z` replaced by the released version) whenever the lockstep policy changes. The release workflow waits for successful `CI` and `CodeQL` push runs on the exact release commit, then fails before tagging if the prepared `go.mod` version differs from its input or still contains the local replacement. Re-running the workflow is safe even after `main` advances: when every tag already exists, it checks out their shared commit, re-verifies it, and creates a missing GitHub Release. A partial tag set or tags pointing at different commits fail loud.
+
+### Adding a module
+
+A nested module released in lockstep with the root is one line in each of these lists:
+
+- `nestedModules` in `scripts/releasegate/main.go`: the release gate's `tidy`, `workspace`, `prepared` and `candidate` modes;
+- `NESTED_MODULES` in `.github/workflows/ci.yml` (tests, build, `go mod tidy`, golangci-lint), `codeql.yml`, `release.yml` (tags, recovery, tests and vet) and `upstream-watch.yml` (govulncheck);
+- the `NESTED_MODULES +=` lines of the `Makefile`;
+- `directories` of the nested modules' entry in `.github/dependabot.yml`.
+
+`TestModuleListsAgree` in `scripts/releasegate` fails until every list names every module in the tree outside `examples/`. A listed module requires the root module and no other listed module (`prepared` refuses one that does), and has a package at its directory, which the release gate's external consumer imports. Its tests run in a CI check of their own, `Test (<dir>)`; add that check to the branch protection's required checks. A job that needs a service, such as the real PostgreSQL and MySQL tests of `store/sqldb`, stays specific to its module. Add the module's row to the release notes' module versions and `go get` lines.
 
 ### CHANGELOG and release notes
 

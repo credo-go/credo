@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -74,7 +76,7 @@ func TestRunArgumentValidation(t *testing.T) {
 	}
 }
 
-func TestCheckPreparedModule(t *testing.T) {
+func TestCheckPreparedModules(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go is not available")
 	}
@@ -84,7 +86,7 @@ func TestCheckPreparedModule(t *testing.T) {
 	t.Run("prepared module passes", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.11.0", "", false)
 
-		if err := checkPreparedModule(repo, "v0.11.0"); err != nil {
+		if err := checkPreparedModules(repo, "v0.11.0", nestedModules); err != nil {
 			t.Fatalf("check prepared module: %v", err)
 		}
 	})
@@ -92,7 +94,7 @@ func TestCheckPreparedModule(t *testing.T) {
 	t.Run("version mismatch fails", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.10.0", "", false)
 
-		err := checkPreparedModule(repo, "v0.11.0")
+		err := checkPreparedModules(repo, "v0.11.0", nestedModules)
 		if err == nil || !strings.Contains(err.Error(), "want v0.11.0") {
 			t.Fatalf("error = %v, want root-requirement mismatch", err)
 		}
@@ -104,9 +106,9 @@ func TestCheckPreparedModule(t *testing.T) {
 		if err := os.MkdirAll(sqldbDir, 0o755); err != nil {
 			t.Fatalf("create store/sqldb: %v", err)
 		}
-		mustWriteFile(t, filepath.Join(sqldbDir, "go.mod"), "module "+sqldbModule+"\n\ngo 1.27\n")
+		mustWriteFile(t, filepath.Join(sqldbDir, "go.mod"), "module "+modulePath("store/sqldb")+"\n\ngo 1.27\n")
 
-		err := checkPreparedModule(repo, "v0.11.0")
+		err := checkPreparedModules(repo, "v0.11.0", nestedModules)
 		if err == nil || !strings.Contains(err.Error(), "want v0.11.0") {
 			t.Fatalf("error = %v, want root-requirement mismatch", err)
 		}
@@ -115,7 +117,7 @@ func TestCheckPreparedModule(t *testing.T) {
 	t.Run("leftover bootstrap replacement fails", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.11.0", "replace "+rootModule+" => ../..\n", false)
 
-		err := checkPreparedModule(repo, "v0.11.0")
+		err := checkPreparedModules(repo, "v0.11.0", nestedModules)
 		if err == nil || !strings.Contains(err.Error(), "must not replace") {
 			t.Fatalf("error = %v, want replacement rejection", err)
 		}
@@ -124,20 +126,59 @@ func TestCheckPreparedModule(t *testing.T) {
 	t.Run("leftover foreign replacement fails", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.11.0", "replace "+rootModule+" v0.11.0 => "+rootModule+" v0.10.0\n", false)
 
-		err := checkPreparedModule(repo, "v0.11.0")
+		err := checkPreparedModules(repo, "v0.11.0", nestedModules)
 		if err == nil || !strings.Contains(err.Error(), "must not replace") {
 			t.Fatalf("error = %v, want replacement rejection", err)
 		}
 	})
+
+	t.Run("every listed module passes", func(t *testing.T) {
+		repo := writeTidyFixture(t, "v0.11.0", "", false)
+		writeNestedModule(t, repo, "second", "v0.11.0", "", false)
+
+		if err := checkPreparedModules(repo, "v0.11.0", []string{"store/sqldb", "second"}); err != nil {
+			t.Fatalf("check prepared modules: %v", err)
+		}
+	})
+
+	t.Run("a later listed module is checked", func(t *testing.T) {
+		repo := writeTidyFixture(t, "v0.11.0", "", false)
+		writeNestedModule(t, repo, "second", "v0.10.0", "", false)
+
+		err := checkPreparedModules(repo, "v0.11.0", []string{"store/sqldb", "second"})
+		if err == nil || !strings.Contains(err.Error(), "second/go.mod requires") || !strings.Contains(err.Error(), "want v0.11.0") {
+			t.Fatalf("error = %v, want the second module's root-requirement mismatch", err)
+		}
+	})
+
+	t.Run("a listed module requiring another fails", func(t *testing.T) {
+		repo := writeTidyFixture(t, "v0.11.0", "", false)
+		writeNestedModule(t, repo, "second", "v0.11.0", "require "+modulePath("store/sqldb")+" v0.11.0\n", false)
+
+		err := checkPreparedModules(repo, "v0.11.0", []string{"store/sqldb", "second"})
+		if err == nil || !strings.Contains(err.Error(), "may require only the root module") {
+			t.Fatalf("error = %v, want listed-module dependency rejection", err)
+		}
+	})
+
+	t.Run("a listed module replacing another fails", func(t *testing.T) {
+		repo := writeTidyFixture(t, "v0.11.0", "", false)
+		writeNestedModule(t, repo, "second", "v0.11.0", "replace "+modulePath("store/sqldb")+" => ../store/sqldb\n", false)
+
+		err := checkPreparedModules(repo, "v0.11.0", []string{"store/sqldb", "second"})
+		if err == nil || !strings.Contains(err.Error(), "may require only the root module") {
+			t.Fatalf("error = %v, want listed-module replacement rejection", err)
+		}
+	})
 }
 
-func TestReadSQLDBModuleErrors(t *testing.T) {
+func TestReadModuleFileErrors(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go is not available")
 	}
 
 	t.Run("missing module file", func(t *testing.T) {
-		_, err := readSQLDBModule(t.TempDir())
+		_, err := readModuleFile(t.TempDir(), "store/sqldb")
 		if err == nil || !strings.Contains(err.Error(), "read store/sqldb/go.mod") {
 			t.Fatalf("error = %v, want read failure", err)
 		}
@@ -151,7 +192,7 @@ func TestReadSQLDBModuleErrors(t *testing.T) {
 		}
 		mustWriteFile(t, filepath.Join(sqldbDir, "go.mod"), "not a module file\n")
 
-		_, err := readSQLDBModule(repo)
+		_, err := readModuleFile(repo, "store/sqldb")
 		if err == nil || !strings.Contains(err.Error(), "read store/sqldb/go.mod") {
 			t.Fatalf("error = %v, want read failure", err)
 		}
@@ -234,6 +275,10 @@ func TestCandidateTagsFollowHEAD(t *testing.T) {
 	}
 
 	const version = "v0.11.0"
+	moduleLists := map[string][]string{
+		"one nested module":  {"store/sqldb"},
+		"two nested modules": {"store/sqldb", "second"},
+	}
 	tests := []struct {
 		name        string
 		prepareHEAD func(*testing.T, string) string
@@ -260,38 +305,38 @@ func TestCandidateTagsFollowHEAD(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			repo := writeTaggedGitFixture(t, version)
-			beforeCommit := tt.prepareHEAD(t, repo)
+	for listName, modules := range moduleLists {
+		for _, tt := range tests {
+			t.Run(listName+"/"+tt.name, func(t *testing.T) {
+				repo := writeTaggedGitFixture(t, version, modules)
+				beforeCommit := tt.prepareHEAD(t, repo)
 
-			committed, err := commitStagedChanges(repo, "synthetic release")
-			if err != nil {
-				t.Fatalf("commit staged changes: %v", err)
-			}
-			if committed != tt.wantCommit {
-				t.Fatalf("commitStagedChanges committed = %t, want %t", committed, tt.wantCommit)
-			}
-			head := mustOutput(t, repo, "git", "rev-parse", "HEAD")
-			if tt.wantCommit && head == beforeCommit {
-				t.Fatalf("synthetic commit left HEAD at %s", head)
-			}
-			if !tt.wantCommit && head != beforeCommit {
-				t.Fatalf("no-op changed HEAD from %s to %s", beforeCommit, head)
-			}
+				committed, err := commitStagedChanges(repo, "synthetic release")
+				if err != nil {
+					t.Fatalf("commit staged changes: %v", err)
+				}
+				if committed != tt.wantCommit {
+					t.Fatalf("commitStagedChanges committed = %t, want %t", committed, tt.wantCommit)
+				}
+				head := mustOutput(t, repo, "git", "rev-parse", "HEAD")
+				if tt.wantCommit && head == beforeCommit {
+					t.Fatalf("synthetic commit left HEAD at %s", head)
+				}
+				if !tt.wantCommit && head != beforeCommit {
+					t.Fatalf("no-op changed HEAD from %s to %s", beforeCommit, head)
+				}
 
-			if err := setCandidateTags(repo, version); err != nil {
-				t.Fatalf("set candidate tags: %v", err)
-			}
-			assertTagCommit(t, repo, version, head)
-			assertTagCommit(t, repo, "store/sqldb/"+version, head)
-
-			if err := setCandidateTags(repo, version); err != nil {
-				t.Fatalf("repeat set candidate tags: %v", err)
-			}
-			assertTagCommit(t, repo, version, head)
-			assertTagCommit(t, repo, "store/sqldb/"+version, head)
-		})
+				for range 2 {
+					if err := setCandidateTags(repo, version, modules); err != nil {
+						t.Fatalf("set candidate tags: %v", err)
+					}
+					assertTagCommit(t, repo, version, head)
+					for _, dir := range modules {
+						assertTagCommit(t, repo, dir+"/"+version, head)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -301,17 +346,27 @@ func TestCandidateTagErrorContext(t *testing.T) {
 	}
 
 	t.Run("root tag", func(t *testing.T) {
-		err := setCandidateTags(t.TempDir(), "v0.11.0")
+		err := setCandidateTags(t.TempDir(), "v0.11.0", nestedModules)
 		if err == nil || !strings.Contains(err.Error(), "tag synthetic root module") {
 			t.Fatalf("error = %v, want root tag context", err)
 		}
 	})
 
-	t.Run("sqldb tag", func(t *testing.T) {
-		repo := writeTaggedGitFixture(t, "store")
-		err := setCandidateTags(repo, "v0.11.0")
-		if err == nil || !strings.Contains(err.Error(), "tag synthetic sqldb module") {
-			t.Fatalf("error = %v, want sqldb tag context", err)
+	// A tag named after a module directory's first element blocks the module
+	// tags beneath it, since a ref cannot be both a file and a directory.
+	t.Run("nested tag", func(t *testing.T) {
+		repo := writeTaggedGitFixture(t, "store", nil)
+		err := setCandidateTags(repo, "v0.11.0", []string{"store/sqldb"})
+		if err == nil || !strings.Contains(err.Error(), "tag synthetic store/sqldb module") {
+			t.Fatalf("error = %v, want store/sqldb tag context", err)
+		}
+	})
+
+	t.Run("later nested tag", func(t *testing.T) {
+		repo := writeTaggedGitFixture(t, "second", nil)
+		err := setCandidateTags(repo, "v0.11.0", []string{"store/sqldb", "second/inner"})
+		if err == nil || !strings.Contains(err.Error(), "tag synthetic second/inner module") {
+			t.Fatalf("error = %v, want second/inner tag context", err)
 		}
 	})
 }
@@ -326,7 +381,7 @@ func TestGitWritesStayInTheGivenRepository(t *testing.T) {
 		t.Skip("git is not available")
 	}
 
-	outer := writeTaggedGitFixture(t, "v0.10.0")
+	outer := writeTaggedGitFixture(t, "v0.10.0", nestedModules)
 	nested := filepath.Join(outer, "nested")
 	if err := os.Mkdir(nested, 0o755); err != nil {
 		t.Fatalf("create nested directory: %v", err)
@@ -342,7 +397,7 @@ func TestGitWritesStayInTheGivenRepository(t *testing.T) {
 	if committed {
 		t.Fatal("commitStagedChanges reported a commit for a directory that is not a repository root")
 	}
-	err = setCandidateTags(nested, "v0.11.0")
+	err = setCandidateTags(nested, "v0.11.0", nestedModules)
 	if err == nil || !strings.Contains(err.Error(), "tag synthetic root module") {
 		t.Fatalf("setCandidateTags(nested) error = %v, want root tag failure", err)
 	}
@@ -367,9 +422,47 @@ func TestCheckCandidateRecoversExistingTags(t *testing.T) {
 	}
 
 	const version = "v0.11.0"
-	repo := writeCandidateRecoveryFixture(t, version)
-	if err := checkCandidate(repo, version); err != nil {
-		t.Fatalf("check candidate with inherited release tags: %v", err)
+	for name, modules := range map[string][]string{
+		"one nested module":  {"store/sqldb"},
+		"two nested modules": {"store/sqldb", "second"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := writeCandidateRecoveryFixture(t, version, modules)
+			if err := checkCandidate(repo, version, modules); err != nil {
+				t.Fatalf("check candidate with inherited release tags: %v", err)
+			}
+		})
+	}
+}
+
+func TestConsumerSource(t *testing.T) {
+	goMod, mainGo := consumerSource("v0.11.0", []string{"store/sqldb", "second"})
+
+	wantMod := "module credo.release.gate/consumer\n\ngo 1.27\n\nrequire (\n" +
+		"\t" + rootModule + "/store/sqldb v0.11.0\n" +
+		"\t" + rootModule + "/second v0.11.0\n" +
+		")\n"
+	if goMod != wantMod {
+		t.Fatalf("consumer go.mod =\n%s\nwant\n%s", goMod, wantMod)
+	}
+	wantMain := "package main\n\nimport (\n" +
+		"\t_ \"" + rootModule + "/store/sqldb\"\n" +
+		"\t_ \"" + rootModule + "/second\"\n" +
+		")\n\nfunc main() {}\n"
+	if mainGo != wantMain {
+		t.Fatalf("consumer main.go =\n%s\nwant\n%s", mainGo, wantMain)
+	}
+}
+
+func TestRootRelativePath(t *testing.T) {
+	for dir, want := range map[string]string{
+		"second":         "..",
+		"store/sqldb":    "../..",
+		"store/sql/next": "../../..",
+	} {
+		if got := rootRelativePath(dir); got != want {
+			t.Errorf("rootRelativePath(%q) = %q, want %q", dir, got, want)
+		}
 	}
 }
 
@@ -423,7 +516,7 @@ func TestCandidateEnvironmentFetchesOnlyCredoDirectly(t *testing.T) {
 	}
 }
 
-func TestTidySQLDBModule(t *testing.T) {
+func TestTidyNestedModules(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go is not available")
 	}
@@ -433,7 +526,7 @@ func TestTidySQLDBModule(t *testing.T) {
 	t.Run("adds and removes a temporary replacement", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.2.0", "", false)
 
-		if err := tidySQLDBModule(repo); err != nil {
+		if err := tidyNestedModules(repo, nestedModules); err != nil {
 			t.Fatalf("tidy store/sqldb: %v", err)
 		}
 		assertRootReplacement(t, repo, "")
@@ -442,7 +535,7 @@ func TestTidySQLDBModule(t *testing.T) {
 	t.Run("preserves the bootstrap replacement", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.0.0", "replace "+rootModule+" => ../..\n", false)
 
-		if err := tidySQLDBModule(repo); err != nil {
+		if err := tidyNestedModules(repo, nestedModules); err != nil {
 			t.Fatalf("tidy store/sqldb: %v", err)
 		}
 		assertRootReplacement(t, repo, "../..")
@@ -451,7 +544,7 @@ func TestTidySQLDBModule(t *testing.T) {
 	t.Run("rejects an unexpected replacement", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.2.0", "replace "+rootModule+" => ../unexpected\n", false)
 
-		err := tidySQLDBModule(repo)
+		err := tidyNestedModules(repo, nestedModules)
 		if err == nil || !strings.Contains(err.Error(), "unexpected replacement") {
 			t.Fatalf("error = %v, want unexpected replacement", err)
 		}
@@ -460,11 +553,33 @@ func TestTidySQLDBModule(t *testing.T) {
 	t.Run("removes the temporary replacement after tidy fails", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.2.0", "", true)
 
-		err := tidySQLDBModule(repo)
+		err := tidyNestedModules(repo, nestedModules)
 		if err == nil || !strings.Contains(err.Error(), "tidy store/sqldb") {
 			t.Fatalf("error = %v, want tidy failure", err)
 		}
 		assertRootReplacement(t, repo, "")
+	})
+
+	t.Run("tidies every listed module", func(t *testing.T) {
+		repo := writeTidyFixture(t, "v0.2.0", "", false)
+		writeNestedModule(t, repo, "second", "v0.0.0", "replace "+rootModule+" => ..\n", false)
+
+		if err := tidyNestedModules(repo, []string{"store/sqldb", "second"}); err != nil {
+			t.Fatalf("tidy nested modules: %v", err)
+		}
+		assertRootReplacement(t, repo, "")
+		assertModuleRootReplacement(t, repo, "second", "..")
+	})
+
+	t.Run("a later listed module's failure is reported", func(t *testing.T) {
+		repo := writeTidyFixture(t, "v0.2.0", "", false)
+		writeNestedModule(t, repo, "second", "v0.2.0", "", true)
+
+		err := tidyNestedModules(repo, []string{"store/sqldb", "second"})
+		if err == nil || !strings.Contains(err.Error(), "tidy second") {
+			t.Fatalf("error = %v, want the second module's tidy failure", err)
+		}
+		assertModuleRootReplacement(t, repo, "second", "")
 	})
 }
 
@@ -476,26 +591,39 @@ func TestCreateInTreeWorkspace(t *testing.T) {
 	t.Setenv("GOFLAGS", "-mod=vendor")
 
 	tests := []struct {
-		name        string
-		rootVersion string
-		replacement string
+		name         string
+		rootVersion  string
+		replacement  string
+		second       string // root version the module in "second" requires; "" for no such module
+		wantReplaced []string
 	}{
-		{name: "prepared module", rootVersion: "v0.2.0"},
-		{name: "bootstrap module", rootVersion: "v0.0.0", replacement: "replace " + rootModule + " => ../..\n"},
+		{name: "prepared module", rootVersion: "v0.2.0", wantReplaced: []string{"v0.2.0"}},
+		{name: "bootstrap module", rootVersion: "v0.0.0", replacement: "replace " + rootModule + " => ../..\n", wantReplaced: []string{"v0.0.0"}},
+		{name: "two modules, one root version", rootVersion: "v0.2.0", second: "v0.2.0", wantReplaced: []string{"v0.2.0"}},
+		{name: "two modules, two root versions", rootVersion: "v0.2.0", second: "v0.0.0", wantReplaced: []string{"v0.0.0", "v0.2.0"}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := writeTidyFixture(t, tt.rootVersion, tt.replacement, false)
-			if err := createInTreeWorkspace(repo); err != nil {
+			modules := []string{"store/sqldb"}
+			if tt.second != "" {
+				writeNestedModule(t, repo, "second", tt.second, "", false)
+				modules = append(modules, "second")
+			}
+			if err := createInTreeWorkspace(repo, modules); err != nil {
 				t.Fatalf("create workspace: %v", err)
 			}
 
 			workFile := filepath.Join(repo, "go.work")
 			workspaceEnvironment := []string{"GOWORK=" + workFile, "GOFLAGS="}
-			modules := mustOutputWithEnv(t, filepath.Join(repo, "store", "sqldb"), workspaceEnvironment, "go", "list", "-m", "all")
-			if !strings.Contains(modules, rootModule) || !strings.Contains(modules, sqldbModule) {
-				t.Fatalf("workspace module list does not contain both Credo modules:\n%s", modules)
+			for _, dir := range modules {
+				listed := mustOutputWithEnv(t, filepath.Join(repo, filepath.FromSlash(dir)), workspaceEnvironment, "go", "list", "-m", "all")
+				for _, want := range append([]string{rootModule}, modulePathsOf(modules)...) {
+					if !strings.Contains(listed, want) {
+						t.Fatalf("workspace module list from %s does not contain %s:\n%s", dir, want, listed)
+					}
+				}
 			}
 
 			raw := mustOutputWithEnv(t, repo, workspaceEnvironment, "go", "work", "edit", "-json")
@@ -513,42 +641,66 @@ func TestCreateInTreeWorkspace(t *testing.T) {
 			if err := json.Unmarshal([]byte(raw), &work); err != nil {
 				t.Fatalf("decode go.work: %v", err)
 			}
-			if len(work.Replace) != 1 ||
-				work.Replace[0].Old.Path != rootModule ||
-				work.Replace[0].Old.Version != tt.rootVersion ||
-				work.Replace[0].New.Path != "." {
-				t.Fatalf("workspace replacements = %#v, want %s %s => .", work.Replace, rootModule, tt.rootVersion)
+			var replaced []string
+			for _, replacement := range work.Replace {
+				if replacement.Old.Path != rootModule || replacement.New.Path != "." {
+					t.Fatalf("workspace replacement %#v, want %s => .", replacement, rootModule)
+				}
+				replaced = append(replaced, replacement.Old.Version)
+			}
+			slices.Sort(replaced)
+			if !slices.Equal(replaced, tt.wantReplaced) {
+				t.Fatalf("workspace replaces root versions %q, want %q", replaced, tt.wantReplaced)
 			}
 
-			if err := createInTreeWorkspace(repo); err == nil || !strings.Contains(err.Error(), "go.work already exists") {
+			if err := createInTreeWorkspace(repo, modules); err == nil || !strings.Contains(err.Error(), "go.work already exists") {
 				t.Fatalf("second create error = %v, want existing-workspace refusal", err)
 			}
 		})
 	}
 }
 
+// writeTidyFixture writes a root module and the store/sqldb module that
+// requires it.
 func writeTidyFixture(t *testing.T, rootVersion, replacement string, brokenImport bool) string {
 	t.Helper()
 
 	repo := t.TempDir()
-	sqldbDir := filepath.Join(repo, "store", "sqldb")
-	if err := os.MkdirAll(sqldbDir, 0o755); err != nil {
-		t.Fatalf("create store/sqldb: %v", err)
-	}
-
 	mustWriteFile(t, filepath.Join(repo, "go.mod"), "module "+rootModule+"\n\ngo 1.27\n")
 	mustWriteFile(t, filepath.Join(repo, "credo.go"), "package credo\n\nconst Version = \"fixture\"\n")
-	mustWriteFile(t, filepath.Join(sqldbDir, "go.mod"), "module "+sqldbModule+"\n\ngo 1.27\n\nrequire "+rootModule+" "+rootVersion+"\n\n"+replacement)
+	writeNestedModule(t, repo, "store/sqldb", rootVersion, replacement, brokenImport)
+	return repo
+}
+
+// writeNestedModule writes a nested module in dir that requires the root
+// module at rootVersion; extra is appended to its go.mod.
+func writeNestedModule(t *testing.T, repo, dir, rootVersion, extra string, brokenImport bool) {
+	t.Helper()
+
+	moduleDir := filepath.Join(repo, filepath.FromSlash(dir))
+	if err := os.MkdirAll(moduleDir, 0o755); err != nil {
+		t.Fatalf("create %s: %v", dir, err)
+	}
+	mustWriteFile(t, filepath.Join(moduleDir, "go.mod"), "module "+modulePath(dir)+"\n\ngo 1.27\n\nrequire "+rootModule+" "+rootVersion+"\n\n"+extra)
 
 	importPath := rootModule
 	if brokenImport {
 		importPath += "/missing"
 	}
-	mustWriteFile(t, filepath.Join(sqldbDir, "sqldb.go"), "package sqldb\n\nimport credo \""+importPath+"\"\n\nvar _ = credo.Version\n")
-	return repo
+	mustWriteFile(t, filepath.Join(moduleDir, "nested.go"), "package "+path.Base(dir)+"\n\nimport credo \""+importPath+"\"\n\nvar _ = credo.Version\n")
 }
 
-func writeTaggedGitFixture(t *testing.T, version string) string {
+func modulePathsOf(modules []string) []string {
+	paths := make([]string, 0, len(modules))
+	for _, dir := range modules {
+		paths = append(paths, modulePath(dir))
+	}
+	return paths
+}
+
+// writeTaggedGitFixture returns a repository whose one commit carries the tag
+// version and, for each module, the tag <dir>/<version>.
+func writeTaggedGitFixture(t *testing.T, version string, modules []string) string {
 	t.Helper()
 
 	repo := t.TempDir()
@@ -559,35 +711,45 @@ func writeTaggedGitFixture(t *testing.T, version string) string {
 	mustCommand(t, repo, "git", "add", "tracked.txt")
 	mustCommand(t, repo, "git", "commit", "--quiet", "-m", "initial")
 	mustCommand(t, repo, "git", "tag", "-a", version, "-m", "stale root release")
-	if version != "store" {
-		mustCommand(t, repo, "git", "tag", "-a", "store/sqldb/"+version, "-m", "stale sqldb release")
+	for _, dir := range modules {
+		mustCommand(t, repo, "git", "tag", "-a", dir+"/"+version, "-m", "stale "+dir+" release")
 	}
 	return repo
 }
 
-func writeCandidateRecoveryFixture(t *testing.T, version string) string {
+// writeCandidateRecoveryFixture returns a repository whose release tags
+// already exist on a stale commit whose nested packages do not compile, and
+// whose HEAD holds the prepared release. The candidate build passes only if
+// every tag is moved to the synthetic HEAD before the consumer resolves it.
+func writeCandidateRecoveryFixture(t *testing.T, version string, modules []string) string {
 	t.Helper()
 
 	repo := t.TempDir()
-	sqldbDir := filepath.Join(repo, "store", "sqldb")
-	if err := os.MkdirAll(sqldbDir, 0o755); err != nil {
-		t.Fatalf("create store/sqldb: %v", err)
-	}
 	mustCommand(t, repo, "git", "init", "--quiet")
 	mustCommand(t, repo, "git", "config", "user.name", "Credo release gate test")
 	mustCommand(t, repo, "git", "config", "user.email", "release-gate-test@credo.invalid")
 
 	mustWriteFile(t, filepath.Join(repo, "go.mod"), "module "+rootModule+"\n\ngo 1.27\n")
 	mustWriteFile(t, filepath.Join(repo, "credo.go"), "package credo\n\nconst Version = \"fixture\"\n")
-	mustWriteFile(t, filepath.Join(sqldbDir, "go.mod"), "module "+sqldbModule+"\n\ngo 1.27\n\nrequire "+rootModule+" "+version+"\n")
-	mustWriteFile(t, filepath.Join(sqldbDir, "sqldb.go"), "package sqldb\n\nconst Stale = true\n")
+	for _, dir := range modules {
+		moduleDir := filepath.Join(repo, filepath.FromSlash(dir))
+		if err := os.MkdirAll(moduleDir, 0o755); err != nil {
+			t.Fatalf("create %s: %v", dir, err)
+		}
+		mustWriteFile(t, filepath.Join(moduleDir, "go.mod"), "module "+modulePath(dir)+"\n\ngo 1.27\n\nrequire "+rootModule+" "+version+"\n")
+		mustWriteFile(t, filepath.Join(moduleDir, "nested.go"), "package "+path.Base(dir)+"\n\nvar _ = undefinedInTheStaleRelease\n")
+	}
 	mustCommand(t, repo, "git", "add", ".")
 	mustCommand(t, repo, "git", "commit", "--quiet", "-m", "stale release")
 	mustCommand(t, repo, "git", "tag", "-a", version, "-m", "stale root release")
-	mustCommand(t, repo, "git", "tag", "-a", "store/sqldb/"+version, "-m", "stale sqldb release")
+	for _, dir := range modules {
+		mustCommand(t, repo, "git", "tag", "-a", dir+"/"+version, "-m", "stale "+dir+" release")
+	}
 
-	mustWriteFile(t, filepath.Join(sqldbDir, "sqldb.go"), "package sqldb\n\nvar ErrUnsupportedCountQuery = struct{}{}\n")
-	mustCommand(t, repo, "git", "add", "store/sqldb/sqldb.go")
+	for _, dir := range modules {
+		mustWriteFile(t, filepath.Join(repo, filepath.FromSlash(dir), "nested.go"), "package "+path.Base(dir)+"\n\nconst Prepared = true\n")
+	}
+	mustCommand(t, repo, "git", "add", ".")
 	mustCommand(t, repo, "git", "commit", "--quiet", "-m", "prepare release")
 	return repo
 }
@@ -601,8 +763,13 @@ func assertTagCommit(t *testing.T, repo, tag, want string) {
 
 func assertRootReplacement(t *testing.T, repo, wantPath string) {
 	t.Helper()
+	assertModuleRootReplacement(t, repo, "store/sqldb", wantPath)
+}
 
-	raw := mustOutputWithEnv(t, filepath.Join(repo, "store", "sqldb"), isolatedGoEnvironment, "go", "mod", "edit", "-json")
+func assertModuleRootReplacement(t *testing.T, repo, dir, wantPath string) {
+	t.Helper()
+
+	raw := mustOutputWithEnv(t, filepath.Join(repo, filepath.FromSlash(dir)), isolatedGoEnvironment, "go", "mod", "edit", "-json")
 	var mod moduleFile
 	if err := json.Unmarshal([]byte(raw), &mod); err != nil {
 		t.Fatalf("decode go.mod: %v", err)
@@ -615,7 +782,7 @@ func assertRootReplacement(t *testing.T, repo, wantPath string) {
 		}
 	}
 	if gotPath != wantPath {
-		t.Fatalf("root replacement path = %q, want %q", gotPath, wantPath)
+		t.Fatalf("%s root replacement path = %q, want %q", dir, gotPath, wantPath)
 	}
 }
 

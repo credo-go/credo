@@ -23,10 +23,12 @@ updates:
       go-minor-and-patch:
         update-types: ["minor", "patch"]
 
-  # store/sqldb submodule: uptrace/bun + dialects, real-DB drivers, and
-  # modernc.org/sqlite (tests).
+  # The nested modules released in lockstep with the root module, one per
+  # line (CONTRIBUTING.md#adding-a-module). store/sqldb: uptrace/bun +
+  # dialects, real-DB drivers, and modernc.org/sqlite (tests).
   - package-ecosystem: "gomod"
-    directory: "/store/sqldb"
+    directories:
+      - "/store/sqldb"
     schedule:
       interval: "weekly"
     groups:

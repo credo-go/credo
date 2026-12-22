@@ -15,6 +15,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The nested modules released in lockstep with the root module, one per
+  # line (CONTRIBUTING.md#adding-a-module).
+  NESTED_MODULES: |-
+    store/sqldb
+
 jobs:
   analyze:
     name: Analyze (Go)
@@ -38,7 +44,7 @@ jobs:
           languages: go
           build-mode: manual
 
-      # Manual build mode so the extractor traces BOTH modules — autobuild
+      # Manual build mode so the extractor traces EVERY module — autobuild
       # would only see the root module.
       - name: Build (root module)
         run: go build ./...
@@ -46,9 +52,12 @@ jobs:
       - name: Create in-tree module workspace
         run: go run ./scripts/releasegate workspace
 
-      - name: Build (store/sqldb)
-        working-directory: store/sqldb
-        run: go build ./...
+      - name: Build (nested modules)
+        run: |
+          set -euo pipefail
+          for module in $NESTED_MODULES; do
+            (cd "$module" && go build ./...)
+          done
 
       - name: Analyze
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5

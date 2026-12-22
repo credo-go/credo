@@ -9,14 +9,29 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 const (
 	rootModule              = "github.com/credo-go/credo"
-	sqldbModule             = rootModule + "/store/sqldb"
 	defaultCandidateVersion = "v0.0.0-releasegate.1"
 )
+
+// nestedModules lists, one per line, the directories of the modules released
+// in lockstep with the root module. Each requires the root module at the
+// release version, requires no other listed module, has a package at its
+// directory, and is tagged <dir>/<version> on the root tag's commit. The
+// workflows and the Makefile keep their own copy of this list;
+// TestModuleListsAgree holds every copy equal to the modules in the tree.
+var nestedModules = []string{
+	"store/sqldb",
+}
+
+// modulePath is the import path of the nested module in dir.
+func modulePath(dir string) string {
+	return rootModule + "/" + dir
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -66,20 +81,20 @@ func run(args []string) error {
 	}
 
 	if mode == "tidy" {
-		return tidySQLDBModule(repoRoot)
+		return tidyNestedModules(repoRoot, nestedModules)
 	}
 	if mode == "workspace" {
-		return createInTreeWorkspace(repoRoot)
+		return createInTreeWorkspace(repoRoot, nestedModules)
 	}
 	if mode == "prepared" {
-		if err := checkPreparedModule(repoRoot, version); err != nil {
+		if err := checkPreparedModules(repoRoot, version, nestedModules); err != nil {
 			return err
 		}
-		fmt.Printf("release gate: store/sqldb is prepared for %s\n", version)
+		fmt.Printf("release gate: %s prepared for %s\n", strings.Join(nestedModules, ", "), version)
 		return nil
 	}
 
-	return checkCandidate(repoRoot, version)
+	return checkCandidate(repoRoot, version, nestedModules)
 }
 
 func isCanonicalVersion(version string) bool {
@@ -162,22 +177,50 @@ var isolatedGoEnvironment = []string{
 	"GOFLAGS=",
 }
 
-func readSQLDBModule(repoRoot string) (moduleFile, error) {
-	raw, err := output(repoRoot, isolatedGoEnvironment, "go", "mod", "edit", "-json", "store/sqldb/go.mod")
+// readModuleFile reads the go.mod of the nested module in dir.
+func readModuleFile(repoRoot, dir string) (moduleFile, error) {
+	raw, err := output(repoRoot, isolatedGoEnvironment, "go", "mod", "edit", "-json", dir+"/go.mod")
 	if err != nil {
-		return moduleFile{}, fmt.Errorf("read store/sqldb/go.mod: %w", err)
+		return moduleFile{}, fmt.Errorf("read %s/go.mod: %w", dir, err)
 	}
 
 	var mod moduleFile
 	if err := jsonv2.Unmarshal([]byte(raw), &mod); err != nil {
-		return moduleFile{}, fmt.Errorf("decode store/sqldb/go.mod: %w", err)
+		return moduleFile{}, fmt.Errorf("decode %s/go.mod: %w", dir, err)
 	}
 	return mod, nil
 }
 
-func tidySQLDBModule(repoRoot string) (err error) {
-	sqldbDir := filepath.Join(repoRoot, "store", "sqldb")
-	mod, err := readSQLDBModule(repoRoot)
+// rootRequirement returns the root module version mod requires, or "".
+func (mod moduleFile) rootRequirement() string {
+	for _, requirement := range mod.Require {
+		if requirement.Path == rootModule {
+			return requirement.Version
+		}
+	}
+	return ""
+}
+
+// rootRelativePath is the path from the nested module in dir back to the
+// repository root, the target of its bootstrap replacement: "../.." for
+// store/sqldb.
+func rootRelativePath(dir string) string {
+	return strings.TrimSuffix(strings.Repeat("../", strings.Count(dir, "/")+1), "/")
+}
+
+func tidyNestedModules(repoRoot string, modules []string) error {
+	for _, dir := range modules {
+		if err := tidyNestedModule(repoRoot, dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func tidyNestedModule(repoRoot, dir string) (err error) {
+	moduleDir := filepath.Join(repoRoot, filepath.FromSlash(dir))
+	inTreeRoot := rootRelativePath(dir)
+	mod, err := readModuleFile(repoRoot, dir)
 	if err != nil {
 		return err
 	}
@@ -194,42 +237,45 @@ func tidySQLDBModule(repoRoot string) (err error) {
 	temporaryReplace := false
 	switch {
 	case rootReplacementCount == 0:
-		if editErr := command(sqldbDir, isolatedGoEnvironment, "go", "mod", "edit", "-replace="+rootModule+"=../.."); editErr != nil {
+		if editErr := command(moduleDir, isolatedGoEnvironment, "go", "mod", "edit", "-replace="+rootModule+"="+inTreeRoot); editErr != nil {
 			return fmt.Errorf("add temporary in-tree root replacement: %w", editErr)
 		}
 		temporaryReplace = true
 	case rootReplacementCount == 1 &&
 		mod.Replace[rootReplacementIndex].Old.Version == "" &&
-		mod.Replace[rootReplacementIndex].New.Path == "../.." &&
+		mod.Replace[rootReplacementIndex].New.Path == inTreeRoot &&
 		mod.Replace[rootReplacementIndex].New.Version == "":
 		// Preserve the bootstrap replacement already committed in go.mod.
 	default:
-		return fmt.Errorf("store/sqldb/go.mod has an unexpected replacement for %s", rootModule)
+		return fmt.Errorf("%s/go.mod has an unexpected replacement for %s", dir, rootModule)
 	}
 
 	if temporaryReplace {
 		defer func() {
-			cleanupErr := command(sqldbDir, isolatedGoEnvironment, "go", "mod", "edit", "-dropreplace="+rootModule)
+			cleanupErr := command(moduleDir, isolatedGoEnvironment, "go", "mod", "edit", "-dropreplace="+rootModule)
 			if cleanupErr != nil {
 				err = errors.Join(err, fmt.Errorf("remove temporary in-tree root replacement: %w", cleanupErr))
 			}
 			if err == nil {
-				fmt.Println("release gate: store/sqldb module is tidy against the in-tree root module")
+				fmt.Printf("release gate: %s module is tidy against the in-tree root module\n", dir)
 			}
 		}()
 	}
 
-	if tidyErr := command(sqldbDir, isolatedGoEnvironment, "go", "mod", "tidy"); tidyErr != nil {
-		return fmt.Errorf("tidy store/sqldb: %w", tidyErr)
+	if tidyErr := command(moduleDir, isolatedGoEnvironment, "go", "mod", "tidy"); tidyErr != nil {
+		return fmt.Errorf("tidy %s: %w", dir, tidyErr)
 	}
 
 	if !temporaryReplace {
-		fmt.Println("release gate: store/sqldb module is tidy against the in-tree root module")
+		fmt.Printf("release gate: %s module is tidy against the in-tree root module\n", dir)
 	}
 	return nil
 }
 
-func createInTreeWorkspace(repoRoot string) (err error) {
+// createInTreeWorkspace writes a go.work that uses the root module and every
+// nested module, and maps each root version a nested module requires to the
+// in-tree root module.
+func createInTreeWorkspace(repoRoot string, modules []string) (err error) {
 	workFile := filepath.Join(repoRoot, "go.work")
 	if _, statErr := os.Stat(workFile); statErr == nil {
 		return errors.New("go.work already exists; refusing to overwrite it")
@@ -237,22 +283,26 @@ func createInTreeWorkspace(repoRoot string) (err error) {
 		return fmt.Errorf("inspect go.work: %w", statErr)
 	}
 
-	mod, err := readSQLDBModule(repoRoot)
-	if err != nil {
-		return err
-	}
-	rootVersion := ""
-	for _, requirement := range mod.Require {
-		if requirement.Path == rootModule {
-			rootVersion = requirement.Version
-			break
+	var rootVersions []string
+	for _, dir := range modules {
+		mod, readErr := readModuleFile(repoRoot, dir)
+		if readErr != nil {
+			return readErr
+		}
+		rootVersion := mod.rootRequirement()
+		if rootVersion == "" {
+			return fmt.Errorf("%s/go.mod does not require %s", dir, rootModule)
+		}
+		if !slices.Contains(rootVersions, rootVersion) {
+			rootVersions = append(rootVersions, rootVersion)
 		}
 	}
-	if rootVersion == "" {
-		return fmt.Errorf("store/sqldb/go.mod does not require %s", rootModule)
-	}
 
-	if initErr := command(repoRoot, isolatedGoEnvironment, "go", "work", "init", ".", "./store/sqldb"); initErr != nil {
+	use := []string{"work", "init", "."}
+	for _, dir := range modules {
+		use = append(use, "./"+dir)
+	}
+	if initErr := command(repoRoot, isolatedGoEnvironment, "go", use...); initErr != nil {
 		return fmt.Errorf("create in-tree module workspace: %w", initErr)
 	}
 	defer func() {
@@ -265,39 +315,52 @@ func createInTreeWorkspace(repoRoot string) (err error) {
 		"GOWORK=" + workFile,
 		"GOFLAGS=",
 	}
-	if editErr := command(repoRoot, workspaceEnvironment, "go", "work", "edit", "-replace="+rootModule+"@"+rootVersion+"=."); editErr != nil {
-		return fmt.Errorf("map the required root version into the workspace: %w", editErr)
-	}
-
-	fmt.Printf("release gate: workspace maps %s %s to the in-tree root module\n", rootModule, rootVersion)
-	return nil
-}
-
-func checkPreparedModule(repoRoot, version string) error {
-	mod, err := readSQLDBModule(repoRoot)
-	if err != nil {
-		return err
-	}
-
-	rootVersion := ""
-	for _, requirement := range mod.Require {
-		if requirement.Path == rootModule {
-			rootVersion = requirement.Version
-			break
+	for _, rootVersion := range rootVersions {
+		if editErr := command(repoRoot, workspaceEnvironment, "go", "work", "edit", "-replace="+rootModule+"@"+rootVersion+"=."); editErr != nil {
+			return fmt.Errorf("map the required root version into the workspace: %w", editErr)
 		}
-	}
-	if rootVersion != version {
-		return fmt.Errorf("store/sqldb/go.mod requires %s %s, want %s", rootModule, rootVersion, version)
-	}
-	for _, replacement := range mod.Replace {
-		if replacement.Old.Path == rootModule {
-			return fmt.Errorf("store/sqldb/go.mod must not replace %s for a release", rootModule)
-		}
+		fmt.Printf("release gate: workspace maps %s %s to the in-tree root module\n", rootModule, rootVersion)
 	}
 	return nil
 }
 
-func checkCandidate(repoRoot, version string) error {
+// checkPreparedModules verifies that every nested module requires the root
+// module at exactly version, replaces it nowhere, and leaves the other listed
+// modules alone: the gate prepares, tags and resolves only the root
+// requirement.
+func checkPreparedModules(repoRoot, version string, modules []string) error {
+	for _, dir := range modules {
+		mod, err := readModuleFile(repoRoot, dir)
+		if err != nil {
+			return err
+		}
+
+		if rootVersion := mod.rootRequirement(); rootVersion != version {
+			return fmt.Errorf("%s/go.mod requires %s %s, want %s", dir, rootModule, rootVersion, version)
+		}
+		for _, replacement := range mod.Replace {
+			if replacement.Old.Path == rootModule {
+				return fmt.Errorf("%s/go.mod must not replace %s for a release", dir, rootModule)
+			}
+		}
+		for _, other := range modules {
+			otherPath := modulePath(other)
+			for _, requirement := range mod.Require {
+				if requirement.Path == otherPath {
+					return fmt.Errorf("%s/go.mod requires %s; a listed module may require only the root module", dir, otherPath)
+				}
+			}
+			for _, replacement := range mod.Replace {
+				if replacement.Old.Path == otherPath {
+					return fmt.Errorf("%s/go.mod replaces %s; a listed module may require only the root module", dir, otherPath)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func checkCandidate(repoRoot, version string, modules []string) error {
 	tmp, tempErr := os.MkdirTemp("", "credo-release-gate-")
 	if tempErr != nil {
 		return fmt.Errorf("create temporary directory: %w", tempErr)
@@ -328,25 +391,26 @@ func checkCandidate(repoRoot, version string) error {
 		return err
 	}
 
-	sqldbDir := filepath.Join(repo, "store", "sqldb")
-	if err := command(sqldbDir, nil, "go", "mod", "edit", "-require="+rootModule+"@"+version); err != nil {
-		return fmt.Errorf("set candidate root requirement: %w", err)
-	}
-	if err := command(sqldbDir, nil, "go", "mod", "edit", "-dropreplace="+rootModule); err != nil {
-		return fmt.Errorf("drop candidate root replacement: %w", err)
-	}
-	if err := command(repo, gitEnv, "git", "add", "store/sqldb/go.mod"); err != nil {
-		return err
+	for _, dir := range modules {
+		moduleDir := filepath.Join(repo, filepath.FromSlash(dir))
+		if err := command(moduleDir, nil, "go", "mod", "edit", "-require="+rootModule+"@"+version); err != nil {
+			return fmt.Errorf("set candidate root requirement of %s: %w", dir, err)
+		}
+		if err := command(moduleDir, nil, "go", "mod", "edit", "-dropreplace="+rootModule); err != nil {
+			return fmt.Errorf("drop candidate root replacement of %s: %w", dir, err)
+		}
+		if err := command(repo, gitEnv, "git", "add", dir+"/go.mod"); err != nil {
+			return err
+		}
 	}
 	if _, err := commitStagedChanges(repo, "chore: prepare synthetic release "+version); err != nil {
 		return err
 	}
-	if err := setCandidateTags(repo, version); err != nil {
+	if err := setCandidateTags(repo, version, modules); err != nil {
 		return err
 	}
 
-	consumerMod := fmt.Sprintf("module credo.release.gate/consumer\n\ngo 1.27\n\nrequire %s %s\n", sqldbModule, version)
-	consumerMain := "package main\n\nimport \"github.com/credo-go/credo/store/sqldb\"\n\nfunc main() {\n\t_ = sqldb.ErrUnsupportedCountQuery\n}\n"
+	consumerMod, consumerMain := consumerSource(version, modules)
 	if err := os.WriteFile(filepath.Join(consumer, "go.mod"), []byte(consumerMod), 0o644); err != nil {
 		return fmt.Errorf("write consumer go.mod: %w", err)
 	}
@@ -363,23 +427,36 @@ func checkCandidate(repoRoot, version string) error {
 		return fmt.Errorf("build replace-free consumer: %w", err)
 	}
 
-	rootState, err := output(consumer, env, "go", "list", "-m", "-f", "{{.Version}} {{if .Replace}}replace{{end}}", rootModule)
-	if err != nil {
-		return fmt.Errorf("inspect resolved root module: %w", err)
+	paths := []string{rootModule}
+	for _, dir := range modules {
+		paths = append(paths, modulePath(dir))
 	}
-	sqldbState, err := output(consumer, env, "go", "list", "-m", "-f", "{{.Version}} {{if .Replace}}replace{{end}}", sqldbModule)
-	if err != nil {
-		return fmt.Errorf("inspect resolved sqldb module: %w", err)
-	}
-	if rootState != version {
-		return fmt.Errorf("consumer resolved %s as %q, want %q without replace", rootModule, rootState, version)
-	}
-	if sqldbState != version {
-		return fmt.Errorf("consumer resolved %s as %q, want %q without replace", sqldbModule, sqldbState, version)
+	for _, path := range paths {
+		state, err := output(consumer, env, "go", "list", "-m", "-f", "{{.Version}} {{if .Replace}}replace{{end}}", path)
+		if err != nil {
+			return fmt.Errorf("inspect resolved module %s: %w", path, err)
+		}
+		if state != version {
+			return fmt.Errorf("consumer resolved %s as %q, want %q without replace", path, state, version)
+		}
 	}
 
-	fmt.Printf("release gate: external consumer built %s %s without replace\n", sqldbModule, version)
+	fmt.Printf("release gate: external consumer built %s %s without replace\n", strings.Join(paths[1:], ", "), version)
 	return nil
+}
+
+// consumerSource returns the go.mod and main.go of the synthetic consumer: it
+// requires every nested module at version and imports the package at each
+// module's directory, so the build compiles each one as the tags publish it.
+func consumerSource(version string, modules []string) (goMod, mainGo string) {
+	var mod, imports strings.Builder
+	mod.WriteString("module credo.release.gate/consumer\n\ngo 1.27\n\nrequire (\n")
+	for _, dir := range modules {
+		fmt.Fprintf(&mod, "\t%s %s\n", modulePath(dir), version)
+		fmt.Fprintf(&imports, "\t_ %q\n", modulePath(dir))
+	}
+	mod.WriteString(")\n")
+	return mod.String(), "package main\n\nimport (\n" + imports.String() + ")\n\nfunc main() {}\n"
 }
 
 func commitStagedChanges(repo, message string) (bool, error) {
@@ -407,25 +484,28 @@ func commitStagedChanges(repo, message string) (bool, error) {
 	return true, nil
 }
 
-func setCandidateTags(repo, version string) error {
+func setCandidateTags(repo, version string, modules []string) error {
 	if err := setSyntheticTag(repo, version); err != nil {
 		return fmt.Errorf("tag synthetic root module: %w", err)
 	}
-	if err := setSyntheticTag(repo, "store/sqldb/"+version); err != nil {
-		return fmt.Errorf("tag synthetic sqldb module: %w", err)
+	for _, dir := range modules {
+		if err := setSyntheticTag(repo, dir+"/"+version); err != nil {
+			return fmt.Errorf("tag synthetic %s module: %w", dir, err)
+		}
 	}
 	return nil
 }
 
 // setSyntheticTag points tag at the temporary clone's HEAD. The invariant the
 // gate relies on: before consumer resolution begins, the requested-version tags
-// of the root and store/sqldb point at the exact synthetic HEAD, whether or not
-// the tag existed before and whether or not preparing the candidate produced a
-// new commit. Rejected alternatives: skipping a tag that already exists can
-// validate the wrong candidate through a stale tag; a --no-tags clone keeps the
-// invariant only indirectly, tied to clone depth, object reachability and
-// future clone mechanics; git tag -f moves the tag less directly than
-// git update-ref and prints a needless force-update warning.
+// of the root and of every nested module point at the exact synthetic HEAD,
+// whether or not the tag existed before and whether or not preparing the
+// candidate produced a new commit. Rejected alternatives: skipping a tag that
+// already exists can validate the wrong candidate through a stale tag; a
+// --no-tags clone keeps the invariant only indirectly, tied to clone depth,
+// object reachability and future clone mechanics; git tag -f moves the tag
+// less directly than git update-ref and prints a needless force-update
+// warning.
 func setSyntheticTag(repo, tag string) error {
 	return command(repo, repositoryGitEnv(repo), "git", "update-ref", "refs/tags/"+tag, "HEAD")
 }
