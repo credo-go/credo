@@ -109,6 +109,12 @@ func (s *server) dialed() int {
 	return s.dials
 }
 
+func (s *server) asked() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.queries)
+}
+
 func (s *server) last() *serverConn {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -188,6 +194,25 @@ func stop(t *testing.T, l *Listener) {
 	}
 }
 
+// seen is what the handlers and callbacks of a test record. They run on the
+// listener's goroutines, and the test reads it while more may come.
+type seen[T any] struct {
+	mu   sync.Mutex
+	list []T
+}
+
+func (s *seen[T]) add(v T) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.list = append(s.list, v)
+}
+
+func (s *seen[T]) all() []T {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.list)
+}
+
 func wantEqual[T any](t *testing.T, what string, got, want T) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
@@ -198,26 +223,26 @@ func wantEqual[T any](t *testing.T, what string, got, want T) {
 func TestListener_HandlesInOrder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l, s, logs := fixture(t, Config{})
-		var got []string
+		var got seen[string]
 		record := func(channel string) Handler {
 			return func(_ context.Context, payload string) error {
 				time.Sleep(time.Second) // the next one waits for this one
-				got = append(got, channel+":"+payload)
+				got.add(channel + ":" + payload)
 				return nil
 			}
 		}
 		l.Handle("countries", record("countries"))
 		l.Handle(`Odd "name"`, record("odd"))
-		l.OnListening(func(context.Context) error { got = append(got, "listening"); return nil })
+		l.OnListening(func(context.Context) error { got.add("listening"); return nil })
 		start(t, l)
-		wantEqual(t, "queries", s.queries, []string{`LISTEN "Odd ""name"""`, `LISTEN "countries"`})
+		wantEqual(t, "queries", s.asked(), []string{`LISTEN "Odd ""name"""`, `LISTEN "countries"`})
 
 		s.notify("countries", "1")
 		s.notify(`Odd "name"`, "")
 		s.notify("countries", "2")
 		s.notify("another", "of no handler")
 		time.Sleep(10 * time.Second)
-		wantEqual(t, "handled", got, []string{"listening", "countries:1", "odd:", "countries:2"})
+		wantEqual(t, "handled", got.all(), []string{"listening", "countries:1", "odd:", "countries:2"})
 		stop(t, l)
 		if msgs, _ := logs.all(t); len(msgs) != 0 {
 			t.Errorf("records: %v", msgs)
@@ -228,9 +253,9 @@ func TestListener_HandlesInOrder(t *testing.T) {
 func TestListener_ComesBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l, s, logs := fixture(t, Config{UnreadyWhenDisconnected: true})
-		var got []string
-		l.Handle("c", func(_ context.Context, payload string) error { got = append(got, payload); return nil })
-		l.OnListening(func(context.Context) error { got = append(got, "listening"); return nil })
+		var got seen[string]
+		l.Handle("c", func(_ context.Context, payload string) error { got.add(payload); return nil })
+		l.OnListening(func(context.Context) error { got.add("listening"); return nil })
 		if l.Ready(t.Context()) == nil {
 			t.Error("ready before the start")
 		}
@@ -264,7 +289,7 @@ func TestListener_ComesBack(t *testing.T) {
 		if err := l.Ready(t.Context()); err != nil {
 			t.Errorf("not ready when it listens again: %v", err)
 		}
-		wantEqual(t, "handled", got, []string{"listening", "1", "listening", "2"})
+		wantEqual(t, "handled", got.all(), []string{"listening", "1", "listening", "2"})
 		msgs, _ := logs.all(t)
 		wantEqual(t, "records", msgs, []string{msgLost, msgAgain})
 		stop(t, l)
@@ -291,22 +316,22 @@ func TestNextWait(t *testing.T) {
 func TestListener_WaitsLonger(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l, s, _ := fixture(t, Config{})
-		var at []time.Time
+		var at seen[time.Time]
 		l.Handle("c", func(context.Context, string) error { return nil })
 		l.OnListening(func(context.Context) error {
-			at = append(at, time.Now())
-			if n := len(at); n != 5 {
+			at.add(time.Now())
+			if len(at.all()) != 5 {
 				_ = s.last().Close() // dropped as soon as it listens
 			}
 			return nil
 		})
 		start(t, l)
-		for len(at) < 5 {
+		for len(at.all()) < 5 {
 			time.Sleep(time.Second)
 			synctest.Wait()
 		}
 		for i, least := range []float64{3, 3, 6, 12} {
-			if wait := at[i+1].Sub(at[i]).Seconds(); wait < least || wait > 2*least {
+			if wait := at.all()[i+1].Sub(at.all()[i]).Seconds(); wait < least || wait > 2*least {
 				t.Errorf("wait %d = %vs, want %vs to %vs", i+1, wait, least, 2*least)
 			}
 		}
@@ -314,11 +339,11 @@ func TestListener_WaitsLonger(t *testing.T) {
 		synctest.Wait()
 		lost := time.Now()
 		_ = s.last().Close()
-		for len(at) < 6 {
+		for len(at.all()) < 6 {
 			time.Sleep(time.Second)
 			synctest.Wait()
 		}
-		if wait := at[5].Sub(lost); wait > credo.DefaultMinRestartDelay {
+		if wait := at.all()[5].Sub(lost); wait > credo.DefaultMinRestartDelay {
 			t.Errorf("wait after a connection that lasted = %s, want the shortest", wait)
 		}
 		stop(t, l)
@@ -330,8 +355,8 @@ func TestListener_WaitsLonger(t *testing.T) {
 func TestListener_ServerGoneSilent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l, s, logs := fixture(t, Config{})
-		handled := 0
-		l.Handle("c", func(context.Context, string) error { handled++; return nil })
+		var handled seen[string]
+		l.Handle("c", func(_ context.Context, payload string) error { handled.add(payload); return nil })
 		start(t, l)
 		time.Sleep(time.Hour)
 		synctest.Wait()
@@ -340,7 +365,7 @@ func TestListener_ServerGoneSilent(t *testing.T) {
 		}
 		s.notify("c", "")
 		synctest.Wait()
-		if handled != 1 {
+		if len(handled.all()) != 1 {
 			t.Error("no notification after a quiet hour")
 		}
 
@@ -364,7 +389,7 @@ func TestListener_ServerGoneSilent(t *testing.T) {
 func TestListener_Failures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l, s, logs := fixture(t, Config{HandlerTimeout: time.Minute})
-		var last string
+		var fine seen[string]
 		l.Handle("c", func(ctx context.Context, payload string) error {
 			switch payload {
 			case "error":
@@ -377,7 +402,7 @@ func TestListener_Failures(t *testing.T) {
 				<-ctx.Done()
 				return ctx.Err()
 			}
-			last = payload
+			fine.add(payload)
 			return nil
 		})
 		l.OnListening(func(context.Context) error { panic("callback") })
@@ -387,7 +412,7 @@ func TestListener_Failures(t *testing.T) {
 		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if last != "fine" {
+		if !slices.Equal(fine.all(), []string{"fine"}) {
 			t.Error("the notification after the failures was not handled")
 		}
 		msgs, recs := logs.all(t)
@@ -495,10 +520,10 @@ func TestListener_Shutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) { // the handler that runs
 		l, s, logs := fixture(t, Config{})
 		s.early = []string{"1", "2"}
-		var got []string
-		l.OnListening(func(context.Context) error { got = append(got, "listening"); return nil })
+		var got seen[string]
+		l.OnListening(func(context.Context) error { got.add("listening"); return nil })
 		l.Handle("c", func(ctx context.Context, payload string) error {
-			got = append(got, payload)
+			got.add(payload)
 			<-ctx.Done()
 			time.Sleep(time.Second)
 			return ctx.Err()
@@ -514,7 +539,7 @@ func TestListener_Shutdown(t *testing.T) {
 		if waited := time.Since(began); waited < 900*time.Millisecond {
 			t.Errorf("Shutdown waited %s for the handler", waited)
 		}
-		wantEqual(t, "handled", got, []string{"listening", "1"})
+		wantEqual(t, "handled", got.all(), []string{"listening", "1"})
 		if msgs, _ := logs.all(t); len(msgs) != 0 {
 			t.Errorf("records of a shutdown: %v", msgs)
 		}
