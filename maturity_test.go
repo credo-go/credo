@@ -27,6 +27,7 @@ var maturityByPackage = map[string]string{
 	"middleware":            "beta",
 	"pagination":            "beta",
 	"store":                 "beta",
+	"store/pglisten":        "beta",
 	"store/sqldb":           "beta",
 	"store/sqldb/sqldbtest": "beta",
 	"testutil":              "beta",

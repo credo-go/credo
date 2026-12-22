@@ -84,7 +84,7 @@ func (s *CountryService) Add(ctx context.Context, c *Country) error {
 }
 ```
 
-`Invalidate()` returns at once and the lookup loads in the background. Called inside the transaction and not after it, it could load the rows from before the commit and leave them in place until the next interval. It reaches the lookup of this replica; the others follow within their interval.
+`Invalidate()` returns at once and the lookup loads in the background. Called inside the transaction and not after it, it could load the rows from before the commit and leave them in place until the next interval. It reaches the lookup of this replica; the others follow within their interval, or at once with [a signal](#invalidation-across-replicas).
 
 Where the next line has to see the new value, such as in an admin page that shows the list after an edit, call `Refresh` once `InTx` has returned:
 
@@ -161,7 +161,7 @@ func (s *UserService) Find(ctx context.Context, id string) (User, error) {
 
 The name separates the caches of one store, so give each its own, and share one `Cache` value between the code that reads a key and the code that deletes it.
 
-**The in-memory store** is for an application that runs as one replica, and for tests. It holds 64 MiB unless `cache.MemoryConfig` says otherwise, and makes room by removing entries that expire soon. With two replicas each has a store of its own, and a `Delete` reaches one of them.
+**The in-memory store** is for an application that runs as one replica, and for tests. It holds 64 MiB unless `cache.MemoryConfig` says otherwise, and makes room by removing entries that expire soon. With two replicas each has a store of its own, and a `Delete` reaches one of them unless [a signal](#invalidation-across-replicas) carries it to the other.
 
 ### What a Hit Costs
 
@@ -236,6 +236,74 @@ The code that creates the product deletes the key. When an absence should expire
 - The version is a number that only grows, raised in the transaction that changes the data, so an old one never comes back.
 - It is read from a place that costs no read of its own: a record the request already has, or a lookup.
 - The other replicas follow as fast as that place reaches them. A rule that must hold at once, such as refusing a suspended tenant, is checked where it is decided and not left to a cache.
+
+---
+
+## Invalidation Across Replicas
+
+`Invalidate()` and a `Delete` on an in-memory store reach the replica that calls them. On PostgreSQL, a `NOTIFY` tells all of them. `pglisten.Listener` receives it; it is a module of its own:
+
+```
+go get github.com/credo-go/credo/store/pglisten
+```
+
+Send the notification in the transaction that changes the data. PostgreSQL delivers it when the transaction commits, and never when it rolls back:
+
+```go
+func (s *CountryService) Rename(ctx context.Context, code, name string) error {
+    return s.db.InTx(ctx, func(ctx context.Context) error {
+        _, err := s.db.Update((*Country)(nil)).Set("name = ?", name).Where("code = ?", code).Exec(ctx)
+        if err != nil {
+            return err
+        }
+        _, err = s.db.Exec(ctx, "SELECT pg_notify('countries', '')")
+        return err
+    })
+}
+```
+
+A trigger on the table can send it instead, and then covers changes made by hand too.
+
+Each replica listens with one handler per channel. The payload is a string, such as the key that changed:
+
+```go
+func NewSignals(cfg DatabaseConfig, countries *cache.Lookup[map[string]Country], mem *cache.MemoryStore, users *UserService) (*pglisten.Listener, error) {
+    l, err := pglisten.New(cfg.DSN)
+    if err != nil {
+        return nil, err
+    }
+    l.Handle("countries", func(context.Context, string) error {
+        countries.Invalidate()
+        return nil
+    })
+    l.Handle("users", func(ctx context.Context, id string) error {
+        return users.Forget(ctx, id) // users.cache.Delete(ctx, id)
+    })
+    l.OnListening(func(context.Context) error {
+        countries.Invalidate()
+        mem.Clear()
+        return nil
+    })
+    return l, nil
+}
+
+app.Manage(NewSignals)
+```
+
+**`OnListening` is not optional in practice.** PostgreSQL keeps nothing for a session that is not connected, so what is sent before the first connection, or while the connection is lost, never arrives. The callback runs each time listening begins, and drops everything a missed notification could have dropped.
+
+The listener reconnects by itself, with the waits of a continuous worker. One Error record marks a lost connection and one Info record its return.
+
+Know its limits:
+
+- **It is a signal, not a queue.** Keep the lookup's interval and the cache's time to live: they cover a notification that is lost. Work that must not be lost is a row in a table.
+- **It holds one connection of its own per replica**, beside the pool.
+- **It needs a session.** Through PgBouncer in transaction mode it receives nothing; give it the server's address.
+- **A payload is shorter than 8000 bytes.** Send a key, not the data.
+- **Handlers run one at a time.** A slow one delays the notifications behind it; hand long work to a worker.
+- **A load that runs while its key is dropped by `Clear()` can store the old value**, for its time to live. `Delete` does not have this gap.
+
+A lost connection does not take the replica out of service. `pglisten.Config{UnreadyWhenDisconnected: true}` changes that, for an application that must not serve a value older than the signal.
 
 ---
 

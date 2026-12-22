@@ -4,13 +4,14 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Credo is pre-1.0: minor (`0.x`) releases may contain breaking changes; when they do, the break is called out explicitly under **Changed** or **Removed**.
 
-The `store/sqldb` submodule is versioned in lockstep with the root module (path-prefixed `store/sqldb/vX.Y.Z` tags — see [CONTRIBUTING.md#releasing](CONTRIBUTING.md#releasing)); its changes are recorded here.
+The `store/sqldb` and `store/pglisten` submodules are versioned in lockstep with the root module (path-prefixed tags such as `store/sqldb/vX.Y.Z` — see [CONTRIBUTING.md#releasing](CONTRIBUTING.md#releasing)); their changes are recorded here.
 
 The `v0.1.0` section records the initial public development baseline; it was not published as a Git tag. Tagged root and `store/sqldb` releases begin with `v0.2.0`.
 
 | Release module | Compatible root module |
 | --- | --- |
 | `github.com/credo-go/credo/store/sqldb vX.Y.Z` | `github.com/credo-go/credo vX.Y.Z` |
+| `github.com/credo-go/credo/store/pglisten vX.Y.Z` | `github.com/credo-go/credo vX.Y.Z` |
 
 ## [Unreleased]
 
@@ -34,6 +35,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - `cache.Lookup[T]` (`cache.NewLookup`, `cache.LookupConfig`, `cache.FixedLookup`): a small data set held in memory whole, loaded in the start phase, reloaded in the background and read with one atomic load. See the [caching guide](docs/guides/caching.md).
 - `cache.Cache[T]` (`cache.New`) over a `cache.Store`: typed values by key with a time to live, `GetOrLoad` with one load per key, fail-open reads, no use of the cache inside a transaction, and `Stats()`. `cache.NewMemoryStore` is the bounded in-memory store.
 - `cache/cachetest`: `TestStore`, the conformance suite of a `cache.Store`, and `FaultStore`, a store that fails or delays on demand.
+- `store/pglisten`, a new module: `pglisten.Listener`, a component that receives PostgreSQL notifications, one handler per channel, and reconnects. With it every replica reloads a lookup or drops a cache entry when a transaction commits.
 - `store.InTransaction(ctx)`: whether a context carries a transaction of any scope, `sqldb`'s or a custom adapter's.
 - `credo.ContextWithLogger(ctx, l)` attaches a logger to a context and `credo.ContextWithLogAttrs(ctx, args...)` adds log attributes to it, as `c.SetLogger` and `c.AddLogAttrs` do for a request.
 

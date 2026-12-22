@@ -48,7 +48,7 @@ var modulePolicies = map[string]importPolicy{
 		credo:    []string{"internal/credential"},
 		external: []string{"github.com/golang-jwt/jwt/v5"},
 	},
-	"cache":           {credo: []string{"", "store"}},
+	"cache":           {credo: []string{"", "store", "internal/appcall"}},
 	"cache/cachetest": {credo: []string{"cache"}},
 	"config":          {credo: []string{"internal/startbuild"}, external: []string{"github.com/go-viper/mapstructure/v2", "go.yaml.in/yaml/v3"}},
 	"fault":           {credo: []string{"internal/machinecode"}},
@@ -69,6 +69,7 @@ var modulePolicies = map[string]importPolicy{
 	"validation": {},
 	"websocket":  {credo: []string{"", "internal/httpwriter", "internal/lognode", "internal/origin"}, external: []string{"github.com/coder/websocket"}},
 
+	"internal/appcall":     {credo: []string{""}},
 	"internal/di":          {credo: []string{"internal/observe", "internal/resourceid", "internal/startbuild"}},
 	"internal/faultstatus": {credo: []string{"fault"}},
 	"internal/lognode":     {},

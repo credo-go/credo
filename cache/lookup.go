@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/credo-go/credo"
+	"github.com/credo-go/credo/internal/appcall"
 	"github.com/credo-go/credo/store"
 )
 
@@ -515,7 +516,7 @@ func (l *Lookup[T]) runLoader(ctx context.Context) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, l.config.LoadTimeout)
 	defer cancel()
 	var v T
-	err := call(reflect.TypeOf(l), PanicLoad, func() (err error) {
+	err := appcall.Run(reflect.TypeOf(l), PanicLoad, func() (err error) {
 		v, err = l.load(ctx)
 		return err
 	})
@@ -563,7 +564,7 @@ func (l *Lookup[T]) publish(ctx context.Context, v T) error {
 func (l *Lookup[T]) runCallback(ctx context.Context, fn func(ctx context.Context, prev, next T) error, prev, next T) error {
 	ctx, cancel := context.WithTimeout(ctx, l.config.LoadTimeout)
 	defer cancel()
-	return call(reflect.TypeOf(l), PanicOnChange, func() error { return fn(ctx, prev, next) })
+	return appcall.Run(reflect.TypeOf(l), PanicOnChange, func() error { return fn(ctx, prev, next) })
 }
 
 // stop ends the lookup and answers the Refresh calls no load will answer.

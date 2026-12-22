@@ -76,6 +76,7 @@ Credo is a multi-module repository. The root module and its nested modules are r
 
 - `github.com/credo-go/credo` is the root framework module, tagged `vX.Y.Z`.
 - `github.com/credo-go/credo/store/sqldb` is a nested module for the Bun SQL wrapper and its heavier database dependencies, tagged `store/sqldb/vX.Y.Z`.
+- `github.com/credo-go/credo/store/pglisten` is a nested module for the PostgreSQL notification listener, which links pgx, tagged `store/pglisten/vX.Y.Z`.
 
 The tooling reads the nested modules from one list per file; [Adding a module](#adding-a-module) names them. The `examples/` modules are not released and are not in these lists.
 
@@ -106,7 +107,7 @@ A nested module released in lockstep with the root is one line in each of these 
 - the `NESTED_MODULES +=` lines of the `Makefile`;
 - `directories` of the nested modules' entry in `.github/dependabot.yml`.
 
-`TestModuleListsAgree` in `scripts/releasegate` fails until every list names every module in the tree outside `examples/`. A listed module requires the root module and no other listed module (`prepared` refuses one that does), and has a package at its directory, which the release gate's external consumer imports. Its tests run in a CI check of their own, `Test (<dir>)`; add that check to the branch protection's required checks. A job that needs a service, such as the real PostgreSQL and MySQL tests of `store/sqldb`, stays specific to its module. Add the module's row to the release notes' module versions and `go get` lines.
+`TestModuleListsAgree` in `scripts/releasegate` fails until every list names every module in the tree outside `examples/`. A listed module requires the root module and no other listed module (`prepared` refuses one that does), and has a package at its directory, which the release gate's external consumer imports. Its tests run in a CI check of their own, `Test (<dir>)`; add that check to the branch protection's required checks. A job that needs a service, such as the real PostgreSQL and MySQL tests of `store/sqldb`, stays specific to its module; the PostgreSQL job runs the real-server test of `store/pglisten` too. Add the module's row to the release notes' module versions and `go get` lines.
 
 ### CHANGELOG and release notes
 

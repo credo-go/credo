@@ -86,7 +86,7 @@ func TestCheckPreparedModules(t *testing.T) {
 	t.Run("prepared module passes", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.11.0", "", false)
 
-		if err := checkPreparedModules(repo, "v0.11.0", nestedModules); err != nil {
+		if err := checkPreparedModules(repo, "v0.11.0", []string{"store/sqldb"}); err != nil {
 			t.Fatalf("check prepared module: %v", err)
 		}
 	})
@@ -94,7 +94,7 @@ func TestCheckPreparedModules(t *testing.T) {
 	t.Run("version mismatch fails", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.10.0", "", false)
 
-		err := checkPreparedModules(repo, "v0.11.0", nestedModules)
+		err := checkPreparedModules(repo, "v0.11.0", []string{"store/sqldb"})
 		if err == nil || !strings.Contains(err.Error(), "want v0.11.0") {
 			t.Fatalf("error = %v, want root-requirement mismatch", err)
 		}
@@ -108,7 +108,7 @@ func TestCheckPreparedModules(t *testing.T) {
 		}
 		mustWriteFile(t, filepath.Join(sqldbDir, "go.mod"), "module "+modulePath("store/sqldb")+"\n\ngo 1.27\n")
 
-		err := checkPreparedModules(repo, "v0.11.0", nestedModules)
+		err := checkPreparedModules(repo, "v0.11.0", []string{"store/sqldb"})
 		if err == nil || !strings.Contains(err.Error(), "want v0.11.0") {
 			t.Fatalf("error = %v, want root-requirement mismatch", err)
 		}
@@ -117,7 +117,7 @@ func TestCheckPreparedModules(t *testing.T) {
 	t.Run("leftover bootstrap replacement fails", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.11.0", "replace "+rootModule+" => ../..\n", false)
 
-		err := checkPreparedModules(repo, "v0.11.0", nestedModules)
+		err := checkPreparedModules(repo, "v0.11.0", []string{"store/sqldb"})
 		if err == nil || !strings.Contains(err.Error(), "must not replace") {
 			t.Fatalf("error = %v, want replacement rejection", err)
 		}
@@ -126,7 +126,7 @@ func TestCheckPreparedModules(t *testing.T) {
 	t.Run("leftover foreign replacement fails", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.11.0", "replace "+rootModule+" v0.11.0 => "+rootModule+" v0.10.0\n", false)
 
-		err := checkPreparedModules(repo, "v0.11.0", nestedModules)
+		err := checkPreparedModules(repo, "v0.11.0", []string{"store/sqldb"})
 		if err == nil || !strings.Contains(err.Error(), "must not replace") {
 			t.Fatalf("error = %v, want replacement rejection", err)
 		}
@@ -526,7 +526,7 @@ func TestTidyNestedModules(t *testing.T) {
 	t.Run("adds and removes a temporary replacement", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.2.0", "", false)
 
-		if err := tidyNestedModules(repo, nestedModules); err != nil {
+		if err := tidyNestedModules(repo, []string{"store/sqldb"}); err != nil {
 			t.Fatalf("tidy store/sqldb: %v", err)
 		}
 		assertRootReplacement(t, repo, "")
@@ -535,7 +535,7 @@ func TestTidyNestedModules(t *testing.T) {
 	t.Run("preserves the bootstrap replacement", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.0.0", "replace "+rootModule+" => ../..\n", false)
 
-		if err := tidyNestedModules(repo, nestedModules); err != nil {
+		if err := tidyNestedModules(repo, []string{"store/sqldb"}); err != nil {
 			t.Fatalf("tidy store/sqldb: %v", err)
 		}
 		assertRootReplacement(t, repo, "../..")
@@ -544,7 +544,7 @@ func TestTidyNestedModules(t *testing.T) {
 	t.Run("rejects an unexpected replacement", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.2.0", "replace "+rootModule+" => ../unexpected\n", false)
 
-		err := tidyNestedModules(repo, nestedModules)
+		err := tidyNestedModules(repo, []string{"store/sqldb"})
 		if err == nil || !strings.Contains(err.Error(), "unexpected replacement") {
 			t.Fatalf("error = %v, want unexpected replacement", err)
 		}
@@ -553,7 +553,7 @@ func TestTidyNestedModules(t *testing.T) {
 	t.Run("removes the temporary replacement after tidy fails", func(t *testing.T) {
 		repo := writeTidyFixture(t, "v0.2.0", "", true)
 
-		err := tidyNestedModules(repo, nestedModules)
+		err := tidyNestedModules(repo, []string{"store/sqldb"})
 		if err == nil || !strings.Contains(err.Error(), "tidy store/sqldb") {
 			t.Fatalf("error = %v, want tidy failure", err)
 		}

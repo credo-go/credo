@@ -8,14 +8,14 @@
 
 ## Cache and Lookups
 
-`cache.Lookup[T]` holds a small data set in memory and refreshes it, `cache.Cache[T]` is an application cache with a TTL and a loading read, and a `LISTEN` listener tells every replica when to reload. The decision is recorded in [ADR-025](docs/adr/025-cache-and-lookups.md), [ADR-015](docs/adr/015-data-access.md#context-based-tx) and [ADR-002](docs/adr/002-code-acquisition-strategy.md#what-lives-in-the-root-package); the delivery plan is [docs/plans/cache-and-lookups.md](docs/plans/cache-and-lookups.md). It is meant to land before v1.0.0 and blocks no tag.
+`cache.Lookup[T]` holds a small data set in memory and refreshes it, `cache.Cache[T]` is an application cache with a TTL and a loading read, and a `LISTEN` listener tells every replica when to reload. The decision is recorded in [ADR-025](docs/adr/025-cache-and-lookups.md), [ADR-015](docs/adr/015-data-access.md#context-based-tx) and [ADR-002](docs/adr/002-code-acquisition-strategy.md#what-lives-in-the-root-package); what is deferred is listed in [ADR-025](docs/adr/025-cache-and-lookups.md#deferred).
 
 - [x] Part A: probes and the decision record — the test database's turn, the transaction mark, two reads of one row on PostgreSQL and MySQL (2026-12-22)
 - [x] Part B: a query outside a transaction takes its turn on a test database; `store.InTransaction` (2026-12-22)
 - [x] Part C: `cache.Lookup[T]` (2026-12-22)
 - [x] Part D: `cache.Store`, the in-memory store, `cache.Cache[T]` and `cache/cachetest` (2026-12-22)
 - [x] Part E1: room for a third module in CI and the release workflow (2026-12-22)
-- [ ] Part E: the `LISTEN` listener
+- [x] Part E: `store/pglisten`, the PostgreSQL notification listener (2026-12-22)
 
 ## Context Log Enrichment
 

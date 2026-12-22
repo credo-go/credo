@@ -28,6 +28,7 @@ updates:
   # dialects, real-DB drivers, and modernc.org/sqlite (tests).
   - package-ecosystem: "gomod"
     directories:
+      - "/store/pglisten"
       - "/store/sqldb"
     schedule:
       interval: "weekly"
