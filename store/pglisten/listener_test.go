@@ -103,6 +103,12 @@ func (s *server) set(fn func()) {
 	fn()
 }
 
+func (s *server) dialed() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dials
+}
+
 func (s *server) last() *serverConn {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -329,8 +335,8 @@ func TestListener_ServerGoneSilent(t *testing.T) {
 		start(t, l)
 		time.Sleep(time.Hour)
 		synctest.Wait()
-		if s.dials != 1 {
-			t.Fatalf("a quiet hour took %d connections, want 1", s.dials)
+		if s.dialed() != 1 {
+			t.Fatalf("a quiet hour took %d connections, want 1", s.dialed())
 		}
 		s.notify("c", "")
 		synctest.Wait()
@@ -348,7 +354,7 @@ func TestListener_ServerGoneSilent(t *testing.T) {
 		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if s.dials < 2 || !l.listening.Load() {
+		if s.dialed() < 2 || !l.listening.Load() {
 			t.Error("the listener did not come back")
 		}
 		stop(t, l)
@@ -397,7 +403,7 @@ func TestListener_Failures(t *testing.T) {
 				}
 			}
 		}
-		if s.dials != 1 {
+		if s.dialed() != 1 {
 			t.Error("a handler's failure took the connection")
 		}
 		stop(t, l)
@@ -420,9 +426,9 @@ func TestListener_StartFails(t *testing.T) {
 					t.Errorf("Start = %v", err)
 				}
 				time.Sleep(time.Second) // pgx asks the server to cancel what it gave up
-				dials := s.dials
+				dials := s.dialed()
 				time.Sleep(time.Hour)
-				if s.dials != dials {
+				if s.dialed() != dials {
 					t.Error("the listener went on after a failed start")
 				}
 				if l.Start(t.Context()) == nil {
