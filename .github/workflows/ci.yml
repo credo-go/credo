@@ -16,6 +16,10 @@ permissions:
 env:
   GOLANGCI_LINT_VERSION: "v2.12.2"
   GOLANGCI_X_TOOLS_VERSION: "v0.52.0"
+  # The nested modules released in lockstep with the root module, one per
+  # line (CONTRIBUTING.md#adding-a-module). Every job below reads this list.
+  NESTED_MODULES: |-
+    store/sqldb
 
 jobs:
   test:
@@ -39,10 +43,42 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-  test-sqldb:
-    name: Test (store/sqldb)
+  # A matrix cannot read the workflow's env, so this job hands
+  # NESTED_MODULES to the matrix of test-nested as a JSON array.
+  modules:
+    name: Modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      nested: ${{ steps.list.outputs.nested }}
+    steps:
+      - name: List the nested modules
+        id: list
+        run: |
+          set -euo pipefail
+          json="["
+          separator=""
+          for module in $NESTED_MODULES; do
+            json+="$separator\"$module\""
+            separator=","
+          done
+          json+="]"
+          echo "nested=$json" >>"$GITHUB_OUTPUT"
+          echo "nested modules: $json"
+
+  test-nested:
+    # Named explicitly so the check stays "Test (store/sqldb)", the required
+    # status check. Without this, GitHub builds the job name from the matrix
+    # values, and a renamed check leaves every pull request blocked. A new
+    # module adds a check of its own, "Test (<dir>)".
+    name: Test (${{ matrix.module }})
+    needs: modules
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.modules.outputs.nested) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -54,12 +90,13 @@ jobs:
       - name: Create in-tree module workspace
         run: go run ./scripts/releasegate workspace
 
-      - name: Run submodule tests (including Bun compatibility contracts)
-        working-directory: store/sqldb
+      # store/sqldb runs its Bun compatibility contracts here.
+      - name: Run module tests
+        working-directory: ${{ matrix.module }}
         run: go test -race -count=1 ./...
 
       - name: Vet
-        working-directory: store/sqldb
+        working-directory: ${{ matrix.module }}
         run: go vet ./...
 
   test-sqldb-real:
@@ -145,9 +182,14 @@ jobs:
       - name: Create in-tree module workspace
         run: go run ./scripts/releasegate workspace
 
-      - name: Build (store/sqldb)
-        working-directory: store/sqldb
-        run: go build ./...
+      - name: Build (nested modules)
+        run: |
+          set -euo pipefail
+          for module in $NESTED_MODULES; do
+            echo "::group::go build ($module)"
+            (cd "$module" && go build ./...)
+            echo "::endgroup::"
+          done
 
   release-gate:
     name: Release gate (replace-free consumer)
@@ -163,7 +205,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build external store/sqldb consumer
+      - name: Build an external consumer of every nested module
         run: go run ./scripts/releasegate candidate
 
   tidy:
@@ -183,10 +225,15 @@ jobs:
           go mod tidy
           git diff --exit-code -- go.mod go.sum
 
-      - name: go mod tidy (store/sqldb)
+      - name: go mod tidy (nested modules)
         run: |
+          set -euo pipefail
           go run ./scripts/releasegate tidy
-          git diff --exit-code -- store/sqldb/go.mod store/sqldb/go.sum
+          files=()
+          for module in $NESTED_MODULES; do
+            files+=("$module/go.mod" "$module/go.sum")
+          done
+          git diff --exit-code -- "${files[@]}"
 
   examples:
     # Named explicitly so the check stays "Examples (examples/saas)". Without
@@ -305,7 +352,7 @@ jobs:
       # export data (generic methods; export data version 5 since Go 1.27.3).
       # Build the exact linter release with the reviewed x/tools v0.52.0
       # override until the pinned golangci-lint release is raised. Run required
-      # lint serially for both repository modules; the full-canary job remains
+      # lint serially for every repository module; the full-canary job remains
       # non-blocking for incompatible SSA engines.
       - name: Build pinned golangci-lint
         run: |
@@ -326,10 +373,14 @@ jobs:
       - name: Create in-tree module workspace
         run: go run ./scripts/releasegate workspace
 
-      - name: Run golangci-lint (store/sqldb)
-        working-directory: store/sqldb
-        run: >-
-          "$RUNNER_TEMP/golangci-lint" run --concurrency=1 ./...
+      - name: Run golangci-lint (nested modules)
+        run: |
+          set -euo pipefail
+          for module in $NESTED_MODULES; do
+            echo "::group::golangci-lint ($module)"
+            (cd "$module" && "$RUNNER_TEMP/golangci-lint" run --concurrency=1 ./...)
+            echo "::endgroup::"
+          done
 
   lint-full-canary:
     name: Lint (full, canary)

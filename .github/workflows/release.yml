@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Lockstep root and store/sqldb version (vX.Y.Z[-prerelease])
+        description: Lockstep version of the root and every nested module (vX.Y.Z[-prerelease])
         required: true
         type: string
 
@@ -12,9 +12,16 @@ permissions:
   actions: read
   contents: write
 
+env:
+  # The nested modules released in lockstep with the root module, one per
+  # line (CONTRIBUTING.md#adding-a-module). The root is tagged <version> and
+  # each nested module <dir>/<version>, all on one commit.
+  NESTED_MODULES: |-
+    store/sqldb
+
 jobs:
   release:
-    name: Validate, tag, and publish both modules
+    name: Validate, tag, and publish every module
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -36,27 +43,39 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          root_ref="refs/tags/$VERSION"
-          sqldb_ref="refs/tags/store/sqldb/$VERSION"
-          root_exists=false
-          sqldb_exists=false
-          git show-ref --verify --quiet "$root_ref" && root_exists=true
-          git show-ref --verify --quiet "$sqldb_ref" && sqldb_exists=true
+          refs=("refs/tags/$VERSION")
+          for module in $NESTED_MODULES; do
+            refs+=("refs/tags/$module/$VERSION")
+          done
 
-          if [[ "$root_exists" != "$sqldb_exists" ]]; then
-            echo "incomplete lockstep tag pair: root=$root_exists sqldb=$sqldb_exists" >&2
+          present=()
+          missing=()
+          for ref in "${refs[@]}"; do
+            if git show-ref --verify --quiet "$ref"; then
+              present+=("$ref")
+            else
+              missing+=("$ref")
+            fi
+          done
+
+          if (( ${#present[@]} > 0 && ${#missing[@]} > 0 )); then
+            echo "incomplete lockstep tag set" >&2
+            printf 'present: %s\n' "${present[@]}" >&2
+            printf 'missing: %s\n' "${missing[@]}" >&2
             exit 1
           fi
 
-          if [[ "$root_exists" == true ]]; then
-            root_commit="$(git rev-parse "${root_ref}^{commit}")"
-            sqldb_commit="$(git rev-parse "${sqldb_ref}^{commit}")"
-            if [[ "$root_commit" != "$sqldb_commit" ]]; then
-              echo "lockstep tags point at different commits" >&2
-              echo "root=$root_commit sqldb=$sqldb_commit" >&2
-              exit 1
-            fi
-            release_commit="$root_commit"
+          if (( ${#missing[@]} == 0 )); then
+            release_commit="$(git rev-parse "${refs[0]}^{commit}")"
+            for ref in "${refs[@]}"; do
+              if [[ "$(git rev-parse "${ref}^{commit}")" != "$release_commit" ]]; then
+                echo "lockstep tags point at different commits" >&2
+                for each in "${refs[@]}"; do
+                  echo "$each=$(git rev-parse "${each}^{commit}")" >&2
+                done
+                exit 1
+              fi
+            done
             git checkout --quiet --detach "$release_commit"
             echo "recovering the release from existing lockstep tags at $release_commit"
           else
@@ -132,17 +151,19 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: go run ./scripts/releasegate candidate "$VERSION"
 
-      - name: Verify both modules
+      - name: Verify every module
         run: |
-          # The prepared nested go.mod points at a tag that this workflow has
-          # intentionally not published yet. Use an ephemeral workspace for
+          set -euo pipefail
+          # The prepared nested go.mod files point at a tag that this workflow
+          # has intentionally not published yet. Use an ephemeral workspace for
           # in-tree tests; the preceding external-consumer gate separately
           # proves the exact published, replace-free module graph.
           go run ./scripts/releasegate workspace
           go test -count=1 ./...
-          (cd store/sqldb && go test -count=1 ./...)
           go vet ./...
-          (cd store/sqldb && go vet ./...)
+          for module in $NESTED_MODULES; do
+            (cd "$module" && go test -count=1 ./... && go vet ./...)
+          done
 
       - name: Verify reviewed release notes
         env:
@@ -159,43 +180,54 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          root_tag="$VERSION"
-          sqldb_tag="store/sqldb/$VERSION"
-          root_ref="refs/tags/$root_tag"
-          sqldb_ref="refs/tags/$sqldb_tag"
+          refs=("refs/tags/$VERSION")
+          for module in $NESTED_MODULES; do
+            refs+=("refs/tags/$module/$VERSION")
+          done
           head_commit="$(git rev-parse HEAD)"
 
-          root_exists=false
-          sqldb_exists=false
-          git show-ref --verify --quiet "$root_ref" && root_exists=true
-          git show-ref --verify --quiet "$sqldb_ref" && sqldb_exists=true
+          present=()
+          missing=()
+          for ref in "${refs[@]}"; do
+            if git show-ref --verify --quiet "$ref"; then
+              present+=("$ref")
+            else
+              missing+=("$ref")
+            fi
+          done
 
-          if [[ "$root_exists" != "$sqldb_exists" ]]; then
-            echo "incomplete lockstep tag pair: root=$root_exists sqldb=$sqldb_exists" >&2
+          if (( ${#present[@]} > 0 && ${#missing[@]} > 0 )); then
+            echo "incomplete lockstep tag set" >&2
+            printf 'present: %s\n' "${present[@]}" >&2
+            printf 'missing: %s\n' "${missing[@]}" >&2
             exit 1
           fi
 
-          if [[ "$root_exists" == true ]]; then
-            root_commit="$(git rev-parse "${root_ref}^{commit}")"
-            sqldb_commit="$(git rev-parse "${sqldb_ref}^{commit}")"
-            if [[ "$root_commit" != "$head_commit" || "$sqldb_commit" != "$head_commit" ]]; then
-              echo "existing lockstep tags do not point at release HEAD $head_commit" >&2
-              echo "root=$root_commit sqldb=$sqldb_commit" >&2
-              exit 1
-            fi
+          if (( ${#missing[@]} == 0 )); then
+            for ref in "${refs[@]}"; do
+              if [[ "$(git rev-parse "${ref}^{commit}")" != "$head_commit" ]]; then
+                echo "existing lockstep tags do not point at release HEAD $head_commit" >&2
+                for each in "${refs[@]}"; do
+                  echo "$each=$(git rev-parse "${each}^{commit}")" >&2
+                done
+                exit 1
+              fi
+            done
             echo "lockstep tags already point at release HEAD; skipping tag push"
             exit 0
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$root_tag" -m "Credo $VERSION"
-          git tag -a "$sqldb_tag" -m "Credo store/sqldb $VERSION (requires Credo $VERSION)"
+          git tag -a "$VERSION" -m "Credo $VERSION"
+          for module in $NESTED_MODULES; do
+            git tag -a "$module/$VERSION" -m "Credo $module $VERSION (requires Credo $VERSION)"
+          done
 
-          # Publishing the pair atomically is stronger than a fallible manual
-          # root-then-submodule sequence: consumers can never observe only the
-          # nested tag whose root dependency is still missing.
-          git push --atomic origin "refs/tags/$root_tag" "refs/tags/$sqldb_tag"
+          # Publishing the set atomically is stronger than a fallible manual
+          # root-then-submodule sequence: consumers can never observe a nested
+          # tag whose root dependency is still missing.
+          git push --atomic origin "${refs[@]}"
 
       - name: Create or verify GitHub Release
         env:

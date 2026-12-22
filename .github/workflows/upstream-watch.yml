@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # The nested modules released in lockstep with the root module, one per
+  # line (CONTRIBUTING.md#adding-a-module).
+  NESTED_MODULES: |-
+    store/sqldb
+
 jobs:
   watch:
     name: govulncheck + adapted-upstream reminder
@@ -34,9 +40,14 @@ jobs:
       - name: Create in-tree module workspace
         run: go run ./scripts/releasegate workspace
 
-      - name: govulncheck (store/sqldb submodule)
-        working-directory: store/sqldb
-        run: govulncheck ./...
+      - name: govulncheck (nested modules)
+        run: |
+          set -euo pipefail
+          for module in $NESTED_MODULES; do
+            echo "::group::govulncheck ($module)"
+            (cd "$module" && govulncheck ./...)
+            echo "::endgroup::"
+          done
 
       - name: Adapted-code review reminder
         if: always()
