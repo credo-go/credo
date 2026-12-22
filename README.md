@@ -39,7 +39,8 @@ Credo is **Beta** overall. Shipped packages are usable for real development; the
 | Data access — contracts (`store`) | Beta |
 | Data access — Bun SQL wrapper + migrations (`store/sqldb`) | Beta |
 | Data access — a test database that never commits (`store/sqldb/sqldbtest`) | Beta |
-| Lookups — small data sets held in memory (`cache`) | Beta |
+| Lookups and application cache (`cache`) | Beta |
+| Cache — store conformance suite and fault store (`cache/cachetest`) | Beta |
 | Pagination | Beta |
 | Outbound HTTP client (`httpclient`) | Beta |
 | Server WebSocket adapter (`websocket`) | Beta |

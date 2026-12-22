@@ -70,7 +70,7 @@ Where to look, under that directory:
 - Errors, status codes and message keys: `docs/guides/error-handling.md`
 - Validation rules: `docs/specs/validation.md`
 - Database, transactions, paging, migrations: `docs/guides/data-access.md`, `docs/specs/store.md`, `docs/specs/pagination.md`
-- Lookups held in memory: `docs/guides/caching.md`, `docs/specs/cache.md`
+- Lookups held in memory, and the application cache: `docs/guides/caching.md`, `docs/specs/cache.md`
 - Tests of a handler, a service and a repository: `docs/guides/testing.md`
 - Background work: `docs/guides/worker.md`, `docs/specs/worker.md`
 - Translations: `docs/guides/localization.md`, `docs/specs/i18n.md`

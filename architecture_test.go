@@ -48,10 +48,11 @@ var modulePolicies = map[string]importPolicy{
 		credo:    []string{"internal/credential"},
 		external: []string{"github.com/golang-jwt/jwt/v5"},
 	},
-	"cache":      {credo: []string{"", "store"}},
-	"config":     {credo: []string{"internal/startbuild"}, external: []string{"github.com/go-viper/mapstructure/v2", "go.yaml.in/yaml/v3"}},
-	"fault":      {credo: []string{"internal/machinecode"}},
-	"httpclient": {}, // stdlib-only AND must not import credo (documented in its spec)
+	"cache":           {credo: []string{"", "store"}},
+	"cache/cachetest": {credo: []string{"cache"}},
+	"config":          {credo: []string{"internal/startbuild"}, external: []string{"github.com/go-viper/mapstructure/v2", "go.yaml.in/yaml/v3"}},
+	"fault":           {credo: []string{"internal/machinecode"}},
+	"httpclient":      {}, // stdlib-only AND must not import credo (documented in its spec)
 	"middleware": {
 		credo: []string{
 			"", "validation",

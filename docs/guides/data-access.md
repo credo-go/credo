@@ -760,10 +760,12 @@ err := db.InTx(ctx, func(txCtx context.Context) error {
         return err
     }
     return db.AfterCommit(txCtx, func(ctx context.Context) error {
-        return s.cache.Delete(ctx, "orders:"+order.CustomerID)
+        return s.orderLists.Delete(ctx, order.CustomerID)
     })
 })
 ```
+
+A `cache.Cache` steps aside while a transaction is open, so a cached read inside the callback sees the transaction's own rows and publishes none of them ([caching guide](caching.md#after-a-write)).
 
 A failure of that work is logged at Error with `module=sqldb` (on the App's logger, with the `request_id` of the request whose context the transaction ran with) and does not change what `InTx` returns, since the transaction has committed. The work is held in memory, so a process that exits right after the commit loses it; work that must not be lost is written in the transaction itself, as an outbox row, and delivered from there.
 
