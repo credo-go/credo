@@ -39,6 +39,7 @@ Credo is **Beta** overall. Shipped packages are usable for real development; the
 | Data access — contracts (`store`) | Beta |
 | Data access — Bun SQL wrapper + migrations (`store/sqldb`) | Beta |
 | Data access — a test database that never commits (`store/sqldb/sqldbtest`) | Beta |
+| Lookups — small data sets held in memory (`cache`) | Beta |
 | Pagination | Beta |
 | Outbound HTTP client (`httpclient`) | Beta |
 | Server WebSocket adapter (`websocket`) | Beta |
@@ -204,6 +205,7 @@ A value the App should start or ask for readiness is provided as its concrete ty
 - User guide: `docs/guides/proxy-trust.md`
 - User guide: `docs/guides/dependency-injection.md`
 - User guide: `docs/guides/data-access.md`
+- User guide: `docs/guides/caching.md`
 - User guide: `docs/guides/configuration.md`
 - User guide: `docs/guides/deployment.md`
 - User guide: `docs/guides/localization.md`
