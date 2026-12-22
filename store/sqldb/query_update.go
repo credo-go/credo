@@ -103,6 +103,11 @@ func (q *UpdateQuery) Unwrap() *bun.UpdateQuery {
 // inspect the returned sql.Result to detect zero-row updates; the
 // proxy does not convert "no rows affected" into [store.ErrNotFound].
 func (q *UpdateQuery) Exec(ctx context.Context, dest ...any) (sql.Result, error) {
+	ctx, release, err := q.state.takeTurn(ctx, "UpdateQuery.Exec")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	raw := prepareQuery(ctx, q.raw, q.state, shallowCopy[bun.UpdateQuery])
 	res, err := raw.Exec(ctx, dest...)
 	return res, q.state.db.mapError(ctx, err)

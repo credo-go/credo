@@ -107,7 +107,7 @@ The branch is `spike/cache-and-lookups`, local and never merged. Its numbers go 
 
 Modules `store` and `store/sqldb`. Branch `fix/sqldb-test-database-lock`. This is a gap that exists today and does not depend on the cache: any goroutine that queries a test database while a transaction is open, a worker as much as a lookup's loop, reads the rows of an open savepoint, which production never shows it.
 
-- [ ] **B1. A query outside a transaction takes its turn.**
+- [x] **B1. A query outside a transaction takes its turn.**
   - **Goal:** on a test database a query outside a transaction waits for an open application transaction and sees only what that transaction committed, as on a database of its own. The lock is taken at the eleven places that do I/O, when the database is a test database, the query's connection was not set with `Conn`, and the context carries no transaction of this database. It is not taken around `Page` or `PageWithCount`, which run their queries through those places. `db.Conn(ctx)` stays outside the lock.
   - **Decided:** a query outside a transaction takes its turn on the same lock. Rejected: documenting the gap and leaving it.
   - **Decided:** the lock is a channel that holds one, so a waiter ends when its context ends. A place that takes the lock hands Bun a context that carries a mark of this database, and neither a query nor an `InTx` run with that context takes it again, so a model hook that queries or opens a transaction with the context it was given does not block on its own query. The mark ends with the query, so a goroutine a hook leaves behind takes its own turn. A waiter that has waited ten seconds fails with an error that names the call that waits and the call that holds the connection. Rejected: a `sync.Mutex` (a query that passes the outer context inside `InTx` then hangs until the test's timeout, ten minutes by default, with nothing to say why); a report through the `testing.TB` that `Begin` was given while the wait goes on (A1: it is not printed when the test times out).
@@ -115,13 +115,13 @@ Modules `store` and `store/sqldb`. Branch `fix/sqldb-test-database-lock`. This i
   - **Check first:** A1's tests and its findings on model hooks; that production pays one comparison with nil and nothing else, with a benchmark of a select on a database of its own, before and after.
   - **Docs:** [ADR-015](../adr/015-data-access.md), store spec, `sqldbtest`'s package documentation (the limit of one connection, the wait and its error, a hook that queries while rows are scanned), testing guide with its compiled block in `store/sqldb`, data access guide.
 
-- [ ] **B2. `store.InTransaction`.**
-  - **Goal:** `TxScope.WithTx`, through which `sqldb` and every custom adapter put a transaction into a context, also leaves a mark that belongs to no scope. `func InTransaction(ctx context.Context) bool` (placeholder) reads it: true when the context carries a transaction of any scope, false for a nil context.
+- [x] **B2. `store.InTransaction`.**
+  - **Goal:** `TxScope.WithTx`, through which `sqldb` and every custom adapter put a transaction into a context, also leaves a mark that belongs to no scope. `func InTransaction(ctx context.Context) bool` reads it: true when the context carries a transaction of any scope, false for a nil context.
   - **Decided:** the mark lives in `store`, so a package that must know "is a transaction open" imports `store` and learns nothing of `sqldb`. Rejected: a predicate on `*sqldb.DB` that the application wires into each cache (the wiring is one line that is easy to leave out, and a cache built without it publishes uncommitted rows and reports nothing).
   - **Check first:** A2's tests and its benchmark; that `sqldbtest.Begin`, which holds its transaction in the database and not in a context, leaves the predicate false outside `InTx`.
   - **Docs:** ADR-015, store spec.
 
-- [ ] **B3. Records.** CHANGELOG under `[Unreleased]`: **BREAKING** a query outside a transaction on a test database waits for an open transaction; Added `store.InTransaction`. A migration guide row for the break. `TODO.md`.
+- [x] **B3. Records.** CHANGELOG under `[Unreleased]`: **BREAKING** a query outside a transaction on a test database waits for an open transaction; Added `store.InTransaction`. A migration guide row for the break. `TODO.md`.
 
 ## Part C — The lookup
 
@@ -239,7 +239,7 @@ Package `cache/` and new package `cache/cachetest`. Branch `feat/cache-store`, a
 
 A new module that links pgx (placeholder: `store/pgnotify`). Branch `feat/pg-listen`, after Part D: its guide uses the cache's `Delete` and the in-memory store's `Clear()`. E1 is a branch and a pull request of its own.
 
-- [ ] **E1. Room for a third module.** Branch `ci/module-list`.
+- [x] **E1. Room for a third module.** Branch `ci/module-list`.
   - **Goal:** the release workflow, the release gate, the CI jobs (tests, the linter, `go mod tidy`), CodeQL, the vulnerability check, the `Makefile` and the architecture test read the repository's modules from one list each, so that a further module, tagged in lockstep with the root, is a line. No module is added here.
   - **Decided:** a pull request of its own that waits for nothing in this plan. The observability module needs the same change and has a plan beside this one, so whichever plan reaches it first delivers it, and the other finds it done. Rejected: leaving it inside the listener's pull request (two plans would then change the release workflow at the same time).
   - **Check first:** every place that names `store/sqldb` as the second module (`rg`), so that none is missed; that the release workflow's recovery path, which re-verifies an existing pair of tags, holds for a list.

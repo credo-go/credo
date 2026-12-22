@@ -50,4 +50,11 @@ func TestRealDBSubtests_LeaveTheItemsTable(t *testing.T) {
 	t.Run("commit and rollback", func(t *testing.T) {
 		testRealDBTransactions(t, ctx, db)
 	})
+	before := countRows(t)
+	t.Run("a test database", func(t *testing.T) {
+		testRealDBTestDatabase(t, ctx, db)
+	})
+	if n := countRows(t); n != before {
+		t.Fatalf("items after the test-database subtest = %d, want %d", n, before)
+	}
 }

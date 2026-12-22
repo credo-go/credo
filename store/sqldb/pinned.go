@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/uptrace/bun"
 
@@ -42,7 +41,7 @@ func beginPinned(db *DB) (*DB, func() error, error) {
 		migrations:       db.migrations,
 		migratorOpts:     db.migratorOpts,
 		pinned:           tx,
-		pinnedTx:         new(sync.Mutex),
+		turn:             newTurnLock(),
 	}
 	rollback := func() error {
 		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {

@@ -21,6 +21,7 @@ import (
 	"github.com/credo-go/credo/pagination"
 	"github.com/credo-go/credo/store"
 	"github.com/credo-go/credo/store/sqldb"
+	"github.com/credo-go/credo/store/sqldb/sqldbtest"
 )
 
 const (
@@ -96,6 +97,9 @@ func TestRealDB_Contracts(t *testing.T) {
 	})
 	t.Run("commit and rollback", func(t *testing.T) {
 		testRealDBTransactions(t, ctx, db)
+	})
+	t.Run("a test database", func(t *testing.T) {
+		testRealDBTestDatabase(t, ctx, db)
 	})
 	t.Run("migration up lock unlock and retry", func(t *testing.T) {
 		testRealDBMigrations(t, ctx, db)
@@ -566,6 +570,50 @@ func testRealDBTransactions(t *testing.T, ctx context.Context, db *sqldb.DB) {
 	var rolledBack realDBItem
 	if scanErr := db.Select(&rolledBack).Where("id = ?", 11).Scan(ctx); !errors.Is(scanErr, store.ErrNotFound) {
 		t.Fatalf("select rolled-back row = %v, want store.ErrNotFound", scanErr)
+	}
+}
+
+// testRealDBTestDatabase: on a test database a query outside a transaction
+// waits for the open one and sees only what it committed.
+func testRealDBTestDatabase(t *testing.T, ctx context.Context, shared *sqldb.DB) {
+	t.Helper()
+	db := sqldbtest.Begin(t, shared)
+	count := func(ctx context.Context) (int, error) {
+		return db.Select((*realDBItem)(nil)).Where("id IN (?, ?)", 20, 21).Count(ctx)
+	}
+	for _, step := range []struct {
+		id   int64
+		err  error
+		want int
+	}{{20, errors.New("roll back"), 0}, {21, nil, 1}} {
+		type result struct {
+			rows int
+			err  error
+		}
+		got := make(chan result, 1)
+		err := db.InTx(ctx, func(txCtx context.Context) error {
+			item := &realDBItem{ID: step.id, Name: fmt.Sprintf("test-database-%d", step.id), RequiredValue: "present"}
+			if _, insertErr := db.Insert(item).Exec(txCtx); insertErr != nil {
+				return insertErr
+			}
+			go func() {
+				rows, countErr := count(ctx)
+				got <- result{rows, countErr}
+			}()
+			select {
+			case r := <-got:
+				t.Errorf("the query ran beside the open transaction: %d rows, %v", r.rows, r.err)
+				got <- r
+			case <-time.After(100 * time.Millisecond):
+			}
+			return step.err
+		})
+		if !errors.Is(err, step.err) {
+			t.Fatalf("InTx() = %v, want %v", err, step.err)
+		}
+		if r := <-got; r.err != nil || r.rows != step.want {
+			t.Errorf("after the transaction: %d rows, %v; want %d", r.rows, r.err, step.want)
+		}
 	}
 }
 

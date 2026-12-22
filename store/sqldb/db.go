@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,11 +38,12 @@ type DB struct {
 	runLogger atomic.Pointer[slog.Logger]
 
 	// pinned is the transaction every piece of work of a test database runs
-	// in (sqldbtest.Begin), nil for a database of its own. pinnedTx
-	// serializes its outermost application transactions, which are
-	// savepoints of that one transaction.
-	pinned   bun.IDB
-	pinnedTx *sync.Mutex
+	// in (sqldbtest.Begin), nil for a database of its own. turn serializes
+	// the work on its one connection: the outermost application
+	// transactions, which are savepoints of that one transaction, and the
+	// queries outside them.
+	pinned bun.IDB
+	turn   *turnLock
 
 	// migrations is the set registered via RegisterMigrations; nil until then.
 	migrations   *migrate.Migrations
