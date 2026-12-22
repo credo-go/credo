@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -166,4 +167,24 @@ func assertPanicValue(t *testing.T, want any, fn func()) {
 		}
 	}()
 	fn()
+}
+
+// TestInTransaction: a transaction of any scope marks the context, and the
+// mark gives no scope another scope's transaction.
+func TestInTransaction(t *testing.T) {
+	var none context.Context
+	if store.InTransaction(none) || store.InTransaction(t.Context()) {
+		t.Error("true without a transaction")
+	}
+	custom, other := store.NewTxScope[*concreteTestTx](), store.NewTxScope[string]()
+	ctx := custom.WithTx(t.Context(), &concreteTestTx{id: "tx"})
+	if !store.InTransaction(ctx) {
+		t.Error("false inside a custom scope's transaction")
+	}
+	if _, ok := other.GetTx(ctx); ok {
+		t.Error("another scope reads a transaction through the mark")
+	}
+	if !store.InTransaction(other.WithTx(ctx, "second")) {
+		t.Error("false inside two scopes' transactions")
+	}
 }

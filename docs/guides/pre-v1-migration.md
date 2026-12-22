@@ -28,6 +28,7 @@ Each row is one change on `main` since v0.27.0: the old call or behavior, then w
 | `c.SetLogger(nil)` to return to the App's logger | Panics. A scope that wants the earlier logger keeps the earlier context. |
 | A `Context` from `credo.NewContext`, and `sqldb` or a WebSocket server before `Start`, logged to a text handler on stderr | They log to `slog.Default()`. |
 | Without `websocket.Config.Logger`, a connection's records went to the request's logger | They go to a logger attached to the upgrade request with `c.SetLogger`, else to the server's own, with the request's `request_id` and attributes from the context. |
+| On a test database (`sqldbtest.Begin`), a query with the outer context inside `InTx`, or from another goroutine while a transaction is open: ran in the open transaction and saw its uncommitted rows | Waits for the transaction and sees only what it committed. Inside `InTx` pass the callback's context; with the outer one the query fails after ten seconds, naming both calls. A write that must survive a rollback is tested on a database of its own. |
 
 ## v0.27.0 at a glance
 

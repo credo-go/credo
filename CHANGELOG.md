@@ -31,6 +31,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - `Key[T].From` and `Key[T].With`: a typed key reads its value from any `context.Context` and attaches one to it, for a service, a stdlib handler, a worker's run or a test that holds no `*Context`.
 - `credo.RequestID(ctx)`: the request ID a request's context carries, beside `c.RequestID()`; `""` for a nil context or one without it.
 - `credo.Logger(ctx)`: the logger for a context — the one attached to it, else the logger of the App that made it, else `slog.Default()` — bound to the context, so that `Info` writes as `InfoContext(ctx, …)` does. It never returns nil.
+- `store.InTransaction(ctx)`: whether a context carries a transaction of any scope, `sqldb`'s or a custom adapter's.
 - `credo.ContextWithLogger(ctx, l)` attaches a logger to a context and `credo.ContextWithLogAttrs(ctx, args...)` adds log attributes to it, as `c.SetLogger` and `c.AddLogAttrs` do for a request.
 
 ### Changed
@@ -45,6 +46,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - **BREAKING (logs): a `Context` without an App (`credo.NewContext`) and a context no App made log to `slog.Default()`**, where the first wrote to a text handler of the framework's own. `sqldb` and the WebSocket server fall back to it too, before their `Start`.
 - Every call the App makes on a component, and every worker run, carries the component's logger (`component=<name>`), read with `credo.Logger(ctx)`. A service's records carry `component` only when the service keeps a logger with the key.
 - **BREAKING (logs): a WebSocket connection's records go to `Config.Logger`, else to a logger attached to the upgrade request with `c.SetLogger`, else to the server's own**, which names the server's component; they went to the request's logger.
+- **BREAKING (tests): on a test database (`sqldbtest.Begin`) a query outside a transaction waits for the open application transaction** and sees only what it committed; it ran beside it and read its uncommitted rows. A wait ends with its context, and after ten seconds it fails, naming the call that waits and the call that holds the connection. A query that passes the outer context inside `InTx` fails this way: pass the callback's context.
 
 ### Removed
 

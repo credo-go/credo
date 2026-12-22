@@ -85,6 +85,11 @@ func (q *InsertQuery) Unwrap() *bun.InsertQuery {
 // violations become [store.ErrAlreadyExists]; foreign-key violations become
 // [store.ErrConstraint].
 func (q *InsertQuery) Exec(ctx context.Context, dest ...any) (sql.Result, error) {
+	ctx, release, err := q.state.takeTurn(ctx, "InsertQuery.Exec")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	raw := prepareQuery(ctx, q.raw, q.state, shallowCopy[bun.InsertQuery])
 	res, err := raw.Exec(ctx, dest...)
 	return res, q.state.db.mapError(ctx, err)

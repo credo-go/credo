@@ -456,7 +456,8 @@ func TestInvoiceStore_InTheTestTransaction(t *testing.T) {
 ```
 
 - The application's `InTx`, `InTxWith` and `InTxRetry` calls become savepoints of the test's transaction. The outermost of them stands for the commit: its release runs the work registered with `db.AfterCommit`, as a commit would, and its rollback drops it. Isolation and read-only options are not applied, since a savepoint cannot take them.
-- The database works on one connection. Two application transactions take turns, so code that opens a transaction while another goroutine holds one, and waits for that one, blocks.
+- The database works on one connection, so work takes turns: a second transaction, or a query outside a transaction such as a worker's, waits for the open one and then sees only what it committed. A wait of ten seconds fails with an error that names both calls. The usual cause is a query inside `InTx` that was given the outer context in place of the callback's; the error finds the mistake, which on a real database would write outside the transaction.
+- One connection cannot stand for two: a write meant to survive the rollback of the transaction around it, and, on PostgreSQL and MySQL, a model hook that queries while rows are scanned, need a database of their own.
 - Work done through `db.Client()`, and `db.Migrate`, runs on the shared pool, outside the test's transaction: migrate before `Begin`.
 - Its `Shutdown` leaves the shared pool open, so the App may own the returned database; the shared one is closed by whoever opened it. Tests begun from one database see none of each other's uncommitted rows, so they may run in parallel where the database isolates transactions (PostgreSQL, MySQL, SQLite in WAL mode).
 

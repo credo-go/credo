@@ -319,6 +319,11 @@ func beforeSelectHookType(source *bun.SelectQuery) string {
 // already carries the query's connection. Bun's count drops ORDER BY, LIMIT,
 // OFFSET and FOR, and runs no model hook.
 func (q *SelectQuery) count(ctx context.Context, source *bun.SelectQuery) (int, error) {
+	ctx, release, err := q.state.takeTurn(ctx, "SelectQuery.Count")
+	if err != nil {
+		return 0, err
+	}
+	defer release()
 	total, err := source.Count(ctx)
 	if err != nil {
 		return 0, q.state.db.mapError(ctx, wrapMySQLCountExecutionError(q.state.db.family, err))
@@ -342,6 +347,11 @@ func (q *SelectQuery) validateTypedTerminal(terminal string) error {
 // [sql.ErrNoRows] is returned as [store.ErrNotFound], so callers can use
 // [errors.Is](err, store.ErrNotFound) without importing database/sql.
 func (q *SelectQuery) Scan(ctx context.Context, dest ...any) error {
+	ctx, release, err := q.state.takeTurn(ctx, "SelectQuery.Scan")
+	if err != nil {
+		return err
+	}
+	defer release()
 	return q.state.db.mapError(ctx, q.prepareTerminal(ctx).Scan(ctx, dest...))
 }
 
@@ -371,6 +381,11 @@ func (q *SelectQuery) Count(ctx context.Context) (int, error) {
 // Exists executes the query and returns true if at least one row matches.
 // Driver errors are mapped to store.Err* sentinels.
 func (q *SelectQuery) Exists(ctx context.Context) (bool, error) {
+	ctx, release, err := q.state.takeTurn(ctx, "SelectQuery.Exists")
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	ok, err := q.prepareTerminal(ctx).Exists(ctx)
 	return ok, q.state.db.mapError(ctx, err)
 }
@@ -398,6 +413,11 @@ func (q *SelectQuery) One[T any](ctx context.Context) (T, error) {
 		return zero, err
 	}
 
+	ctx, release, err := q.state.takeTurn(ctx, "SelectQuery.One")
+	if err != nil {
+		return zero, err
+	}
+	defer release()
 	// Scan into a *[]T slice (with LIMIT 1), not a *T: bun strips the pointer in
 	// a slice element's type, so a pointer T such as *Row works — a *T scan
 	// destination would build a **Row that bun rejects. Mirrors the slice model
@@ -430,7 +450,12 @@ func (q *SelectQuery) All[T any](ctx context.Context) ([]T, error) {
 	if err := q.validateTypedTerminal("All"); err != nil {
 		return out, err
 	}
-	err := q.prepareTerminal(ctx).Model(&out).Scan(ctx)
+	ctx, release, err := q.state.takeTurn(ctx, "SelectQuery.All")
+	if err != nil {
+		return out, err
+	}
+	defer release()
+	err = q.prepareTerminal(ctx).Model(&out).Scan(ctx)
 	return out, q.state.db.mapError(ctx, err)
 }
 

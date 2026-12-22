@@ -18,11 +18,24 @@ import (
 // Isolation and read-only options are not applied, since a savepoint cannot
 // take them. A query outside a transaction runs in the test's transaction too.
 //
-// The database works on one connection. Two application transactions take
-// turns: the second waits until the first returns, so code that opens a
-// transaction while another one is open on another goroutine and waits for
-// that one blocks. Work done through [sqldb.DB.Client], and db.Migrate, run
-// outside the test's transaction, on the shared pool: migrate db before Begin.
+// The database works on one connection, so work takes turns: an application
+// transaction, and a query outside one, waits until the open application
+// transaction has returned. The query then sees what that transaction
+// committed and never its uncommitted rows, as on a database of its own. A
+// model hook that queries, or opens a transaction, with the context it was
+// given does not wait for its own query.
+//
+// The wait ends when the context ends, and after ten seconds it fails with an
+// error that names the call that waits and the call that holds the
+// connection. Code that passes the outer context inside InTx meets that error:
+// its query waits for the transaction that waits for it. Two things cannot be
+// tested on one connection: a write meant to outlive the rollback of the
+// transaction around it, and, on PostgreSQL and MySQL, a model hook that
+// queries while rows are scanned.
+//
+// Work done through [sqldb.DB.Client] and [sqldb.DB.Migrate] runs outside the
+// test's transaction, on the shared pool: migrate db before Begin. Work done
+// through [sqldb.DB.Conn] runs in the test's transaction and takes no turn.
 //
 // The returned database shares db's pool. Its Shutdown leaves the pool open,
 // so an App that binds it may shut it down; db itself is closed by whoever

@@ -85,6 +85,11 @@ func (q *DeleteQuery) Unwrap() *bun.DeleteQuery {
 // inspect the returned sql.Result to detect zero-row deletes; the
 // proxy does not convert "no rows affected" into [store.ErrNotFound].
 func (q *DeleteQuery) Exec(ctx context.Context, dest ...any) (sql.Result, error) {
+	ctx, release, err := q.state.takeTurn(ctx, "DeleteQuery.Exec")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	raw := prepareQuery(ctx, q.raw, q.state, shallowCopy[bun.DeleteQuery])
 	res, err := raw.Exec(ctx, dest...)
 	return res, q.state.db.mapError(ctx, err)

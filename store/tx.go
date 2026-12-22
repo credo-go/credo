@@ -61,9 +61,29 @@ func requireNonNilTx[T any](tx T) T {
 
 // WithTx stores a transaction handle in the context for this scope. It panics
 // for nil transaction values, including typed-nil pointers held by an
-// interface T.
+// interface T. It also leaves the mark [InTransaction] reads.
 func (s *TxScope[T]) WithTx(ctx context.Context, tx T) context.Context {
-	return context.WithValue(ctx, scopedTxKey[T]{scope: requireTxScope(s)}, requireNonNilTx(tx))
+	ctx = context.WithValue(ctx, scopedTxKey[T]{scope: requireTxScope(s)}, requireNonNilTx(tx))
+	if InTransaction(ctx) {
+		return ctx
+	}
+	return context.WithValue(ctx, txMarkKey{}, true)
+}
+
+// txMarkKey is the context key of the mark every scope leaves.
+type txMarkKey struct{}
+
+// InTransaction reports whether ctx carries a transaction of any scope: one
+// that sqldb's InTx opened, or one a custom adapter stored through a
+// [TxScope] of its own. Code that must not act on uncommitted rows, such as a
+// cache that would publish them, asks it without knowing the adapter. It is
+// false for a nil context.
+//
+// The answer is about the context and not about the database: it is true for
+// a transaction of any database, and false on a context that was not derived
+// from the transaction's.
+func InTransaction(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(txMarkKey{}) != nil
 }
 
 // GetTx retrieves this scope's transaction handle from the context, returning

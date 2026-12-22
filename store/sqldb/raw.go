@@ -50,6 +50,11 @@ func (db *DB) RequireTx(ctx context.Context) (bun.IDB, error) {
 
 // Exec executes a raw SQL query with TX injection and error mapping.
 func (db *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	ctx, release, err := db.takeTurn(ctx, "DB.Exec")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	conn := db.conn(ctx)
 	res, err := conn.NewRaw(query, args...).Exec(ctx)
 	return res, db.mapError(ctx, err)
@@ -58,6 +63,11 @@ func (db *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, 
 // QueryRow executes a raw SQL query that returns a single row,
 // with TX injection and error mapping. dest is scanned into.
 func (db *DB) QueryRow(ctx context.Context, dest any, query string, args ...any) error {
+	ctx, release, err := db.takeTurn(ctx, "DB.QueryRow")
+	if err != nil {
+		return err
+	}
+	defer release()
 	conn := db.conn(ctx)
 	return db.mapError(ctx, conn.NewRaw(query, args...).Scan(ctx, dest))
 }
@@ -65,6 +75,11 @@ func (db *DB) QueryRow(ctx context.Context, dest any, query string, args ...any)
 // Query executes a raw SQL query that returns multiple rows,
 // with TX injection and error mapping. dest should be a pointer to a slice.
 func (db *DB) Query(ctx context.Context, dest any, query string, args ...any) error {
+	ctx, release, err := db.takeTurn(ctx, "DB.Query")
+	if err != nil {
+		return err
+	}
+	defer release()
 	conn := db.conn(ctx)
 	return db.mapError(ctx, conn.NewRaw(query, args...).Scan(ctx, dest))
 }

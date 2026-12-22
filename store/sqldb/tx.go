@@ -95,8 +95,12 @@ func runInTx(ctx context.Context, db *DB, opts *sql.TxOptions, fn func(ctx conte
 			// of the test's, which cannot take transaction options, and its
 			// transactions take turns on the one connection.
 			opts = nil
-			db.pinnedTx.Lock()
-			defer db.pinnedTx.Unlock()
+			turnCtx, release, err := db.takeTurn(ctx, "InTx")
+			if err != nil {
+				return err
+			}
+			defer release()
+			ctx = turnCtx
 		}
 		return runTx(ctx, db, opts, fn, state)
 	}()
