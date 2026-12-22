@@ -1,6 +1,15 @@
 # Caching Guide
 
-An application reads the same small tables on almost every request: countries, currencies, permission names, feature definitions. A **lookup** (`cache.Lookup[T]`) holds such a set in memory whole, keeps it fresh in the background, and reads it with one atomic load. For the exact contracts see the [cache spec](../specs/cache.md), and for the reasoning [ADR-025](../adr/025-cache-and-lookups.md).
+The package `cache` answers two needs, and which one you have decides the type:
+
+| | Lookup (`cache.Lookup[T]`) | Cache (`cache.Cache[T]`) |
+| --- | --- | --- |
+| Holds | A small set, whole: countries, currencies, permission names, feature definitions | Values read by key, a part of a large set: users, products, rendered fragments |
+| A read | One atomic load; no miss, no error | A hit decodes; a miss loads and can fail |
+| Fresh | Reloaded in the background, every minute by default | Each value expires after the cache's time to live |
+| Shared between replicas | No, each replica holds its own | With a networked store |
+
+When the whole set fits in a few thousand rows, take the lookup. For the exact contracts see the [cache spec](../specs/cache.md), and for the reasoning [ADR-025](../adr/025-cache-and-lookups.md).
 
 ---
 
@@ -122,6 +131,114 @@ A consumer that can be built after the start, such as one resolved in an `OnStar
 - **Later** the last value stays for as long as the source is down. `LookupConfig.UnreadyAfterLoadAge` takes the replica out of service when its value is older than you accept.
 - **A query that hangs** ends after `LookupConfig.LoadTimeout`, 30 seconds by default, when the loader passes its context on. Every loader does.
 
+---
+
+## A Cache
+
+A cache is a typed view of a store: values of one type, under a name, for a time to live. Bind the store once, and build each cache in the service that owns it:
+
+```go
+app.ProvideValue(cache.NewMemoryStore())
+app.Alias[cache.Store, *cache.MemoryStore]()
+
+type UserService struct {
+    db    *sqldb.DB
+    users *cache.Cache[User]
+}
+
+func NewUserService(db *sqldb.DB, store cache.Store) *UserService {
+    return &UserService{db: db, users: cache.New[User](store, "user", 10*time.Minute)}
+}
+
+func (s *UserService) Find(ctx context.Context, id string) (User, error) {
+    return s.users.GetOrLoad(ctx, id, func(ctx context.Context) (User, error) {
+        return s.db.Select().Where("id = ?", id).One[User](ctx)
+    })
+}
+```
+
+`GetOrLoad` returns the stored value, and on a miss what the function returns, which it stores. When a hundred requests miss the same key at once, one of them loads and the others wait for it. Use the context the function is given: it outlives a client that disconnects while others still wait. The function must depend on the key alone, since its result goes to every caller; what depends on the user carries the user in the key.
+
+The name separates the caches of one store, so give each its own, and share one `Cache` value between the code that reads a key and the code that deletes it.
+
+**The in-memory store** is for an application that runs as one replica, and for tests. It holds 64 MiB unless `cache.MemoryConfig` says otherwise, and makes room by removing entries that expire soon. With two replicas each has a store of its own, and a `Delete` reaches one of them.
+
+### What a Hit Costs
+
+The store holds JSON, so a hit decodes. That keeps a value one request modifies from reaching another, and makes the in-memory store behave as a networked one does:
+
+| Value | Hit on the in-memory store | Map behind a lock |
+| --- | --- | --- |
+| A struct of four fields | 0.35 µs, 4 allocations | 0.012 µs |
+| About 1 KiB of JSON | 2.6 µs, 15 allocations | 0.013 µs |
+| A list of 100 structs | 27 µs, 12 allocations | 0.012 µs |
+
+Measured on an AMD Ryzen 7 9700X. All three are far below a query, and a set read on every request that is small enough to hold whole belongs in a lookup.
+
+A cached type is one that survives JSON: an unexported field does not come back, and neither does the type behind an interface field.
+
+### After a Write
+
+Delete the entry when the transaction has committed:
+
+```go
+func (s *UserService) Rename(ctx context.Context, id, name string) error {
+    return s.db.InTx(ctx, func(ctx context.Context) error {
+        _, err := s.db.Update((*User)(nil)).Set("name = ?", name).Where("id = ?", id).Exec(ctx)
+        if err != nil {
+            return err
+        }
+        return s.db.AfterCommit(ctx, func(ctx context.Context) error {
+            return s.users.Delete(ctx, id)
+        })
+    })
+}
+```
+
+Deleted before the commit, the entry could be loaded again from the old row by a request that comes in between. A load that is already running when `Delete` is called does not bring the old value back. When the `Delete` itself fails, the old value stays until its time to live ends; `AfterCommit` logs the error.
+
+**Inside a transaction the cache steps aside.** `Find`, called with the context of an open transaction, runs its query in that transaction and stores nothing, so the transaction sees its own writes and nobody else sees them early. `Get` reports a miss there, and `Set` returns `cache.ErrInTransaction`: move it into `AfterCommit`.
+
+### When the Store Is Down
+
+A cache is an optimization, so its outage costs time and not requests: `GetOrLoad` loads, returns the value and logs one Error record when the failures begin and one Info record when they have stopped. Two things follow:
+
+- During the outage every read reaches the database. It has to carry that load for a while, or the application needs a limit in front of it.
+- A store that hangs is worse than one that is gone, since each read waits for it first. A networked store needs an operation timeout sized for a cache, some tens of milliseconds.
+
+`Get`, `Set` and `Delete` return the store's error. A flow that must not load during an outage is written with `Get` and `Set`.
+
+`Stats()` returns the counters: hits, misses, loads and what failed. A hit rate that stays low says that the time to live is too short, the store too small or the key too specific.
+
+### Patterns
+
+**An absent record.** An error stores nothing, so a key that does not exist is loaded on every request. When that matters, cache the absence: a cache of a pointer whose loader returns nil for a row that is not there.
+
+```go
+products := cache.New[*Product](backend, "product", 10*time.Minute)
+
+p, err := products.GetOrLoad(ctx, sku, func(ctx context.Context) (*Product, error) {
+    p, err := db.Select().Where("sku = ?", sku).One[Product](ctx)
+    if errors.Is(err, store.ErrNotFound) {
+        return nil, nil // stored: there is no such product
+    }
+    if err != nil {
+        return nil, err
+    }
+    return &p, nil
+})
+```
+
+The code that creates the product deletes the key. When an absence should expire sooner than a value, keep it in a second cache with a shorter time to live.
+
+**A group of entries dropped at once.** Put a version into the key, `tenant-7:v3:dashboard`, and raise it: every older key is out of reach, and its entries leave when their time ends. Three conditions apply:
+
+- The version is a number that only grows, raised in the transaction that changes the data, so an old one never comes back.
+- It is read from a place that costs no read of its own: a record the request already has, or a lookup.
+- The other replicas follow as fast as that place reaches them. A rule that must hold at once, such as refusing a suspended tenant, is checked where it is decided and not left to a cache.
+
+---
+
 ## Testing
 
-`cache.FixedLookup(v)` is a lookup that holds `v` and needs no App, for the unit test of a consumer. A test over the database calls `Refresh` after its write. The [testing guide](testing.md#lookups) shows both.
+`cache.FixedLookup(v)` is a lookup that holds `v` and needs no App, for the unit test of a consumer. A test over the database calls `Refresh` after its write; the [testing guide](testing.md#lookups) shows both. A test of a cache runs on a new in-memory store, and `cachetest.NewFaultStore` is the store that is down ([testing guide](testing.md#a-cache-in-a-test)).

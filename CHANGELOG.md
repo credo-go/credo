@@ -32,6 +32,8 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - `credo.RequestID(ctx)`: the request ID a request's context carries, beside `c.RequestID()`; `""` for a nil context or one without it.
 - `credo.Logger(ctx)`: the logger for a context — the one attached to it, else the logger of the App that made it, else `slog.Default()` — bound to the context, so that `Info` writes as `InfoContext(ctx, …)` does. It never returns nil.
 - `cache.Lookup[T]` (`cache.NewLookup`, `cache.LookupConfig`, `cache.FixedLookup`): a small data set held in memory whole, loaded in the start phase, reloaded in the background and read with one atomic load. See the [caching guide](docs/guides/caching.md).
+- `cache.Cache[T]` (`cache.New`) over a `cache.Store`: typed values by key with a time to live, `GetOrLoad` with one load per key, fail-open reads, no use of the cache inside a transaction, and `Stats()`. `cache.NewMemoryStore` is the bounded in-memory store.
+- `cache/cachetest`: `TestStore`, the conformance suite of a `cache.Store`, and `FaultStore`, a store that fails or delays on demand.
 - `store.InTransaction(ctx)`: whether a context carries a transaction of any scope, `sqldb`'s or a custom adapter's.
 - `credo.ContextWithLogger(ctx, l)` attaches a logger to a context and `credo.ContextWithLogAttrs(ctx, args...)` adds log attributes to it, as `c.SetLogger` and `c.AddLogAttrs` do for a request.
 

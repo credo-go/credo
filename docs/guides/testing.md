@@ -551,6 +551,69 @@ func TestCurrencies_AfterACommit(t *testing.T) {
 }
 ```
 
+## A Cache in a Test
+
+The store of a test is the one a single replica runs with, `cache.NewMemoryStore()`: it encodes and expires as a networked one does, and a new one per test is empty. What needs a test of its own is what the application does while its cache is down. `cachetest.NewFaultStore` wraps a store and fails, or takes its time, on demand. For this service:
+
+```go
+// Rates answers exchange rates from a cache, and from their source on a miss.
+type Rates struct {
+    cache *cache.Cache[float64]
+    fetch func(ctx context.Context, currency string) (float64, error)
+}
+
+func NewRates(backend cache.Store, fetch func(ctx context.Context, currency string) (float64, error)) *Rates {
+    return &Rates{cache: cache.New[float64](backend, "rate", time.Hour), fetch: fetch}
+}
+
+func (r *Rates) Rate(ctx context.Context, currency string) (float64, error) {
+    return r.cache.GetOrLoad(ctx, currency, func(ctx context.Context) (float64, error) {
+        return r.fetch(ctx, currency)
+    })
+}
+```
+
+```go
+func TestRates_WhileTheCacheIsDown(t *testing.T) {
+    fetched := 0
+    backend := cachetest.NewFaultStore(cache.NewMemoryStore())
+    rates := NewRates(backend, func(context.Context, string) (float64, error) {
+        fetched++
+        return 1.08, nil
+    })
+
+    backend.Fail(errors.New("connection refused"))
+    for range 2 {
+        if got, err := rates.Rate(t.Context(), "USD"); err != nil || got != 1.08 {
+            t.Fatalf("Rate = %v, %v; want the source's answer", got, err)
+        }
+    }
+    if fetched != 2 {
+        t.Fatalf("the source was asked %d times, want every time", fetched)
+    }
+
+    backend.Fail(nil) // the cache is back
+    for range 2 {
+        if _, err := rates.Rate(t.Context(), "USD"); err != nil {
+            t.Fatal(err)
+        }
+    }
+    if fetched != 3 {
+        t.Fatalf("the source was asked %d times, want once more", fetched)
+    }
+}
+```
+
+`Fail` and `Delay` take the operations they apply to, and without one apply to all: `backend.Fail(err, cachetest.OpSet)` fails the writes alone. `Calls` counts an operation.
+
+An application that writes a store of its own checks it with the suite the framework's stores pass:
+
+```go
+func TestStore(t *testing.T) {
+    cachetest.TestStore(t, func(t *testing.T) cache.Store { return newStore(t) })
+}
+```
+
 ---
 
 ## Message Keys

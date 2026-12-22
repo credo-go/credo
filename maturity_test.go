@@ -20,6 +20,7 @@ var maturityByPackage = map[string]string{
 	"":                      "beta",
 	"auth":                  "beta",
 	"cache":                 "beta",
+	"cache/cachetest":       "beta",
 	"config":                "beta",
 	"fault":                 "beta",
 	"httpclient":            "beta",

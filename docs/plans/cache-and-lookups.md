@@ -178,7 +178,7 @@ Root module, new package `cache/`. Branch `feat/cache-lookup`, after Part B.
 
 Package `cache/` and new package `cache/cachetest`. Branch `feat/cache-store`, after Part C.
 
-- [ ] **D1. `cache.Store` and the in-memory store.**
+- [x] **D1. `cache.Store` and the in-memory store.**
   - **Goal:** the byte-level contract a backend implements: `Get(ctx, key) ([]byte, bool, error)`, `Set(ctx, key, value, ttl) error`, `Delete(ctx, key) error`. A miss is `(nil, false, nil)`. The in-memory store is the default, the test backend and the single-replica backend: bounded, with a TTL per entry, swept inline so that it runs no goroutine and is not a component, and it never shares the bytes it holds with a caller. It has `Clear()`, which `Store` does not: one replica must not empty a store the others share.
   - **Decided:** the name `cache.Store`.
   - **Decided:** `Store` has no delete by prefix (it is a scan of the whole keyspace on a networked backend, not atomic, and every backend would have to implement it). A SQL store and a Memcached store are not built.
@@ -186,7 +186,7 @@ Package `cache/` and new package `cache/cachetest`. Branch `feat/cache-store`, a
   - **Check first:** the rate limiter's sharded store as the model for the sweep.
   - **Docs:** ADR-025, cache spec.
 
-- [ ] **D2. `cache.Cache[T]`.**
+- [x] **D2. `cache.Cache[T]`.**
   - **Goal:** `func New[T any](store Store, name string, ttl time.Duration, cfg ...Config) *Cache[T]` with `Get`, `Set` and `Delete`. The typed view owns the codec, the key prefix and the TTL. The name is the key prefix and the attribute that names the cache in a record and in a counter.
   - **Decided:** the names `cache.Cache[T]`, `cache.New[T]`, `cache.Config`; a store key is `name + ":" + key`, and an empty name or a name that contains `:` panics; a non-positive TTL panics, and the cache offers no entry that never expires; the codec is `encoding/json/v2`. Rejected: a `Config.TTL` field whose zero is an error (a field that must be set is a parameter).
   - **Decided:** the codec's one option is `FormatDurationAsNano(true)`, without which a `time.Duration` field neither marshals nor unmarshals; `Deterministic(true)` is left out, since the only reader of the bytes is the same codec. The cache exposes no JSON options, and a `Codec[T]` interface is not in this plan. The in-memory store encodes like every other backend, so no caller holds a pointer another mutates and a value behaves the same on every backend.
@@ -194,7 +194,7 @@ Package `cache/` and new package `cache/cachetest`. Branch `feat/cache-store`, a
   - **Measures:** the cost of a hit, as a table: the in-memory store with its decode against a typed map behind a lock, for a small struct, a struct of about 1 KiB and a slice of 100 structs. D8 publishes it.
   - **Docs:** ADR-025, cache spec, caching guide (which of the two to pick; what survives JSON).
 
-- [ ] **D3. `GetOrLoad`, and a key invalidated while it loads.**
+- [x] **D3. `GetOrLoad`, and a key invalidated while it loads.**
   - **Goal:** `GetOrLoad(ctx, key, load func(context.Context) (T, error)) (T, error)`. Callers that miss the same key while a load runs wait for that load. The shared load runs on a context detached from the cancellation of any one caller and is cancelled when the number of waiters reaches zero; a caller whose context ends leaves with its error, and a caller that arrives after the count reached zero starts a new load. The load's context carries the values of the caller that started it, and the documentation says that a loader must not depend on a value that differs between callers. An error from the loader stores nothing. A `Delete` or a `Set` of a key ends the reuse of a load of that key already in flight: the callers that wait for it get its value, the store does not keep it, and a caller that arrives afterwards starts a new load.
   - **Decided:** the waiter count. Rejected: sharing the first caller's context (one client that disconnects fails every waiter); `context.WithoutCancel` with a load timeout (a lone miss keeps its query running after its client has gone). A loader that panics is recovered by the rule of C5 and returned to every waiter as the error of C5; nothing is stored, the next call starts a new load, and the recovery covers the write to the store after the load.
   - **Decided:** the invalidation of a load in flight. A read can load the old row, a writer commit and call `Delete`, and the read then store what it loaded, so the entry the writer dropped comes back for its whole TTL; and the writer's own next read can join that load. `Delete` and `Set` therefore mark the load in flight before they reach the store. The load checks the mark before its write and again after it, and deletes what it wrote when the mark came in between: a delete that also removes a newer value costs one miss. Rejected: documenting the race for one replica as well (`GetOrLoad` already keeps the loads in flight, so the check adds no state of its own).
@@ -202,7 +202,7 @@ Package `cache/` and new package `cache/cachetest`. Branch `feat/cache-store`, a
   - **Tests first:** a waiter whose context ends leaves with its error and the others get the value; the load is cancelled when the last waiter leaves, and a caller that arrives then starts a new load; a loader that panics, or ends its goroutine with `runtime.Goexit`, reaches every waiter as an error and stores nothing; a `Delete` during a load, and one during the load's own write, leave no entry; a caller after that `Delete` does not get the old value; a `Set` during a load is not overwritten by it.
   - **Docs:** cache spec, caching guide.
 
-- [ ] **D4. The failure policy.**
+- [x] **D4. The failure policy.**
   - **Goal:** in `GetOrLoad` three failures are a miss, after which the loader runs and its value is returned: the store fails on the read, the stored bytes do not decode, the store fails on the write after the load. `Get`, `Set` and `Delete` return the error to the caller. When a store operation fails on a context that has ended, `GetOrLoad` returns the context's error, runs no loader and counts no store failure.
   - **Decided:** `GetOrLoad` fails open, with the caller's own cancellation excepted. Rejected: returning the backend's error from `GetOrLoad` (the outage of an optimization becomes the application's 500s).
   - **Decided:** a store failure is not logged per call; it is logged when the store begins to fail and when it recovers, and a decode failure when a cache first meets one after a success. The store has recovered at the first success after a minute without a failure, and that record carries the number of failures of the sequence, so a backend that fails one call in a hundred is one sequence and not two records for each failure. Decode failures follow the same minute. The logger is `Config.Logger`, else `credo.Logger(ctx)` of the call that observed the change, with `module=cache` and the cache's name. No switch makes `GetOrLoad` fail closed in this plan; an application that must not run its loader during an outage writes that flow with `Get` and `Set`.
@@ -210,7 +210,7 @@ Package `cache/` and new package `cache/cachetest`. Branch `feat/cache-store`, a
   - **Check first:** that a record written through `credo.Logger(ctx)` of a request carries that request's `request_id`, which is wanted here.
   - **Docs:** ADR-025, cache spec, caching guide (during an outage every read reaches the loader; a slow backend is worse than a dead one, and the store's operation timeout bounds it).
 
-- [ ] **D5. Inside a transaction the cache is skipped.**
+- [x] **D5. Inside a transaction the cache is skipped.**
   - **Goal:** when `store.InTransaction(ctx)` is true, `GetOrLoad` runs the loader on the caller's context, neither reads nor writes the store and joins no shared load; `Get` reports a miss, and `Set` writes nothing and returns an error that says so (placeholder: `cache.ErrInTransaction`). `Delete` is not skipped: inside a transaction a delete is neither safe to drop nor safe to run, and the documented answer stays `db.AfterCommit`.
   - **Decided:** the skip is the default, and turning it off takes an explicit field. Rejected: a predicate the application passes; a warning in debug mode in place of the skip.
   - **Decided:** the error of `Set`, whose text names `db.AfterCommit`. A `Set` that is dropped leaves the old value in place, and after the commit every reader gets it until its TTL ends. A `Get` that misses and a `GetOrLoad` that loads leave nothing wrong behind, so they stay silent. Rejected: a `Set` that writes nothing and returns nil. The cost falls on a flow that calls `Get`, loads and calls `Set` by hand inside a transaction: it meets the error and either ignores it or moves the `Set` after the commit.
@@ -218,22 +218,22 @@ Package `cache/` and new package `cache/cachetest`. Branch `feat/cache-store`, a
   - **Check first:** B2; that a `Set` in after-commit work reaches the store; that a cache call on a test database outside `InTx` is not skipped.
   - **Docs:** ADR-025, cache spec, caching guide, data access guide.
 
-- [ ] **D6. `Stats()`.**
+- [x] **D6. `Stats()`.**
   - **Goal:** a snapshot of the cache's counters: hits, misses, loads, load errors, store errors, decode errors and skipped calls (field names are placeholders). A skipped call is counted as skipped, neither as a hit nor as a miss, and a `Set` refused inside a transaction is one. Bytes that do not decode count as a miss and in their own counter, not among the store errors.
   - **Decided:** the counters are the seam for metrics. A cache that took a `metric.MeterProvider` would bring the OpenTelemetry API into the root module's `go.mod`; with `Stats()` an exporter reads the counters from its own side, as it reads `Workers().Snapshot()`.
   - **Check first:** that the counters cost a few atomic increments per call, with a benchmark of a hit before and after.
   - **Docs:** cache spec.
 
-- [ ] **D7. `cache/cachetest`.**
+- [x] **D7. `cache/cachetest`.**
   - **Goal:** two things the plan's own tests need. A conformance suite for `Store` (placeholder: `cachetest.TestStore(t, newStore)`): a miss is `(nil, false, nil)`, a write is read back and overwritten, a delete of an absent key succeeds, an entry is gone after its TTL, the bytes a read returns are not shared with the store, and the store is safe for concurrent use. And a store that fails on demand (placeholder: `cachetest.NewFaultStore(inner)`): it returns a given error from `Get`, `Set` or `Delete`, delays a call and counts the calls. The in-memory store runs the suite, and so does a store an application writes.
   - **Decided:** the package exists and is named `cachetest`, as `sqldbtest` is.
   - **Decided:** what it holds. It holds no fake store (the in-memory store is the test backend) and no fixed lookup (`cache.FixedLookup` stays in the package it serves).
   - **Check first:** how the suite waits for a TTL without a real sleep on a store that reads the clock itself.
   - **Docs:** cache spec, testing guide with its compiled block.
 
-- [ ] **D8. The guide and the measured cost.** The caching guide states, with the number D2 measured, what a hit on the in-memory store costs, and that a set small enough to hold whole is a lookup, which decodes nothing. It shows the patterns the first scope does by hand: a version in the key to drop a group of entries at once, with its three conditions; a `Cache[*T]` whose loader returns a nil pointer to cache an absent record; a second view with a short TTL for an absence that should expire sooner; `Delete` through `db.AfterCommit`.
+- [x] **D8. The guide and the measured cost.** The caching guide states, with the number D2 measured, what a hit on the in-memory store costs, and that a set small enough to hold whole is a lookup, which decodes nothing. It shows the patterns the first scope does by hand: a version in the key to drop a group of entries at once, with its three conditions; a `Cache[*T]` whose loader returns a nil pointer to cache an absent record; a second view with a short TTL for an absence that should expire sooner; `Delete` through `db.AfterCommit`.
 
-- [ ] **D9. Records.** CHANGELOG under `[Unreleased]`: Added `cache.Store`, the in-memory store, `cache.Cache[T]` and `cache/cachetest`. `TODO.md`. README.
+- [x] **D9. Records.** CHANGELOG under `[Unreleased]`: Added `cache.Store`, the in-memory store, `cache.Cache[T]` and `cache/cachetest`. `TODO.md`. README.
 
 ## Part E — The `LISTEN` listener
 

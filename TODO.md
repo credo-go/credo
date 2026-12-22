@@ -13,7 +13,7 @@
 - [x] Part A: probes and the decision record — the test database's turn, the transaction mark, two reads of one row on PostgreSQL and MySQL (2026-12-22)
 - [x] Part B: a query outside a transaction takes its turn on a test database; `store.InTransaction` (2026-12-22)
 - [x] Part C: `cache.Lookup[T]` (2026-12-22)
-- [ ] Part D: `cache.Store`, the in-memory store, `cache.Cache[T]` and `cache/cachetest`
+- [x] Part D: `cache.Store`, the in-memory store, `cache.Cache[T]` and `cache/cachetest` (2026-12-22)
 - [x] Part E1: room for a third module in CI and the release workflow (2026-12-22)
 - [ ] Part E: the `LISTEN` listener
 
