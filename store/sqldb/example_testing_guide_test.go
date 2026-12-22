@@ -18,6 +18,8 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/credo-go/credo"
+	"github.com/credo-go/credo/cache"
+	"github.com/credo-go/credo/fault"
 	"github.com/credo-go/credo/store"
 	"github.com/credo-go/credo/store/sqldb"
 	"github.com/credo-go/credo/store/sqldb/sqldbtest"
@@ -61,7 +63,7 @@ func (s *InvoiceStore) Add(ctx context.Context, inv *Invoice) error {
 var testDatabases atomic.Int64
 
 // testDatabase opens an in-memory SQLite database that belongs to one test,
-// with the invoices table created.
+// with the tables created.
 func testDatabase(t *testing.T) *sqldb.DB {
 	t.Helper()
 	maxIdle := 4
@@ -75,8 +77,10 @@ func testDatabase(t *testing.T) *sqldb.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Shutdown(context.Background()) })
-	if _, err := db.Client().NewCreateTable().Model((*Invoice)(nil)).Exec(t.Context()); err != nil {
-		t.Fatal(err)
+	for _, model := range []any{(*Invoice)(nil), (*Currency)(nil)} {
+		if _, err := db.Client().NewCreateTable().Model(model).Exec(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return db
 }
@@ -130,6 +134,82 @@ func TestInvoiceStore_InTheTestTransaction(t *testing.T) {
 	}
 	if n, err := db.Select((*Invoice)(nil)).Count(t.Context()); err != nil || n != 1 {
 		t.Fatalf("invoices = %d (%v), want the request's one", n, err)
+	}
+}
+
+// Currency is one row of a table the application reads on every price.
+type Currency struct {
+	bun.BaseModel `bun:"table:currencies"`
+
+	Code   string `bun:"code,pk"`
+	Digits int    `bun:"digits"`
+}
+
+// NewCurrencies holds every currency in memory, by code.
+func NewCurrencies(db *sqldb.DB) *cache.Lookup[map[string]Currency] {
+	return cache.NewLookup(func(ctx context.Context) (map[string]Currency, error) {
+		rows, err := db.Select().All[Currency](ctx)
+		if err != nil {
+			return nil, err
+		}
+		byCode := make(map[string]Currency, len(rows))
+		for _, row := range rows {
+			byCode[row.Code] = row
+		}
+		return byCode, nil
+	})
+}
+
+// PriceFormatter writes an amount with its currency's digits.
+type PriceFormatter struct {
+	currencies *cache.Lookup[map[string]Currency]
+}
+
+func NewPriceFormatter(currencies *cache.Lookup[map[string]Currency]) *PriceFormatter {
+	return &PriceFormatter{currencies: currencies}
+}
+
+func (f *PriceFormatter) Format(amount float64, code string) (string, error) {
+	currency, ok := f.currencies.Load()[code]
+	if !ok {
+		return "", fault.New(fault.KindNotFound, "unknown_currency")
+	}
+	return fmt.Sprintf("%.*f %s", currency.Digits, amount, code), nil
+}
+
+func TestPriceFormatter(t *testing.T) {
+	f := NewPriceFormatter(cache.FixedLookup(map[string]Currency{
+		"JPY": {Code: "JPY", Digits: 0},
+	}))
+	if got, err := f.Format(1200, "JPY"); err != nil || got != "1200 JPY" {
+		t.Fatalf("Format = %q, %v", got, err)
+	}
+	if _, err := f.Format(1200, "XXX"); err == nil {
+		t.Fatal("an unknown currency was formatted")
+	}
+}
+
+func TestCurrencies_AfterACommit(t *testing.T) {
+	db := sqldbtest.Begin(t, testDatabase(t))
+	app := testutil.NewApp(t, testutil.WithWiring(func(app *credo.App) {
+		app.ProvideValue(db)
+		app.Provide(NewCurrencies)
+	}))
+	testutil.Start(t, app) // runs the first load
+	currencies := app.MustResolve[*cache.Lookup[map[string]Currency]]()
+
+	err := db.InTx(t.Context(), func(ctx context.Context) error {
+		_, err := db.Insert(&Currency{Code: "KWD", Digits: 3}).Exec(ctx)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := currencies.Refresh(t.Context()); err != nil { // after InTx has returned
+		t.Fatal(err)
+	}
+	if got := currencies.Load()["KWD"].Digits; got != 3 {
+		t.Fatalf("KWD has %d digits, want 3", got)
 	}
 }
 

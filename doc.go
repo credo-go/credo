@@ -229,6 +229,10 @@
 // the invalid value. Request-derived text must map onto predeclared codes;
 // it is never passed through as a wire identity.
 //
+// Application code that runs on a goroutine of the framework — a worker, an
+// observer, a reload callback, the loader of a cache.Lookup — does not end the
+// process with a panic: the panic is recovered and is that call's failure.
+//
 // # Stability
 //
 // Credo is Beta: shipped packages are usable for real development, with breaking

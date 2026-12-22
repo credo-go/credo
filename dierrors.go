@@ -15,8 +15,9 @@ import (
 // takes precedence over a failed Finalize.
 var ErrDIClosed = di.ErrClosed
 
-// PanicError is the recovered panic of a constructor, or of a component's
-// Start, Shutdown or Close. Obtain it with errors.AsType[*credo.PanicError]:
+// PanicError is the recovered panic of a constructor, of a component's Start,
+// Shutdown or Close, or of application code a framework package calls on a
+// goroutine of its own, such as the loader of a cache.Lookup. Obtain it with errors.AsType[*credo.PanicError]:
 // from the error [App.Resolve] returns, from the value [App.MustResolve]
 // panics with, and through a [*LifecycleError], whose entry for a component
 // that panicked carries it.
@@ -30,7 +31,7 @@ var ErrDIClosed = di.ErrClosed
 // errors.As.
 type PanicError struct {
 	// Type is the registered type whose constructor, Start, Shutdown or Close
-	// panicked.
+	// panicked, or the type that called the application code.
 	Type reflect.Type
 
 	// Phase says where the panic was recovered.
@@ -62,7 +63,9 @@ func (e *PanicError) Unwrap() error {
 // PanicPhase identifies where a [PanicError] was recovered. It is finer than
 // [LifecyclePhase], which says only whether an entry belongs to the start or
 // to the shutdown: a constructor that panics during the start walk is a
-// PanicConstruction in a [PhaseStart] entry.
+// PanicConstruction in a [PhaseStart] entry. A framework package that recovers
+// application code defines the phases of its own calls, as cache does with
+// cache.PanicLoad.
 type PanicPhase string
 
 const (

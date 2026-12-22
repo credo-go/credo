@@ -373,8 +373,10 @@ func testDatabase(t *testing.T) *sqldb.DB {
         t.Fatal(err)
     }
     t.Cleanup(func() { _ = db.Shutdown(context.Background()) })
-    if _, err := db.Client().NewCreateTable().Model((*Invoice)(nil)).Exec(t.Context()); err != nil {
-        t.Fatal(err)
+    for _, model := range []any{(*Invoice)(nil), (*Currency)(nil)} {
+        if _, err := db.Client().NewCreateTable().Model(model).Exec(t.Context()); err != nil {
+            t.Fatal(err)
+        }
     }
     return db
 }
@@ -460,6 +462,94 @@ func TestInvoiceStore_InTheTestTransaction(t *testing.T) {
 - One connection cannot stand for two: a write meant to survive the rollback of the transaction around it, and, on PostgreSQL and MySQL, a model hook that queries while rows are scanned, need a database of their own.
 - Work done through `db.Client()`, and `db.Migrate`, runs on the shared pool, outside the test's transaction: migrate before `Begin`.
 - Its `Shutdown` leaves the shared pool open, so the App may own the returned database; the shared one is closed by whoever opened it. Tests begun from one database see none of each other's uncommitted rows, so they may run in parallel where the database isolates transactions (PostgreSQL, MySQL, SQLite in WAL mode).
+
+### Lookups
+
+A `*cache.Lookup[T]` ([caching guide](caching.md)) is empty until its first load, which the App's start runs. The unit test of its consumer takes `cache.FixedLookup` instead, a lookup that holds its value from the beginning and needs no start. For this formatter and its lookup:
+
+```go
+// Currency is one row of a table the application reads on every price.
+type Currency struct {
+    bun.BaseModel `bun:"table:currencies"`
+
+    Code   string `bun:"code,pk"`
+    Digits int    `bun:"digits"`
+}
+
+// NewCurrencies holds every currency in memory, by code.
+func NewCurrencies(db *sqldb.DB) *cache.Lookup[map[string]Currency] {
+    return cache.NewLookup(func(ctx context.Context) (map[string]Currency, error) {
+        rows, err := db.Select().All[Currency](ctx)
+        if err != nil {
+            return nil, err
+        }
+        byCode := make(map[string]Currency, len(rows))
+        for _, row := range rows {
+            byCode[row.Code] = row
+        }
+        return byCode, nil
+    })
+}
+
+// PriceFormatter writes an amount with its currency's digits.
+type PriceFormatter struct {
+    currencies *cache.Lookup[map[string]Currency]
+}
+
+func NewPriceFormatter(currencies *cache.Lookup[map[string]Currency]) *PriceFormatter {
+    return &PriceFormatter{currencies: currencies}
+}
+
+func (f *PriceFormatter) Format(amount float64, code string) (string, error) {
+    currency, ok := f.currencies.Load()[code]
+    if !ok {
+        return "", fault.New(fault.KindNotFound, "unknown_currency")
+    }
+    return fmt.Sprintf("%.*f %s", currency.Digits, amount, code), nil
+}
+```
+
+```go
+func TestPriceFormatter(t *testing.T) {
+    f := NewPriceFormatter(cache.FixedLookup(map[string]Currency{
+        "JPY": {Code: "JPY", Digits: 0},
+    }))
+    if got, err := f.Format(1200, "JPY"); err != nil || got != "1200 JPY" {
+        t.Fatalf("Format = %q, %v", got, err)
+    }
+    if _, err := f.Format(1200, "XXX"); err == nil {
+        t.Fatal("an unknown currency was formatted")
+    }
+}
+```
+
+A test that writes and then reads through the lookup calls `Refresh`, which waits for a load that began after the call. It comes after `InTx` has returned: with the transaction's context `Refresh` returns an error, since the load could not see the rows.
+
+```go
+func TestCurrencies_AfterACommit(t *testing.T) {
+    db := sqldbtest.Begin(t, testDatabase(t))
+    app := testutil.NewApp(t, testutil.WithWiring(func(app *credo.App) {
+        app.ProvideValue(db)
+        app.Provide(NewCurrencies)
+    }))
+    testutil.Start(t, app) // runs the first load
+    currencies := app.MustResolve[*cache.Lookup[map[string]Currency]]()
+
+    err := db.InTx(t.Context(), func(ctx context.Context) error {
+        _, err := db.Insert(&Currency{Code: "KWD", Digits: 3}).Exec(ctx)
+        return err
+    })
+    if err != nil {
+        t.Fatal(err)
+    }
+    if err := currencies.Refresh(t.Context()); err != nil { // after InTx has returned
+        t.Fatal(err)
+    }
+    if got := currencies.Load()["KWD"].Digits; got != 3 {
+        t.Fatalf("KWD has %d digits, want 3", got)
+    }
+}
+```
 
 ---
 

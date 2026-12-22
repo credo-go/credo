@@ -466,11 +466,11 @@ Construction completes exactly once per singleton with one terminal result — v
 
 #### The Panic Error
 
-`PanicError` and `PanicPhase` are root types, and the container's own panic error is converted wherever an error of the container reaches the caller. The error's text is `credo: panic during <phase> of <type>: <value>`, for instance `credo: panic during start of *app.Cache: boom`; it names the framework and not the container, since a panic in `Start`, `Shutdown` or `Close` is not dependency injection. The error of a dependent keeps the container's text around it (`di: constructing *app.Service: param 0 (*app.Cache): credo: panic during construction of *app.Cache: boom`), and the `error` attribute of the container's shutdown and late-cleanup log records carries the same text:
+`PanicError` and `PanicPhase` are root types, and the container's own panic error is converted wherever an error of the container reaches the caller. The error's text is `credo: panic during <phase> of <type>: <value>`, for instance `credo: panic during start of *app.Cache: boom`; it names the framework and not the container, since a panic in `Start`, `Shutdown` or `Close` is not dependency injection. A framework package that recovers application code on a goroutine of its own returns the same type with phases of its own: `cache.PanicLoad` and `cache.PanicOnChange` ([cache spec](cache.md#failures)). The error of a dependent keeps the container's text around it (`di: constructing *app.Service: param 0 (*app.Cache): credo: panic during construction of *app.Cache: boom`), and the `error` attribute of the container's shutdown and late-cleanup log records carries the same text:
 
 ```go
 type PanicError struct {
-    Type  reflect.Type // the registered type whose constructor, Start, Shutdown or Close panicked
+    Type  reflect.Type // the registered type whose constructor, Start, Shutdown or Close panicked, or that called the application code
     Phase PanicPhase
     Value any          // the recovered panic value
     Stack string       // captured on the panicking goroutine

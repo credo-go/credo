@@ -28,4 +28,4 @@ An Architecture Decision Record (ADR) records one decision: what was decided, th
 | [ADR-022](022-bootstrap-and-di-ownership.md) | Bootstrap Phases and DI Ownership | Accepted | [Container spec](../specs/container.md#sequential-bootstrap), [Lifecycle spec](../specs/lifecycle.md) |
 | [ADR-023](023-worker-system.md) | Worker System | Accepted | [Worker spec](../specs/worker.md) |
 | [ADR-024](024-lifecycle-components.md) | Lifecycle Components | Accepted | [Lifecycle spec](../specs/lifecycle.md), [Container spec](../specs/container.md) |
-| [ADR-025](025-cache-and-lookups.md) | Cache and Lookups | Accepted | — |
+| [ADR-025](025-cache-and-lookups.md) | Cache and Lookups | Accepted | [Cache](../specs/cache.md) |
