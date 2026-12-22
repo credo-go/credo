@@ -6,6 +6,16 @@
 
 ---
 
+## Cache and Lookups
+
+`cache.Lookup[T]` holds a small data set in memory and refreshes it, `cache.Cache[T]` is an application cache with a TTL and a loading read, and a `LISTEN` listener tells every replica when to reload. The decision is recorded in [ADR-025](docs/adr/025-cache-and-lookups.md), [ADR-015](docs/adr/015-data-access.md#context-based-tx) and [ADR-002](docs/adr/002-code-acquisition-strategy.md#what-lives-in-the-root-package); the delivery plan is [docs/plans/cache-and-lookups.md](docs/plans/cache-and-lookups.md). It is meant to land before v1.0.0 and blocks no tag.
+
+- [x] Part A: probes and the decision record — the test database's turn, the transaction mark, two reads of one row on PostgreSQL and MySQL (2026-12-22)
+- [ ] Part B: a query outside a transaction takes its turn on a test database; `store.InTransaction`
+- [ ] Part C: `cache.Lookup[T]`
+- [ ] Part D: `cache.Store`, the in-memory store, `cache.Cache[T]` and `cache/cachetest`
+- [ ] Part E: room for a third module in CI and the release workflow (a pull request of its own that waits for nothing); the `LISTEN` listener
+
 ## Context Log Enrichment
 
 Log enrichment travels in the `context.Context` and `credo.Infra` is removed: the App's log handler adds what a record's context carries, and `credo.Logger(ctx)` returns the logger for a context. The decision is recorded in [ADR-004](docs/adr/004-dependency-injection-and-infra.md#no-infrastructure-carrier), [ADR-008](docs/adr/008-context-design.md#logger) and [ADR-014](docs/adr/014-observability.md#the-telemetry-seams-v1-freezes).
@@ -795,7 +805,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [ ] **Docs current**: every ADR reflects the shipped design (no shipped-then-removed residue), every spec has a status line, and `docs/releases/v1.0.0.md` points at the migration guide, where each deferred breaking change is recorded with the minor that shipped it under its own CHANGELOG heading.
 - [ ] `make lint` fully blocking again (Quality Gates) — the Go 1.27 linter canary back to green.
 
-**Explicitly post-v1** (additive, own packages, do not block the tag): pub/sub (4.1), gRPC (4.3), OpenAPI generation (4.5 — not a v1 blocker), admin server (4.9), CLI (5.1), performance budgets in CI, cursor pagination (3.6), Redis/cache contracts (3.3c), durable workflows (4.11), file storage (4.12).
+**Explicitly post-v1** (additive, own packages, do not block the tag): pub/sub (4.1), gRPC (4.3), OpenAPI generation (4.5 — not a v1 blocker), admin server (4.9), CLI (5.1), performance budgets in CI, cursor pagination (3.6), Redis contracts (3.3c), durable workflows (4.11), file storage (4.12).
 
 ### Architecture Governance
 
@@ -841,7 +851,6 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [x] Interface alias `Alias[I,T]()` for DI — implemented
 - [x] `Has[T]()` probe API — registration check without singleton construction (2026-09-05, DI minor)
 - [x] Request values and the request ID from a `context.Context`: `Key[T].From`, `Key[T].With` and `credo.RequestID(ctx)` (2026-12-16) — [ADR-008](docs/adr/008-context-design.md)
-- [ ] `cache/` contracts (in-memory + Redis) — consider together with Redis store contracts (Phase 3.3c); demand-driven, no commitment yet
 - [ ] Fluent validation builder — the language prerequisite is met (generic methods, [golang/go#77273](https://github.com/golang/go/issues/77273), landed with the repo's Go 1.27 floor, 2026-06); still deferred by choice; the programmatic `Rule[T]` API remains the substrate. The repeated type argument of the commonest rules (`Required[string]()`, `NotNil[T]()`) belongs to the same question: a rule constructor that takes no value gives the compiler nothing to infer `T` from, so dropping it means a builder that knows the field's type, or a rule that is not generic and checks its type at run time
 - [x] A `WithDebug` warning naming a binding whose `Close` the App leaves open — its type shows a `Close` shape, it claims nothing and no registration owns its resource — logged when shutdown begins (2026-11-11) — [Container Spec](docs/specs/container.md)
 - [ ] `connection_id` in an access record written to a dedicated access logger: `AccessLogConfig.Attrs` can add it, and what is missing is a way for a connection's identifier to reach the `Exchange`; `request_id` links the access record and the WebSocket connection logs meanwhile — [ADR-019](docs/adr/019-websocket-integration-and-drain.md)

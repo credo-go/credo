@@ -1,6 +1,6 @@
 # ADR-002: Code Acquisition Strategy
 
-**Status:** Accepted **Date:** 2026-03-01 **Depends on:** ADR-001 **Related:** ADR-014, ADR-015
+**Status:** Accepted **Date:** 2026-03-01 **Depends on:** ADR-001 **Related:** ADR-014, ADR-015, ADR-025
 
 ## Context
 
@@ -43,10 +43,10 @@ Low-level, small tools with stable APIs are imported directly: `golang.org/x/tex
 **The rule that places a package.** Where a piece of Credo lives follows from how the App holds it:
 
 - A subsystem the App holds one of and reaches through `app.` lives in the root package: routing, DI, the lifecycle, health, i18n, the `Use*` features, the workers, the observers and the application modules.
-- A value the application builds and hands to the App lives in a package of its own: `sqldb`'s database, the WebSocket server, a middleware such as CORS or a rate limit, a JWT authenticator, and later the pubsub adapters.
+- A value the application builds and hands to the App lives in a package of its own: `sqldb`'s database, the WebSocket server, a middleware such as CORS or a rate limit, a JWT authenticator, a lookup or an application cache (`cache/`, [ADR-025](025-cache-and-lookups.md)), and later the pubsub adapters.
 - A package the App never touches stays a package: `config`, `validation`, `fault`.
 
-The allowlist is the rule's constraint: a subsystem that needs a third-party module lives in a package however closely the App holds it. [ADR-004](004-dependency-injection-and-infra.md) (DI stays in the core) and [ADR-023](023-worker-system.md) (workers in the root package) apply this rule.
+The allowlist is the rule's constraint: a subsystem that needs a third-party module lives in a package however closely the App holds it. A contract and its backends part the same way: the contract lives in a package of the root module, and a backend that links a client library is a module of its own, one per client, so that an application's `go.mod` requires only the clients it uses. [ADR-004](004-dependency-injection-and-infra.md) (DI stays in the core) and [ADR-023](023-worker-system.md) (workers in the root package) apply this rule.
 
 ### Adaptation Process
 
