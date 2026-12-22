@@ -201,6 +201,17 @@ Wrapped in:
 
 ----------------------------------------------------------------------
 
+jackc/pgx (https://github.com/jackc/pgx)
+Copyright (c) 2013-2021 Jack Christensen
+License: MIT (https://github.com/jackc/pgx/blob/master/LICENSE)
+
+Wrapped in:
+  - store/pglisten/   — PostgreSQL notification listener
+    Files:
+      listener.go     — Listener component over one pgx.Conn
+
+----------------------------------------------------------------------
+
 golang-jwt/jwt (https://github.com/golang-jwt/jwt)
 Copyright (c) 2021 golang-jwt contributors
 License: MIT (https://github.com/golang-jwt/jwt/blob/main/LICENSE)

@@ -13,6 +13,7 @@ PKG := ./...
 # The nested modules released in lockstep with the root module, one per line
 # (CONTRIBUTING.md#adding-a-module).
 NESTED_MODULES :=
+NESTED_MODULES += store/pglisten
 NESTED_MODULES += store/sqldb
 
 # in_nested runs its argument in every nested module, stopping at the first

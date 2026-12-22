@@ -17,6 +17,7 @@ env:
   # line (CONTRIBUTING.md#adding-a-module). The root is tagged <version> and
   # each nested module <dir>/<version>, all on one commit.
   NESTED_MODULES: |-
+    store/pglisten
     store/sqldb
 
 jobs:

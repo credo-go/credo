@@ -212,6 +212,20 @@ app.ProvideValue(db) // pinged before its dependants start, reported by /ready, 
 - **An optional component whose dependants are refused at `Finalize` and whose failed `Start` lets the App continue:** unusable for a database that repositories use, and the database stays closed after its failed `Start`.
 - **A module option that makes `Ready` succeed:** an entry that reports up while its database is down.
 
+### A Listener for PostgreSQL Notifications
+
+An application with several replicas needs to tell each of them that a table changed, so that it reloads a lookup or drops a cache entry ([ADR-025](025-cache-and-lookups.md)). PostgreSQL has the transport, `LISTEN` and `NOTIFY`, and it needs what `database/sql` hides: one session held open. `store/pglisten` is that session as a component, in a module of its own.
+
+- **It is a signal and says so.** PostgreSQL keeps nothing for a session that is not connected, so delivery is at most once, and the interval of a lookup and the TTL of a cache stay the backstop. The API is narrow, a handler per channel that receives a string, and is no pub/sub contract: such a contract would promise what this transport cannot keep.
+- **A callback runs each time listening begins, the first time included.** A notification sent between a lookup's first load and the first `LISTEN` is lost like one sent during an outage, and only a whole resynchronization covers either. Rejected: a callback after a reconnection only, which leaves the first window open.
+- **It is an ingress component by its type.** Work enters the process through it, so it starts after the lookups and stores its handlers use and stops before them. The listener knows the lookups and never the reverse, since an internal component must not depend on an ingress one.
+- **A lost connection does not gate readiness by default.** It is often lost on every replica at once, and a gate would take all of them out of rotation for a signal the application can do without. `UnreadyWhenDisconnected` turns the gate on. The first connection does fail the start, as a database's does, unless `OptionalStart` is set.
+- **A handler returns an error, which is logged.** Nothing is retried: a retry would hold every notification behind it. Rejected: a handler without a result, which makes each one write the same log line for a `Delete` that failed.
+- **Handlers run in order, one at a time.** Concurrency would lose the order, and what a handler does here is short.
+- **The listener pings a connection that is silent.** A server or a NAT that vanishes without closing leaves a session that waits forever, and for a listener silence is the normal state, so nothing else would reveal it.
+
+Rejected: placing it in `store/sqldb`, whose production code imports no driver, so every application on MySQL or SQLite would link pgx; and taking a connection from the application's pool, which `database/sql` can hand out but which would shrink the pool by one without a word.
+
 ## Consequences
 
 **Positive:**

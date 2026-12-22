@@ -3,6 +3,8 @@ package cache
 import (
 	"context"
 	"fmt"
+
+	"github.com/credo-go/credo/internal/appcall"
 )
 
 // flight is one load of one key and the callers that wait for it.
@@ -137,7 +139,7 @@ func (c *Cache[T]) fly(ctx context.Context, key string, f *flight[T], load func(
 
 	c.loads.Add(1)
 	var v T
-	err := call(c.typeOf(), PanicLoad, func() (err error) {
+	err := appcall.Run(c.typeOf(), PanicLoad, func() (err error) {
 		v, err = load(ctx)
 		return err
 	})
@@ -178,7 +180,7 @@ func (c *Cache[T]) fly(ctx context.Context, key string, f *flight[T], load func(
 // value's encoding are application code as well, and a panic there costs the
 // entry and not the load.
 func (c *Cache[T]) useStore(ctx context.Context, operation, key string, fn func()) {
-	if err := call(c.typeOf(), PanicStore, func() error { fn(); return nil }); err != nil {
+	if err := appcall.Run(c.typeOf(), PanicStore, func() error { fn(); return nil }); err != nil {
 		_ = c.storeFailed(ctx, operation, key, err)
 	}
 }

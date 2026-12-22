@@ -106,7 +106,7 @@ The loaders and the callbacks are application code that runs where no recovery o
 
 ### Deferred
 
-Each is additive: tags; a memory tier in front of a networked store; a lock across processes against a stampede; stale-while-revalidate; a circuit breaker, which belongs to the store; a cached absence and a TTL per call as API; a switch that fails closed; `Codec[T]`; an `Equal` function and configurable retry bounds for the lookup; a version or a lease that closes the stale write across replicas; a SQL store.
+Each is additive: tags; a memory tier in front of a networked store; a lock across processes against a stampede; stale-while-revalidate; a circuit breaker, which belongs to the store; a cached absence and a TTL per call as API; a switch that fails closed; `Codec[T]`; an `Equal` function and configurable retry bounds for the lookup; a version or a lease that closes the stale write across replicas; a cheap probe for a change that skips a reload; a predicate over the context beside the transaction skip; a SQL store.
 
 ## Consequences
 
@@ -119,7 +119,7 @@ Each is additive: tags; a memory tier in front of a networked store; a lock acro
 
 **Negative:**
 
-- Replicas of a lookup differ for up to its interval, unless a signal invalidates them
+- Replicas of a lookup differ for up to its interval, unless a signal invalidates them ([ADR-015](015-data-access.md#a-listener-for-postgresql-notifications))
 - The in-memory store pays a decode on every hit: 0.35 µs for a small struct, 2.6 µs for 1 KiB of JSON and 27 µs for a list of a hundred, against about 12 ns for a map behind a lock (measured 2026-12-22)
 - A flow that calls `Get`, loads and calls `Set` by hand inside a transaction meets the error of `Set` and has to move the `Set` after the commit
 - A deleted entry can come back from a load on another replica, for at most its TTL

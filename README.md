@@ -39,6 +39,7 @@ Credo is **Beta** overall. Shipped packages are usable for real development; the
 | Data access — contracts (`store`) | Beta |
 | Data access — Bun SQL wrapper + migrations (`store/sqldb`) | Beta |
 | Data access — a test database that never commits (`store/sqldb/sqldbtest`) | Beta |
+| Data access — PostgreSQL notification listener (`store/pglisten`) | Beta |
 | Lookups and application cache (`cache`) | Beta |
 | Cache — store conformance suite and fault store (`cache/cachetest`) | Beta |
 | Pagination | Beta |

@@ -19,6 +19,7 @@ env:
   # The nested modules released in lockstep with the root module, one per
   # line (CONTRIBUTING.md#adding-a-module). Every job below reads this list.
   NESTED_MODULES: |-
+    store/pglisten
     store/sqldb
 
 jobs:
@@ -163,6 +164,13 @@ jobs:
           CREDO_REAL_DB_USER: credo
           CREDO_REAL_DB_PASSWORD: credo
           CREDO_REAL_DB_SSL_MODE: ${{ matrix.ssl_mode }}
+
+      - name: Run the listener against the real server
+        if: matrix.database == 'PostgreSQL'
+        working-directory: store/pglisten
+        run: go test -count=1 -timeout=2m -run '^TestReal_Listener$' -v .
+        env:
+          CREDO_REAL_PG_DSN: postgres://credo:credo@127.0.0.1:5432/credo_test?sslmode=disable
 
   build:
     name: Build
