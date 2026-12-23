@@ -15,6 +15,10 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-23
+
+**Security fixes.** This release fixes what a security review of the framework found. The [migration guide](docs/guides/pre-v1-migration.md#v0290-at-a-glance) maps every change.
+
 ### Security
 
 - **BREAKING (behavior): a validation reports at most 100 violations**, then one entry of code `too_many_violations` with an empty field; a field path stops growing at 1 KiB. A small body could otherwise cost gigabytes of allocation or a response many times its size.
@@ -1213,7 +1217,8 @@ Initial public development baseline.
 
 Adapted open-source code is attributed in [NOTICES](NOTICES); the per-component acquisition strategy is documented in [docs/adr/002-code-acquisition-strategy.md](docs/adr/002-code-acquisition-strategy.md).
 
-[Unreleased]: https://github.com/credo-go/credo/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/credo-go/credo/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/credo-go/credo/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/credo-go/credo/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/credo-go/credo/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/credo-go/credo/compare/v0.25.0...v0.26.0
