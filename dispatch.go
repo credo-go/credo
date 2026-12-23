@@ -736,8 +736,12 @@ func mountSourcePath(r *http.Request) string {
 // the child keeps the client's segment boundaries: "/admin/a%2Fb" mounted at
 // "/admin" hands the child "/a%2Fb", never "/a/b". The tree matched the
 // canonical prefix on the same canonical path, so the prefix is present
-// verbatim.
+// verbatim. A root mount hands on the whole path: "//x" stays "//x", so the
+// child serves the path the parent's middleware judged.
 func mountRemainder(r *http.Request, prefix string) string {
+	if prefix == "/" {
+		return mountSourcePath(r)
+	}
 	rest, ok := strings.CutPrefix(mountSourcePath(r), wirepath.Static(prefix))
 	if !ok {
 		return "/"
