@@ -1,6 +1,6 @@
 # SaaS Composition Example
 
-Run `go run .` from this directory to use its bundled configuration. The example demonstrates typed config sections, application modules, DI-managed services, JWT authentication, group authorization, localization, a data store, a scheduled worker, a WebSocket endpoint and health. Business operations are in-memory stubs; this is a composition example. It has its own module and an in-tree Credo replacement. CI builds, vets, checks tidy, serves `/health` and verifies graceful SIGTERM exit.
+Run `go run .` from this directory to use its bundled configuration. The example demonstrates typed config sections, application modules, DI-managed services, JWT authentication, group authorization, localization, a data store, a scheduled worker, a WebSocket endpoint, health, and traces and metrics. Business operations are in-memory stubs; this is a composition example. It has its own module and an in-tree Credo replacement. CI builds, vets, checks tidy, serves `/health` and verifies graceful SIGTERM exit.
 
 ## Bootstrap order
 
@@ -9,7 +9,7 @@ Run `go run .` from this directory to use its bundled configuration. The example
 1. **Configuration** — `credo.New(credo.WithShutdownTimeout(15 * time.Second))`, which loads the configuration by itself (config.yaml, a `.env` file and `CREDO_` environment variables from the working directory), logs which sources it read and builds the logger from the framework's `log` section. Nothing in the example needs the configuration before the App exists, so it calls no `config.Load`; an application that selects its files calls `config.Load(config.WithFiles(…))` and passes the result with `credo.WithRawConfig`.
 2. **Shared bindings** — before the modules: the store, opened from the `databases.default` section as `sqldb.Open` opens a database and bound with `app.ProvideValue(tenantStore, credo.ComponentName("tenants-db"))`, and the `app` section, bound with `app.Provide(AppSection.Decode)`.
 3. **Feature mounts and shared HTTP setup** — `UseRequestID`, `UseAccessLog`, `UseCompress`, `UseI18n` with a programmatic catalog and `UseHealth`; Secure and CORS before routing (`app.PreRouting`); a `StatusHandler` that answers the router's 404; the `account` section, read with `app.GetConfig`; and the `/api/v1` group whose JWT check the account and tenants modules share.
-4. **Modules** — one `app.UseModules(accountModule{…}, tenantsModule{…}, &realtimeModule{})` call runs every module's `Services`, then every module's `Handlers`. The first `Resolve`, in the tenants module's `Handlers`, therefore comes after every registration, and the `Finalize` it triggers validates the whole graph.
+4. **Modules** — one `app.UseModules(telemetry, accountModule{…}, tenantsModule{…}, &realtimeModule{})` call, the observability module first, runs every module's `Services`, then every module's `Handlers`. The first `Resolve`, in the tenants module's `Handlers`, therefore comes after every registration, and the `Finalize` it triggers validates the whole graph.
 5. **Hooks** — `AppConfig` is resolved after `UseModules`, and the `OnStart` and `OnStop` hooks log its name.
 6. **`Run`** — the start phase pings the store, starts the worker and the WebSocket server and runs the start hooks before the App accepts requests; SIGINT/SIGTERM drains the listener, the WebSocket server and the worker first, then `TenantService`, then the store.
 
@@ -24,6 +24,16 @@ Run `go run .` from this directory to use its bundled configuration. The example
 - **Localization.** `UseI18n` takes a programmatic English catalog: error codes, validation codes and field display names are exact keys, and `c.T` translates the admin greeting.
 - **Validation and errors.** `CreateTenantRequest.Validate` uses programmatic rules and one custom rule that returns `validation.NewViolation`; failures render in the default error envelope with field-level `violations`. The store reports a taken domain with `fault.New(fault.KindAlreadyExists, "domain_taken")`, which the framework answers with 409, and holds 1000 tenants at most.
 - **Logging and reload.** The example builds no logger: `log.level` and `log.format` in config.yaml select the App's logger, JSON records on stderr here, and `app.Logger()` returns it. The framework holds the section live, so changing either key and sending SIGHUP applies it in place, with no `OnChange` in the application. `app` stays static, so a reload that changes `app.name` reports it as needing a restart.
+- **Traces and metrics.** The `telemetry` section turns them on; both are off in config.yaml. `newObservability` builds the exporter and the [observability module](../../docs/guides/observability.md), and `TenantService` takes OpenTelemetry's `trace.TracerProvider` and `metric.MeterProvider` for a span and a counter of its own.
+
+## Traces and metrics
+
+```bash
+docker compose up -d
+CREDO_TELEMETRY__COLLECTOR_URL=http://localhost:4318 CREDO_TELEMETRY__METRICS=true go run .
+```
+
+Send some requests, then open Jaeger at `http://localhost:16686` and Prometheus at `http://localhost:9090`. A tenant's creation is a trace of two spans, `POST /api/v1/tenants` and `create tenant`, and its log records have the same `trace_id`. `tenants_created_total` counts them.
 
 ## Pre-v1 migration
 

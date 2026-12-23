@@ -118,3 +118,14 @@ account:
   signing_key: ""                      # CREDO_ACCOUNT__SIGNING_KEY, 32 bytes or more; empty:
                                        # a random key, so tokens end with the process
   demo_password: ""                    # CREDO_ACCOUNT__DEMO_PASSWORD; empty: nobody can sign in
+
+# ---------------------------------------------------------------------------
+# Telemetry [user-read]
+# Both are off, so `go run .` needs nothing beside it. compose.yaml starts a
+# collector and a Prometheus server that fit the values in the comments.
+# ---------------------------------------------------------------------------
+telemetry:
+  collector_url: ""                    # "http://localhost:4318"; empty: no traces
+  metrics: false                       # true: GET /metrics, open to every client that
+                                       # reaches the port (Metrics.Group puts it behind
+                                       # a group's middleware)

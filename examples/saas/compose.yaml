@@ -1,0 +1,24 @@
+# Servers that receive the example's telemetry. The example runs without them.
+#
+#   docker compose up -d
+#   CREDO_TELEMETRY__COLLECTOR_URL=http://localhost:4318 CREDO_TELEMETRY__METRICS=true go run .
+#
+# Traces: http://localhost:16686, metrics: http://localhost:9090
+services:
+  jaeger: # an OpenTelemetry collector with storage and a user interface
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:4318:4318" # OTLP over HTTP
+      - "127.0.0.1:16686:16686"
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --enable-feature=exemplar-storage
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

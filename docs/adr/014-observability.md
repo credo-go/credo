@@ -165,7 +165,7 @@ Rejected:
 
 **Negative:**
 
-- Users that need tracing or metrics before the observability module ships must wire those tools in application code.
+- An application writes the exporter, and passes the transport, the query tracer and the cache wrapper where it builds each client: a dependency it forgets has no spans.
 - A constructor that measures takes one or two provider parameters and returns an error, and a domain module that takes a provider needs the module or no-op providers bound.
 - Records written without a context carry no trace, so the application writes its records with `InfoContext` and the like.
 - The request span leaves out `url.path`, which OpenTelemetry's conventions require, unless the configuration asks for it, and a trace view shows no log records of its own: a reader goes from the trace to the logs by `trace_id`.
