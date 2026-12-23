@@ -130,6 +130,12 @@ type StdMiddleware = func(http.Handler) http.Handler
 //
 //	app.PreRouting(credo.WrapStdMiddleware(tracingMiddleware))
 //
+// It calls the middleware once, when it is called itself, as net/http code
+// does: state the middleware keeps in its closure, such as a rate limiter's,
+// lives as long as the returned Middleware, and one returned Middleware on
+// several routes keeps one state for all of them. Call WrapStdMiddleware again
+// for a second state. A nil middleware panics.
+//
 // The middleware receives the standard request through [Request.Std], so it
 // reads the values set before it with [Key.From]. The context of the
 // request it passes on becomes the request's context for the handlers after
@@ -138,6 +144,12 @@ type StdMiddleware = func(http.Handler) http.Handler
 // applied again over the outer context. A middleware that passes on a context
 // not derived from the request's cuts the handlers after it off from the
 // values set before it.
+//
+// The handlers after the middleware are found through the request it passes
+// on: through its context, or, for a context not derived from the request's,
+// through the ResponseWriter, the one the middleware was given or one whose
+// Unwrap method leads to it. A middleware that hides both panics, naming the
+// middleware, and the request answers 500.
 //
 // The middleware must call the next handler on the request's own goroutine
 // and before it returns: the Context is not safe for concurrent use, so a
@@ -152,39 +164,14 @@ type StdMiddleware = func(http.Handler) http.Handler
 // that surfaces afterwards is logged instead of being written after it. A
 // connection the middleware hijacks is reported by [Response.Hijacked].
 func WrapStdMiddleware(m StdMiddleware) Middleware {
+	if m == nil {
+		panic("credo: WrapStdMiddleware: nil middleware")
+	}
+	a := &stdAdapter{middleware: m}
+	a.handler = m(http.HandlerFunc(a.next))
 	return func(next Handler) Handler {
 		return func(c *Context) error {
-			origReq := c.request.Std()
-			origWriter := c.response.ResponseWriter
-			// The middleware writes to a recording writer over the underlying
-			// ResponseWriter, not to the Response wrapper: if it wraps its
-			// writer, c.response.ResponseWriter = w below would otherwise
-			// make the Response delegate to itself.
-			rec := &stdMiddlewareWriter{ResponseWriter: origWriter}
-			// The stdlib middleware's writer substitution is only valid while
-			// its ServeHTTP runs. Restore the original afterwards (also on
-			// panic) so that later writes — the error pipeline, recovery —
-			// never hit a writer the middleware already finalized.
-			defer func() {
-				c.response.ResponseWriter = origWriter
-				// A response the middleware wrote by itself is the request's
-				// response, and a connection it hijacked is gone.
-				c.response.adopt(rec)
-			}()
-			var handlerErr error
-			nextHTTP := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				c.response.ResponseWriter = w // stdlib MW may wrap writer
-				if r == origReq {
-					// The request the middleware was given: the head stays.
-					handlerErr = next(c)
-					return
-				}
-				// The context of the request the middleware passes on is the
-				// head of the inner chain until the middleware returns.
-				handlerErr = c.within(r.Context(), r, next)
-			})
-			m(nextHTTP).ServeHTTP(rec, origReq)
-			return handlerErr
+			return a.run(c, next)
 		}
 	}
 }

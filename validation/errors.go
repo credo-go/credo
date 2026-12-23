@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -59,6 +60,10 @@ func (e *Violation) Error() string {
 // Violations is the list of violations a validation found, the error
 // [ValidateStruct] returns. It implements the error interface and
 // json.Marshaler for error-envelope integration.
+//
+// A validation reports at most 100 violations. When it finds more, it stops
+// and the list ends with one entry of code "too_many_violations" and no
+// field. A field path longer than 1 KiB keeps its innermost part behind "…".
 type Violations []Violation //nolint:errname // Named for what it carries, the wire's "violations" (ADR-011).
 
 // Error implements the error interface. Returns a semicolon-separated summary.
@@ -136,6 +141,40 @@ func prefixErrors(prefix string, err error) error {
 	return result
 }
 
+// maxViolations is how many violations one validation reports. A list that
+// would grow past it ends with one closing entry instead (see
+// [Violations.add]), so neither the work nor the response grows with how many
+// ways a client's input is wrong. A constant: an application that wants fewer
+// states it with a rule such as [SliceLength].
+const maxViolations = 100
+
+// maxFieldPath bounds a violation's field path, in bytes. A longer path keeps
+// its innermost part behind an ellipsis, so deeply nested input does not make
+// every level copy the path built below it.
+const maxFieldPath = 1024
+
+// elidedPath begins a field path whose outer part was left out.
+const elidedPath = "…"
+
+// add appends v, or, when the list already holds maxViolations, the entry
+// that closes it: code "too_many_violations", no field. A closed list ignores
+// v. A closed list carries maxViolations entries before its closing one, so
+// collecting it into another list closes that one too.
+func (e *Violations) add(v Violation) {
+	switch n := len(*e); {
+	case n < maxViolations:
+		*e = append(*e, v)
+	case n == maxViolations:
+		*e = append(*e, *newRuleError("too_many_violations",
+			"has more violations than are reported",
+			map[string]any{"max": maxViolations}))
+	}
+}
+
+// closed reports whether the list ends with its closing entry; a collector
+// stops validating then.
+func (e Violations) closed() bool { return len(e) > maxViolations }
+
 // collectErrors appends the failures in err to dst, prefixing each Field with
 // fieldPath. It never mutates err: each element of a Violations slice is copied
 // before its Field is rewritten, so a rule that retains or shares the
@@ -147,16 +186,20 @@ func prefixErrors(prefix string, err error) error {
 // returned for the caller to stop validation with.
 func collectErrors(dst *Violations, err error, fieldPath string) error {
 	if errs, ok := errors.AsType[Violations](err); ok {
+		*dst = slices.Grow(*dst, max(0, min(len(errs), maxViolations+1-len(*dst))))
 		for _, ve := range errs {
+			if dst.closed() {
+				break
+			}
 			ve.Field = joinFieldPath(fieldPath, ve.Field)
-			*dst = append(*dst, ve)
+			dst.add(ve)
 		}
 		return nil
 	}
 	if e, ok := errors.AsType[*Violation](err); ok {
 		ve := *e
 		ve.Field = joinFieldPath(fieldPath, ve.Field)
-		*dst = append(*dst, ve)
+		dst.add(ve)
 		return nil
 	}
 	return err
@@ -166,12 +209,20 @@ func collectErrors(dst *Violations, err error, fieldPath string) error {
 // If child starts with "[", concatenates without dot.
 // If child is empty, returns parent.
 // Otherwise joins with ".".
+// A path that would pass maxFieldPath keeps the child behind elidedPath, and
+// no parent is added to it from then on.
 func joinFieldPath(parent, child string) string {
 	if child == "" {
 		return parent
 	}
 	if parent == "" {
 		return child
+	}
+	if strings.HasPrefix(child, elidedPath) {
+		return child
+	}
+	if len(parent)+len(child) >= maxFieldPath {
+		parent = elidedPath
 	}
 	if strings.HasPrefix(child, "[") {
 		return parent + child

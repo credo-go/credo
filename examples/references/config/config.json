@@ -15,6 +15,8 @@
     "debug": false,
     "strict_bodies": false,
     "trusted_proxies": [],
+    "client_ip_header": "X-Forwarded-For",
+    "scheme_header": "X-Forwarded-Proto",
     "tls": {
       "cert_file": "",
       "key_file": ""

@@ -152,7 +152,7 @@ func buildSourceFields(t reflect.Type, tag string, m map[string]sourceField, see
 				m[engineName] = sourceField{name: tagFieldName(f, tag), typ: f.Type}
 			}
 		}
-		if st, ok := embeddedStruct(f); ok {
+		if st, ok := embeddedStruct(f); ok && f.Tag.Get(tag) != "-" {
 			buildSourceFields(st, tag, m, seen)
 		}
 	}

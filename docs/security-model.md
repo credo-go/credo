@@ -13,12 +13,13 @@ These hold for an App built with `credo.New()` and no option that changes them.
 - A request body is read through `http.MaxBytesReader` with a limit of 4 MiB (`server.max_body_bytes`, `WithMaxBodyBytes`); reading past it answers 413. A negative value removes the limit.
 - Request headers must arrive within 10 seconds (`server.read_header_timeout`), which bounds a client that trickles its headers to hold a connection open. The header size and the number of header lines are net/http's defaults (1 MiB, 500 lines) unless `server.max_header_bytes` or `server.max_header_value_count` set them.
 - A body with a `Content-Encoding` other than identity is refused with 415 `unsupported_content_encoding`; Credo decompresses nothing unless the application installs `app.UseDecompress`, whose decompressed size is bounded separately (4 MiB by default) so a small compressed body cannot expand without limit ([context spec](specs/context.md#bindbody), [HTTP features](specs/http-features.md)).
+- A validation reports at most 100 violations, then one closing entry, so neither its work nor its response grows with the number of mistakes in a body ([validation spec](specs/validation.md#limits)).
 
 ### Routing
 
 - The router matches the path the client sent: no dot-segment is removed and no empty segment is merged, so the handler that serves `/a/../b` is the handler a proxy or guard in front of the App judged for that spelling ([ADR-007](adr/007-router-and-routing.md#the-path-as-received)).
 - Matching runs on one canonical form of the escaped path; an encoded reserved character keeps its meaning as data (`%2F` inside a segment, `%3B` never a `;` delimiter), and a capture that decodes to invalid UTF-8 answers 400 `invalid_path_encoding` ([router spec](specs/router.md#encoded-parameter-values)).
-- Static files refuse a `..` segment, a backslash and a NUL byte with 400, and list no directory unless `Browse` is set. Served from `credo.DirFS`, files are opened through an `os.Root`, which refuses a symlink that leads out of the directory ([static spec](specs/static.md#security)).
+- A static file has one path under its prefix: a `..` segment, a backslash or a NUL byte answers 400, and any other second spelling (an empty or `.` segment, an encoded slash, a trailing slash on a file) 404, so none passes by a guard on the route of that path. Credo lists no directory unless `Browse` is set. Served from `credo.DirFS`, files are opened through an `os.Root`, which refuses a symlink that leads out of the directory ([static spec](specs/static.md#security)).
 
 ### Binding
 
@@ -33,7 +34,7 @@ These hold for an App built with `credo.New()` and no option that changes them.
 
 ### Forwarded headers and logs
 
-- `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Real-IP` are ignored until the immediate peer is inside `server.trusted_proxies`; `RealIP`, `Scheme`, HSTS, the rate limiter's default key and the access log's `remote_addr` all read through that one check ([proxy trust guide](guides/proxy-trust.md)).
+- Forwarded headers are ignored until the immediate peer is in `server.trusted_proxies`. Then one header names the client's address and one its scheme, `X-Forwarded-For` and `X-Forwarded-Proto` unless the configuration names others, and no other is read; an entry that is no address ends the walk along a proxy chain. `RealIP`, `Scheme`, HSTS, the rate limiter's default key and the access log's `remote_addr` all read through that one check ([proxy trust guide](guides/proxy-trust.md)).
 - A `*config.Config` formats as metadata only, a reload logs key names and never values, and the automatic configuration load records the files it read, never a key or a value ([config spec](specs/config.md)).
 - The access record carries the path without its query string. `httpclient` logs each attempt's URL without its query string and userinfo ([httpclient spec](specs/httpclient.md)).
 - An incoming request ID is kept only when it is at most 64 characters of safe header and log characters, else a new one is generated; a credential header (`Authorization`, `Proxy-Authorization`, `Cookie`) cannot be configured as the request ID header, since the ID is echoed on the response and written to every record.
@@ -53,7 +54,7 @@ Credo ships these, and each is off until the application registers it, because e
 | Cross-site request forgery | `middleware.CSRF` | The trusted origins; it rejects a request the browser marks cross-site or same-site, so a subdomain needs listing ([middleware spec](specs/middleware.md#csrf)) |
 | CORS | `middleware.CORS` on `app.PreRouting` | The allowed origins; credentials are allowed only for named origins, and `AllowCredentials` beside `*` panics at construction ([middleware spec](specs/middleware.md#middleware-catalog)) |
 | Security headers | `middleware.Secure` | Beyond `nosniff` and `SAMEORIGIN`: HSTS, CSP, referrer policy ([middleware spec](specs/middleware.md#secure)) |
-| Rate limiting | `middleware/ratelimit` | The limit and the key ([middleware spec](specs/middleware.md#rate-limiting-middlewareratelimit)) |
+| Rate limiting | `middleware/ratelimit` | The limit and the key; the default key is the client's IPv4 address or IPv6 /64, and the default store holds at most 100,000 keys ([middleware spec](specs/middleware.md#rate-limiting-middlewareratelimit)) |
 | Request contracts | `middleware.ContractGuard` on `app.Middleware` | Required content types, headers, query parameters, scopes and body size per route |
 | Unknown JSON members | `WithStrictBodies()` / `server.strict_bodies` | Whether a member that maps to no field fails the bind; by default it is ignored |
 | TLS | `WithTLSFiles`, `WithTLSConfig`, `server.tls.*`; `WithHTTPRedirect` | Certificates and, through `WithTLSConfig`, versions and ciphers; otherwise Go's defaults apply ([ADR-006](adr/006-application-lifecycle.md#tls)) |
@@ -65,7 +66,7 @@ The JWT authenticator accepts one signing algorithm, HS256 unless `SigningMethod
 - **Go's standard library.** net/http parses requests, rejects conflicting lengths and malformed framing, and serves HTTP/2 and TLS; Credo starts after net/http hands it a request. `crypto/*`, `encoding/json/v2` and `os.Root` are trusted the same way.
 - **The wrapped modules** behind thin adapters, pinned in `go.sum`: golang-jwt (`auth/jwtauth`), coder/websocket (`websocket`), Bun and the SQL drivers (`store/sqldb`), go-limiter (`middleware/ratelimit`). The root package links only the modules on an allowlist a test enforces ([ADR-002](adr/002-code-acquisition-strategy.md#what-lives-in-the-root-package)).
 - **The adapted code.** Router, binder, DI container, config loader, validation engine and cron parser are copied from their upstreams and owned by Credo, so a dependency scanner does not see them; [SECURITY-UPSTREAMS.md](../SECURITY-UPSTREAMS.md) records how their advisories are followed.
-- **The proxies listed in `server.trusted_proxies`**, for the forwarded headers they set.
+- **The proxies listed in `server.trusted_proxies`**, for the one address header and the one scheme header `server.client_ip_header` and `server.scheme_header` name. A name the proxy does not write leaves the client to choose the value ([proxy trust guide](guides/proxy-trust.md#name-the-header-your-proxy-writes)).
 - **The application's own code and configuration**: its handlers, its authenticators and the values in its configuration sources. Credo validates the shape of its configuration, not whether a value is safe.
 
 ## Where protection ends
@@ -77,6 +78,7 @@ The JWT authenticator accepts one signing algorithm, HS256 unless `SigningMethod
 - **Queries.** Bun binds the values passed as query arguments; SQL text an application builds itself, through `Apply`, `Unwrap` or a raw expression, is its own.
 - **Sessions.** Credo has no session store and no token-based CSRF; `middleware.CSRF` relies on the browser's `Sec-Fetch-Site`.
 - **Paths judged as strings.** Middleware on `app.PreRouting` sees the path as received, before any match; a decision that depends on the route belongs on `app.Middleware`, where `c.Route()` is known. `ContractGuard` on `PreRouting` fails every request closed for that reason.
+- **A guarded tree inside a public one.** On Windows and macOS file names ignore case and the router does not, so a guard on `/files/private` does not cover `/files/PRIVATE` of a public `Static("/files", …)`. Keep guarded files in a tree of their own, or guard the route that serves both ([static spec](specs/static.md#a-guarded-tree-inside-a-public-one)).
 - **`os.DirFS`.** Static files served from `os.DirFS` instead of `credo.DirFS` follow symlinks out of the directory.
 - **Timing and side channels**, apart from `auth.SecureCompare`, are not considered.
 

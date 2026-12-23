@@ -12,7 +12,7 @@ Credo serves static files through `Static` and `File` on `App` and `Group`. Stat
 
 - `fs.FS` as the source interface: `credo.DirFS`, `embed.FS`, `os.Root.FS()`, `os.DirFS`, custom implementations
 - Visible ownership: the caller owns the filesystem and its lifecycle; Credo never opens or closes one behind its back
-- Secure defaults: no directory listing, `nosniff` on served content, path sanitization
+- Secure defaults: no directory listing, `nosniff` on served content, a file path served as it was routed or refused
 - SPA-aware: a dot heuristic keeps assets from returning `index.html`
 
 The public API, route registration, `DirFS`, the cache presets and the error mapping are in the root package (`static.go`); sanitization, index and SPA resolution, Range-aware delivery, status-aware `Cache-Control` and directory listings are in `internal/static` (`static.go`, `browse.go`).
@@ -124,7 +124,7 @@ uri, err = sr.BuildURI("")             // "/static/": the prefix with its traili
 _, err = sr.BuildURI("../secret.txt")  // error: the segment ".." is a dot-segment
 ```
 
-`BuildURI` takes one slash-separated file path, relative to the prefix, and escapes each of its segments for the URL, so the URL it returns serves the file it names. It returns an error, naming the path and the reason, for a path it cannot represent: invalid UTF-8, which the router answers with 400, or a `.` or `..` segment, which a client removes before it sends the request, so that the URL would name another file or leave the prefix. An empty file path returns the prefix with its trailing slash. It is the static counterpart of `RouteInfo.BuildURI`, which returns an error for a value it cannot route back.
+`BuildURI` takes one slash-separated file path, relative to the prefix, and escapes each of its segments for the URL, so the URL it returns serves the file it names. It returns an error, naming the path and the reason, for a path it cannot represent: invalid UTF-8, which the router answers with 400, a `.` or `..` segment, which a client removes before it sends the request, so that the URL would name another file or leave the prefix, and any other path that [static serving refuses](#path-sanitization), an empty segment for one. An empty file path returns the prefix with its trailing slash. It is the static counterpart of `RouteInfo.BuildURI`, which returns an error for a value it cannot route back.
 
 Leading slashes of the file path are dropped; under the root prefix `"/"` the results are `/css/app.css` and `/`. `BuildURI` joins the prefix as registered and substitutes no parameters. Under a parametric group prefix it therefore returns pattern text (`/t/{tenant}/files/css/app.css`), not a routable URL. Name the static route and build from the catch-all instead, which fills the parameters in order and escapes each segment:
 
@@ -151,8 +151,9 @@ Under the root prefix the patterns are `/{_static...}` and `/`. `/static/` reach
 
 ```
 1. Extract   RouteParam("_static"); "" for the exact prefix and for "prefix/"
-2. Sanitize  NUL byte, backslash or explicit ".." segment → ErrBadRequest (400);
-             otherwise path.Clean (see Path Sanitization) → cleanPath
+2. Check     NUL byte, backslash or ".." segment → ErrBadRequest (400);
+             empty or "." segment, encoded slash → ErrNotFound (404);
+             otherwise the path less one trailing slash (see Path Sanitization) → cleanPath
 3. Open      fsys.Open(cleanPath)
 4. Not found?
    ├─ SPA candidate → <cleanPath>.html sibling, else root index (see SPA Fallback)
@@ -165,6 +166,7 @@ Under the root prefix the patterns are `/{_static...}` and `/`. `/static/` reach
 6. Headers   X-Content-Type-Options: nosniff
              Content-Disposition: attachment (if Download)
              Cache-Control from the hook, at WriteHeader time, status < 400 only
+   A file requested with a trailing slash → ErrNotFound (404)
 7. Serve     http.ServeContent (Range, conditional requests, Content-Type)
              non-seekable fs.File: io.Copy, always 200, no Range
 ```
@@ -175,7 +177,19 @@ Under the root prefix the patterns are `/{_static...}` and `/`. `/static/` reach
 
 The captured value was decoded exactly once by the router, like every route parameter ([router spec](router.md#encoded-parameter-values)); static serving never decodes it again. `/static/100%25.txt` reaches the file `100%.txt`, and `/static/a%252Fb.txt` a file literally named `a%2Fb.txt`, never `a/b.txt`. A malformed escape such as `%zz` does not reach Credo: net/http rejects the request target with 400.
 
-Sanitization is lexical and rejects rather than rewrites: a NUL byte, a backslash or an explicit `..` segment answers `ErrBadRequest` (400). The remaining path is normalized with `path.Clean("/" + p)` (platform-independent, unlike `filepath.Clean`), the leading `/` is stripped, and an empty result becomes `.`, the root of `fsys`. Symlinks are the filesystem's concern ([DirFS](#dirfs)).
+The check is lexical, runs before the filesystem sees the path, and rewrites nothing. The router chose the route, and with it the middleware, from the path as received ([ADR-007](../adr/007-router-and-routing.md#the-path-as-received)); a path cleaned afterwards could name a file that another route guards. Each file therefore has one path under its prefix:
+
+| Captured path | Answer |
+| --- | --- |
+| Holds a NUL byte, a backslash or a `..` segment | 400 |
+| Has an empty segment (`a//b`, a leading slash) or a `.` segment | 404 |
+| Holds a slash that was sent as `%2F`: data inside a segment, and no file name holds one | 404 |
+| On Windows, has a segment that ends in a dot or a space, which Windows drops | 404 |
+| Names a file and ends in a slash (`app.js/`) | 404 |
+| Empty | the root of `fsys` |
+| Any other, less the one trailing slash a directory may carry | opened as it is |
+
+These 404s come before the SPA fallback, and there is no redirect to a cleaned path, as the router answers `//a` for `/a`. Symlinks are the filesystem's concern ([DirFS](#dirfs)).
 
 ### SPA Fallback
 
@@ -246,7 +260,12 @@ Both presets floor the duration to whole seconds when they are called. `StaticCa
 | Null byte injection | Rejected with 400 Bad Request |
 | MIME sniffing | `X-Content-Type-Options: nosniff` on every served file and listing |
 | Directory listing leak | `Browse` defaults to false |
+| A second spelling of a guarded path (`//`, `/./`, `%2F`, a trailing slash) | Answered with 404, never cleaned into the guarded file ([Path Sanitization](#path-sanitization)) |
 | Double encoding (`%252e`) | Exactly one decode pass (the router's) runs before sanitization: `%252e%252e` is the literal name `%2e%2e`, never `..` |
+
+### A guarded tree inside a public one
+
+A filesystem may know one file by several names. On Windows and macOS it ignores case, so `/files/PRIVATE/x.txt` matches a public `Static("/files", …)` while the guard sits on `/files/private/…`; Windows may also keep a short name (`PRIVAT~1`), and a symlink is a second name everywhere. The router compares bytes, and learning a file's stored name would take a directory read per segment, so Credo does not refuse these. Keep a guarded tree outside the public one, in an `fs.FS` of its own, or guard the route that serves both.
 
 ## Design Decisions
 

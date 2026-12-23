@@ -403,11 +403,23 @@ scheme := c.Request().Scheme() // "http" or "https"
 ip := c.Request().RealIP()     // IP-only string when parseable
 ```
 
-Forwarded headers are default-deny. Unless the immediate peer `RemoteAddr` is inside `server.trusted_proxies` or configured via `WithTrustedProxies`, Credo ignores the RFC 7239 `Forwarded` header, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Ssl`, `Front-End-Https`, and `X-Real-IP`.
+Forwarded headers are default-deny. They are read only when the immediate peer is a trusted proxy: its address is inside `server.trusted_proxies` / `WithTrustedProxies`, or the list holds `unix` and the peer connected through a Unix socket. That is read from the listener's address, never from the peer's own, which is a path the peer chooses.
 
-`Scheme()` returns `https` for a direct TLS connection; behind a trusted proxy it prefers the `Forwarded` header's `proto=` parameter, then `X-Forwarded-Proto`, `X-Forwarded-Ssl` and `Front-End-Https`, and returns only `http` or `https`.
+**One header each.** `RealIP()` reads the header `server.client_ip_header` / `WithClientIPHeader(name)` names, `X-Forwarded-For` by default, and `Scheme()` the one `server.scheme_header` / `WithSchemeHeader(name)` names, `X-Forwarded-Proto` by default. No other is read: a proxy writes one header and passes the others on as the client sent them ([ADR-008](../adr/008-context-design.md#proxy-derived-client-metadata)). A name that is not a header name fails `New`.
 
-`RealIP()` prefers the RFC 7239 `Forwarded` header (`for=` parameters), then walks `X-Forwarded-For` from right to left, skipping trusted proxy hops and returning the first untrusted address. If no usable value exists, it falls back to `X-Real-IP`, then the direct peer address. Each chain walk is limited to 32 hops as a DoS guard.
+| Client address header | How it is read |
+| --- | --- |
+| `X-Forwarded-For` | A proxy chain: a comma-separated list, its lines joined |
+| `Forwarded` | A proxy chain: the `for` parameter of each element, by the RFC 7239 grammar, quoted strings included |
+| Any other (`X-Real-IP`, `CF-Connecting-IP`) | One address |
+
+- A chain is walked from the right, the entry the peer wrote: trusted addresses are skipped, and the first address that is not trusted is the client's. When every entry is trusted, the leftmost one is. The walk ends after 32 entries, a DoS guard.
+- An entry that is no address (`unknown`, an obfuscated name) ends the walk, since nothing says who wrote the entries left of it; the result is the last address reached, else the peer's. So does a malformed `Forwarded` line.
+- A single-address header that arrives twice, or holds no address, is not used, and the result is the peer's address.
+- A port and an IPv6 zone are removed, and an IPv4-mapped address is returned as IPv4.
+- A peer without an IP address is reported as `@` behind a Unix socket, and an unparseable `RemoteAddr` verbatim.
+
+`Scheme()` returns `https` for a direct TLS connection, else `https` when the scheme header says `https` or `on`, else `http`. From `Forwarded` it takes the `proto` of the element that names the client, the one the outermost trusted proxy wrote; elements left of it are the client's own. Any other scheme header holds one value, and one that arrives twice is not used.
 
 Both values are cached for the lifetime of the request.
 
@@ -548,7 +560,7 @@ app.GET("/users", func(c *credo.Context) error {
 
 Runnable as `ExampleRequest_BindQuery`.
 
-**Supported field types**: `string`, `bool`, all integer types (`int`, `int8`–`int64`, `uint`–`uint64`), `float32`, `float64`, any type implementing `encoding.TextUnmarshaler` (`time.Time`, `netip.Addr`, custom types — takes precedence over native conversions, matching the config decoder), slices of all of these (`[]string`, `[]int`, `[]float64`, repeated params), and pointer variants of all scalar types (`*string`, `*int`, `*time.Time`, etc.). Pointer fields stay `nil` when the parameter is absent, enabling nil-vs-zero-value distinction (e.g., PATCH partial updates, optional filters). Embedded structs are walked recursively as `encoding/json` walks them for a JSON body: an embedded struct promotes its exported fields even when its type is unexported, an embedded pointer to an exported struct type is allocated when one of its fields is bound, and an embedded pointer to an unexported struct type is skipped, since the binder cannot set it. The same type support applies to `form:"..."` tags used by `BindBody` for form-urlencoded and multipart content types.
+**Supported field types**: `string`, `bool`, all integer types (`int`, `int8`–`int64`, `uint`–`uint64`), `float32`, `float64`, any type implementing `encoding.TextUnmarshaler` (`time.Time`, `netip.Addr`, custom types — takes precedence over native conversions, matching the config decoder), slices of all of these (`[]string`, `[]int`, `[]float64`, repeated params), and pointer variants of all scalar types (`*string`, `*int`, `*time.Time`, etc.). Pointer fields stay `nil` when the parameter is absent, enabling nil-vs-zero-value distinction (e.g., PATCH partial updates, optional filters). Embedded structs are walked recursively as `encoding/json` walks them for a JSON body: an embedded struct promotes its exported fields even when its type is unexported, an embedded pointer to an exported struct type is allocated when one of its fields is bound, and an embedded pointer to an unexported struct type is skipped, since the binder cannot set it. A type that embeds itself, directly or through another type, is walked once, and an embedded struct tagged `query:"-"` (`form:"-"` for a form) is skipped with its fields. The same type support applies to `form:"..."` tags used by `BindBody` for form-urlencoded and multipart content types.
 
 A field of a type outside this list is a developer error: the bind returns a 500 with the code `invalid_bind_target`, the reason is logged as the error's internal cause, as for an invalid bind target, and nothing about it reaches the client.
 

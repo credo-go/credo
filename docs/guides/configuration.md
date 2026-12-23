@@ -633,7 +633,9 @@ Consumed automatically by `credo.New()`. The **Reloadable** column says what a [
 | `redirect_trailing_slash` | bool | `true` | restart | Auto-redirect when trailing slash variant matches (301/308) |
 | `debug` | bool | `false` | restart | Enable development warnings |
 | `strict_bodies` | bool | `false` | restart | Reject unknown JSON object members in `BindBody` (400 `unknown_field`); `credo.WithStrictBodies()` wins over this key |
-| `trusted_proxies` | []string | `[]` | restart | CIDR ranges allowed to influence forwarded headers for `Request.Scheme()` and `Request.RealIP()` |
+| `trusted_proxies` | []string | `[]` | restart | Peers whose forwarded headers `Request.Scheme()` and `Request.RealIP()` read: CIDR ranges, and `unix` for a Unix-socket peer |
+| `client_ip_header` | string | `X-Forwarded-For` | restart | The one header a trusted proxy writes the client's address to ([Proxy Trust](proxy-trust.md#name-the-header-your-proxy-writes)) |
+| `scheme_header` | string | `X-Forwarded-Proto` | restart | The one header a trusted proxy writes the client's scheme to |
 | `tls.cert_file` | string | `""` | restart (the file itself rotates when it changes) | PEM certificate file for HTTPS |
 | `tls.key_file` | string | `""` | restart (the file itself rotates when it changes) | PEM private key file for HTTPS |
 

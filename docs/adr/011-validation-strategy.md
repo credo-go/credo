@@ -71,7 +71,7 @@ A `Field` validates a nested field that implements `Validatable` by calling its 
 
 **A violation names a field as the client sent it:** by the `json` name for a JSON body, the `form` name for a form or multipart body, and the `query` name for `BindQuery`; a nested field joins the names of its source. `Validate` takes no source, so the engine names a field by its `json` tag, and `BindBody` and `BindQuery` rename the violations the target's `Validate` returns to the tags of the source they decoded, walking the target's type along each field path. The rename runs only when validation fails, over tables cached per type, so reflection stays on the cold path. An XML body keeps the `json` names. A violation inside an error that `Validate` wraps keeps them too, since the rename cannot rebuild the wrapping; a `Validate` returns the `Errors` it built as they are.
 
-**A slice or array of structs is validated like a nested struct.** An element that is `Validatable`, or a struct reachable by pointer, is validated, and its violations carry the index in `Each`'s form, `items[0].name`. An `Each` rule on the same field still runs, and the two never report one violation twice.
+**A slice or array of structs is validated like a nested struct.** An element that is `Validatable`, or a struct reachable by pointer, is validated, and its violations carry the index in `Each`'s form, `items[0].name`. An `Each` rule on the same field still runs, unless a rule before it on the field failed, and the two never report one violation twice.
 
 **A nested value's `Validate` runs after its field's rules.** A field with rules runs its value's `Validate` once the rules pass, as ozzo-validation does, so `validation.Field(&r.Address, validation.NotNil[Address]())` checks that the address is present and then validates it. A field whose rules fail reports their violations only, and a nil value still is not validated. A slice type with a `Validate` of its own is validated by it, not element by element. One `Field` per value carries its rules: a second `Field` on the same value runs its `Validate` a second time and reports its violations twice.
 
@@ -99,6 +99,18 @@ The [validation spec](../specs/validation.md#rule-errors) states the contract at
 Rejected: rendering such an error as a generic 422 violation with a fixed, safe message. It hides the text but still tells the client that its input was wrong when the server failed, and a client that trusts the status does not retry a request that would succeed later.
 
 Together with the precedence of an explicit `HTTPError` over a wrapped validation error ([ADR-009](009-handler-and-error-handling.md#an-explicit-status-wins)), this rule is final: later changes to the error model keep it.
+
+### The Violation List Is Bounded
+
+A client decides how many mistakes its input holds and how deeply they nest, so a list of every one of them lets a small body cost a large response, and lets each nesting level copy the violations and paths below it again. Three limits bound the cost by the size of the input:
+
+- The engine reports 100 violations and closes a longer list with one entry of code `too_many_violations` and no field. Every collector stops there: `ValidateStruct`, the element walk, `Each`, `When` and `NilSafe`. A rule that would have returned an internal error after that point does not run.
+- A field path stops growing at 1 KiB and keeps its innermost part behind `…`.
+- `Each` does not run on a field one of whose earlier rules failed, for the reason a nested `Validate` does not: the value is already refused, and `SliceLength` before `Each` then bounds the walk.
+
+The limits are constants. An application that wants fewer states it with `SliceLength`.
+
+Rejected: an option, a knob for a list nobody reads past its first entries; the count alone, since 100 violations carried up thousands of levels still rebuild long paths at each one; a depth limit on the JSON decoder ([ADR-008](008-context-design.md)), which valid deep input would meet.
 
 ### A Size Rule for Slices and Maps
 

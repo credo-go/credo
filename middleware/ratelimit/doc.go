@@ -11,9 +11,10 @@
 // The response of every request it counts carries X-RateLimit-Limit,
 // X-RateLimit-Remaining and X-RateLimit-Reset; a denied one also carries
 // Retry-After and answers 429 through the error pipeline, or through
-// Config.DeniedHandler. The default key is Request.RealIP, so behind a reverse
-// proxy configure credo.WithTrustedProxies; Config.KeyFunc keys by anything
-// else, such as an API key.
+// Config.DeniedHandler. The default key is Request.RealIP, an IPv6 address as
+// its /64 network, so behind a reverse proxy configure
+// credo.WithTrustedProxies; Config.KeyFunc keys by anything else, such as an
+// API key. The default store holds at most Config.MaxKeys keys.
 //
 // Rate limiting lives in a package of its own so that only the applications
 // that use it compile go-limiter: importing the middleware package, for CORS

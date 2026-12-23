@@ -264,58 +264,40 @@ Use `StaticRoute.BuildURI` for clean URLs. It escapes each segment of the file p
 
 ---
 
-## Path Sanitization and Security
+## Path Checks and Security
 
-Credo sanitizes every incoming static file path **before** it reaches the filesystem. This protects the routes `app.Static` and `app.File` register; a handler that opens a file named by its own route parameter must confine the access itself — see [Route Parameters Are Not File Names](routing.md#route-parameters-are-not-file-names). The process has two stages:
+Credo checks every static file path **before** it reaches the filesystem and rewrites none: a path is served as it was routed, or refused. This protects the routes `app.Static` and `app.File` register; a handler that opens a file named by its own route parameter must confine the access itself — see [Route Parameters Are Not File Names](routing.md#route-parameters-are-not-file-names).
 
-### 1. Decode (once, by the router)
+The router decodes the captured path exactly once, as it does every route parameter, and static serving does not decode it again. A file whose name contains `%` is therefore reachable: `/static/100%25.txt` serves `100%.txt`. Malformed percent-encoding (`%ZZ`) never reaches Credo: net/http rejects the request with **400 Bad Request**.
 
-The router decodes the captured path exactly once, as it does every route parameter, and static serving does not decode it again. A file whose name contains `%` is therefore reachable: `/static/100%25.txt` serves `100%.txt`, and `/static/a%252Fb.txt` serves a file literally named `a%2Fb.txt`, not `a/b.txt`. Malformed percent-encoding (e.g., `%ZZ`) never reaches Credo: net/http rejects the request with **400 Bad Request**.
+| Request | Result |
+| --- | --- |
+| `/static/css/app.css` | Served |
+| `/static/css` and `/static/css/` | The directory: its index, or a listing with `Browse` |
+| `/static/100%25.txt` | Serves `100%.txt` |
+| `/static/../../../etc/passwd`, `/static/%2e%2e/secret` | 400: a `..` segment |
+| `/static/foo\bar`, `/static/foo%00bar` | 400: a backslash, a NUL byte |
+| `/static//css/app.css`, `/static/./css/app.css` | 404: an empty or `.` segment |
+| `/static/css%2Fapp.css` | 404: an encoded slash is data, and no file name holds one |
+| `/static/css/app.css/` | 404: only a directory ends in a slash |
+| `/static/%252e%252e/secret` | 404: decoded once to the literal name `%2e%2e` |
 
-### 2. Sanitize
+A path is not cleaned because the router has already chosen the route from it. With `/files` public and a guard on `/files/private/…`, a cleaned `/files//private/x.txt` would serve the guarded file through the public route.
 
-```
-Input (decoded)
-  │
-  ├── contains \x00 (null byte)?  → 400 Bad Request
-  ├── contains \ (backslash)?     → 400 Bad Request
-  ├── contains .. path segment?   → 400 Bad Request
-  └── path.Clean("/" + p)         → normalized, relative path
-```
+### Guarded files
 
-- **Null bytes** are rejected because they can truncate paths in C-backed filesystem implementations.
-- **Backslashes** are rejected because they are not valid in URL paths and can be used for path traversal on Windows (`..\..\etc`).
-- **Explicit `..` path segments** are rejected before normalization. Credo does not silently rewrite traversal attempts into in-root paths.
-- **`path.Clean`** (not `filepath.Clean`) is used for platform-independent normalization of the remaining safe path. It collapses `./` and double slashes regardless of the host OS.
-
-After cleaning, the leading `/` is stripped to produce a relative path for `fs.FS` (which expects relative paths from its root).
-
-### What this means in practice
-
-| Request | After sanitization | Result |
-| --- | --- | --- |
-| `/static/css/app.css` | `css/app.css` | Served normally |
-| `/static/../../../etc/passwd` | — | 400 (`..` rejected) |
-| `/static/foo%2e%2e/bar` | `foo../bar` | Normalized by path.Clean (segment is `foo..`, not `..`) |
-| `/static/foo\bar` | — | 400 (backslash rejected) |
-| `/static/foo%00bar` | — | 400 (null byte rejected) |
-| `/static/%2e%2e/%2e%2e/secret` | — | 400 (`%2e%2e` decodes to `..`, rejected before path.Clean) |
-| `/static/%252e%252e/secret` | `%2e%2e/secret` | 404 (one decode pass yields literal `%2e%2e`, no such file) |
-| `/static/100%25.txt` | `100%.txt` | Served normally |
-
-### Defense in depth
-
-The sanitization layer works **in front of** `fs.FS`. Even if you use `os.DirFS` (which does not prevent symlink escape), `../` traversal is neutralized before the path reaches the filesystem.
-
-For production disk serving, use `os.Root.FS()` for full symlink protection as an additional layer:
+Keep files that need a guard in a filesystem of their own:
 
 ```go
-// Two layers of protection:
-// 1. Credo sanitizes the path (no ../, no \, no \x00)
-// 2. os.Root prevents symlink escape
-root, _ := os.OpenRoot("./public")
-app.Static("/static", root.FS())
+app.Static("/files", public)
+app.Group("/private").Middleware(requireUser).Static("/files", private)
 ```
+
+A guard on a subtree of a public tree is weaker than it looks: Windows and macOS ignore case in file names, so `/files/PRIVATE/x.txt` reaches the same file without matching the guarded route ([static spec](../specs/static.md#a-guarded-tree-inside-a-public-one)). If both must share one tree, put the middleware on the route that serves it.
+
+### Symlinks
+
+The path check cannot see symlinks. For production disk serving use `credo.DirFS` or `os.Root.FS()`, which refuse a link that leads out of the directory; `os.DirFS` follows it.
 
 ### Security headers
 

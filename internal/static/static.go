@@ -1,4 +1,4 @@
-// Package static implements Credo's static file serving: sanitization of the
+// Package static implements Credo's static file serving: the check of the
 // router-decoded path, index and SPA fallbacks, directory listings, Range-aware file
 // delivery, and status-aware Cache-Control. The root package owns the public
 // StaticConfig/StaticRoute surface and the route registration; it converts
@@ -8,11 +8,13 @@ package static
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"mime"
 	"net/http"
 	"path"
+	"runtime"
 	"strings"
 )
 
@@ -75,12 +77,25 @@ func NewServer(fsys fs.FS, cfg Config) *Server {
 	return &Server{fsys: fsys, cfg: cfg}
 }
 
-// Serve resolves and writes filePath, the route-captured remainder ("" for
-// the prefix itself). The router has already decoded it once, so it is a
-// file path, not URL text: it is sanitized but never decoded again, and "%"
-// is an ordinary character ("100%.txt"). requestPath is the client path
-// before internal rewrites.
-func (s *Server) Serve(w ResponseWriter, r *http.Request, requestPath, filePath string) error {
+// FilePath is the route-captured remainder that selects a file; its zero value
+// is the prefix itself.
+type FilePath struct {
+	// Value is the remainder, decoded once by the router: a file path, not URL
+	// text. It is never decoded again, and "%" is an ordinary character
+	// ("100%.txt").
+	Value string
+
+	// EncodedSlash reports that a slash in Value was sent as "%2F". It is data
+	// inside a segment, and a file name holds none, so such a path names no
+	// file.
+	EncodedSlash bool
+}
+
+// Serve resolves and writes filePath. A path is served as it was routed or
+// refused, never cleaned, so the route whose middleware judged the request is
+// the route of the file. requestPath is the client path before internal
+// rewrites.
+func (s *Server) Serve(w ResponseWriter, r *http.Request, requestPath string, filePath FilePath) error {
 	return servePath(exchange{w: w, r: r, requestPath: requestPath}, s.fsys, filePath, s.cfg)
 }
 
@@ -121,19 +136,20 @@ func (f *FileServer) Serve(w ResponseWriter, r *http.Request, requestPath string
 }
 
 // servePath is the core static serving logic shared by the catch-all and
-// index handlers. filePath is already decoded (see [Server.Serve]).
-func servePath(ex exchange, fsys fs.FS, filePath string, cfg Config) error {
-	cleanPath, err := sanitizePath(filePath)
+// index handlers.
+func servePath(ex exchange, fsys fs.FS, captured FilePath, cfg Config) error {
+	filePath := captured.Value
+	name, err := servedName(captured)
 	if err != nil {
 		return err
 	}
 
-	f, openErr := fsys.Open(cleanPath)
+	f, openErr := fsys.Open(name)
 	if openErr != nil {
 		// File not found — try SvelteKit-style sibling .html (e.g., /admin/users
 		// → admin/users.html) before falling back to SPA root index.
 		if cfg.SPA && isSPACandidate(ex.r, filePath) {
-			siblingPath := cleanPath + ".html"
+			siblingPath := name + ".html"
 			if sibF, sibErr := fsys.Open(siblingPath); sibErr == nil {
 				defer sibF.Close()
 				if sibStat, sErr := sibF.Stat(); sErr == nil && !sibStat.IsDir() {
@@ -156,7 +172,7 @@ func servePath(ex exchange, fsys fs.FS, filePath string, cfg Config) error {
 	if stat.IsDir() {
 		// Try index file.
 		indexName := cfg.indexName()
-		indexPath := path.Join(cleanPath, indexName)
+		indexPath := path.Join(name, indexName)
 		if indexF, indexErr := fsys.Open(indexPath); indexErr == nil {
 			defer indexF.Close()
 			indexStat, statErr := indexF.Stat()
@@ -171,7 +187,7 @@ func servePath(ex exchange, fsys fs.FS, filePath string, cfg Config) error {
 		// This supports SvelteKit static-adapter outputs where /reports.html
 		// (parent route) coexists with /reports/ (child routes dir).
 		if cfg.SPA && isSPACandidate(ex.r, filePath) {
-			siblingPath := strings.TrimSuffix(cleanPath, "/") + ".html"
+			siblingPath := name + ".html"
 			if sibF, sibErr := fsys.Open(siblingPath); sibErr == nil {
 				defer sibF.Close()
 				if sibStat, sErr := sibF.Stat(); sErr == nil && !sibStat.IsDir() {
@@ -184,13 +200,19 @@ func servePath(ex exchange, fsys fs.FS, filePath string, cfg Config) error {
 
 		// Directory listing.
 		if cfg.Browse {
-			return serveDirListing(ex, fsys, cleanPath, filePath, cfg)
+			return serveDirListing(ex, fsys, name, filePath, cfg)
 		}
 
 		return ErrNotFound
 	}
 
-	cacheCtx := setHeaders(ex, cleanPath, stat.Name(), cfg)
+	// Only a directory is named with a trailing slash. Serving "a.txt/" as
+	// "a.txt" would pass by the middleware of a route registered for "a.txt".
+	if strings.HasSuffix(filePath, "/") {
+		return ErrNotFound
+	}
+
+	cacheCtx := setHeaders(ex, name, stat.Name(), cfg)
 	return serveFile(ex, f, stat, cacheCtx, cfg)
 }
 
@@ -307,30 +329,55 @@ func isHTMLCacheTarget(fileName string, cfg Config) bool {
 	return fileName == cfg.indexName()
 }
 
-// sanitizePath cleans and validates a decoded URL path segment for
-// filesystem access. Returns ErrBadRequest for null bytes, backslashes, and
-// explicit parent-directory segments.
-func sanitizePath(p string) (string, error) {
-	// Reject null bytes.
-	if strings.ContainsRune(p, 0) {
+// servedName returns the name inside the file system that p selects: p itself,
+// less the one trailing slash a directory may carry, and "." for the root. It
+// reports ErrBadRequest for a path no client sends by accident (a NUL byte, a
+// backslash, a ".." segment) and ErrNotFound for one that is a second spelling
+// of another path. Nothing is cleaned: the router matched the path as it was
+// received, so a cleaned one could be the path of another route.
+func servedName(p FilePath) (string, error) {
+	if strings.ContainsAny(p.Value, "\x00\\") || hasParentDirSegment(p.Value) {
 		return "", ErrBadRequest
 	}
-	// Reject backslashes (not valid in URL paths, potential traversal).
-	if strings.ContainsRune(p, '\\') {
-		return "", ErrBadRequest
+	if p.EncodedSlash || Refusal(p.Value) != "" {
+		return "", ErrNotFound
 	}
-	if hasParentDirSegment(p) {
-		return "", ErrBadRequest
+	if p.Value == "" {
+		return ".", nil
 	}
+	return strings.TrimSuffix(p.Value, "/"), nil
+}
 
-	// path.Clean is platform-independent (unlike filepath.Clean).
-	cleaned := path.Clean("/" + p)
-	// Strip leading slash for fs.FS (which expects relative paths).
-	cleaned = strings.TrimPrefix(cleaned, "/")
-	if cleaned == "" {
-		cleaned = "."
+// Refusal says why the file path p is not served, in words that follow the
+// path in an error message, or returns "" for a path that is. It does not look
+// at the file system.
+func Refusal(p string) string {
+	if p == "" {
+		return ""
 	}
-	return cleaned, nil
+	if strings.IndexByte(p, 0) >= 0 {
+		return "the path holds a NUL byte"
+	}
+	if strings.IndexByte(p, '\\') >= 0 {
+		return "the path holds a backslash"
+	}
+	for segment := range strings.SplitSeq(strings.TrimSuffix(p, "/"), "/") {
+		switch {
+		case segment == "":
+			return "the path has an empty segment"
+		case segment == "." || segment == "..":
+			return fmt.Sprintf("the segment %q is a dot-segment", segment)
+		case runtime.GOOS == "windows" && windowsAlias(segment):
+			return fmt.Sprintf("the segment %q ends in a dot or a space, which Windows drops", segment)
+		}
+	}
+	return ""
+}
+
+// windowsAlias reports whether Windows opens the file named segment under
+// another name: it drops trailing dots and spaces.
+func windowsAlias(segment string) bool {
+	return strings.HasSuffix(segment, ".") || strings.HasSuffix(segment, " ")
 }
 
 func hasParentDirSegment(p string) bool {

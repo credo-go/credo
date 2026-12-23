@@ -47,6 +47,11 @@ type RouteContext struct {
 	// 404, since a well-formed request could have reached a parameter route.
 	InvalidCapture bool
 
+	// EncodedSlash reports that the matched catch-all's capture holds a slash
+	// the path spelled "%2F": data inside a segment, which the decoded value
+	// no longer tells from a segment boundary.
+	EncodedSlash bool
+
 	// methodsAllowed tracks which methods ARE allowed (for 405 Allow header).
 	methodsAllowed MethodTyp
 }
@@ -66,6 +71,7 @@ func (rc *RouteContext) Reset() {
 	rc.MethodNotAllowed = false
 	rc.Canonical = false
 	rc.InvalidCapture = false
+	rc.EncodedSlash = false
 	rc.methodsAllowed = 0
 }
 

@@ -161,7 +161,7 @@ app.GET("/uploads/{name}", func(c *credo.Context) error {
 - **A regex constraint narrows the format, not the location.** `{name:[a-z0-9-]+}` keeps identifiers simple, but a character class that admits `.` also admits `.` and `..`. A constraint describes what the application accepts; it does not confine file access.
 - **Do not decode again.** The value is decoded once; a second `PathUnescape` turns `%2F` data into a separator.
 
-`app.Static` and `app.File` apply their own path sanitization; this section concerns handlers that open files themselves. The URL contract is in the [router spec](../specs/router.md#encoded-parameter-values).
+`app.Static` and `app.File` check their own paths; this section concerns handlers that open files themselves. The URL contract is in the [router spec](../specs/router.md#encoded-parameter-values).
 
 ---
 

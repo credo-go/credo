@@ -1,9 +1,9 @@
 package ratelimit
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
@@ -42,8 +42,16 @@ type Config struct {
 	// Default: 1 minute.
 	Interval time.Duration
 
-	// KeyFunc builds a limiter key from the request context.
-	// Default: client IP from c.Request().RealIP().
+	// MaxKeys bounds the keys the default in-memory store holds. When it is
+	// full, a new key displaces one of the keys that have spent least of their
+	// budget. A Store passed in keeps its own bounds.
+	// Default: 100,000.
+	MaxKeys int
+
+	// KeyFunc builds a limiter key from the request context. The default
+	// in-memory store keeps a key longer than 64 bytes as its SHA-256.
+	// Default: the client's address from c.Request().RealIP(), an IPv6 address
+	// as its /64 network, which is what one client is given.
 	KeyFunc func(ctx *credo.Context) (string, error)
 
 	// InternalErrorHandler handles internal limiter/key errors (key
@@ -57,14 +65,15 @@ type Config struct {
 	DeniedHandler func(ctx *credo.Context, limit, remaining uint64, reset time.Time) error
 }
 
-// The limits a zero Tokens and a zero Interval select.
+// The limits a zero Tokens, Interval and MaxKeys select.
 const (
 	defaultTokens   = 60
 	defaultInterval = time.Minute
+	defaultMaxKeys  = 100_000
 )
 
 // Middleware returns token-bucket rate-limiting middleware, keyed by client IP
-// unless Config.KeyFunc says otherwise.
+// unless Config.KeyFunc says otherwise. A negative Config.MaxKeys panics.
 //
 // The returned middleware holds one store, shared by every route and group it
 // is attached to: one Middleware value attached to two routes spends one
@@ -81,7 +90,7 @@ func Middleware(cfg ...Config) credo.Middleware {
 	}
 	config = normalizeConfig(config)
 	if config.Store == nil {
-		config.Store = newInMemoryRateLimitStore(config.Tokens, config.Interval)
+		config.Store = newInMemoryRateLimitStore(config.Tokens, config.Interval, config.MaxKeys)
 	}
 	return buildMiddleware(config)
 }
@@ -134,6 +143,12 @@ func normalizeConfig(config Config) Config {
 	if config.Interval <= 0 {
 		config.Interval = defaultInterval
 	}
+	if config.MaxKeys < 0 {
+		panic(fmt.Sprintf("ratelimit: Middleware: Config.MaxKeys is %d; it must be positive, or 0 for the default of %d", config.MaxKeys, defaultMaxKeys))
+	}
+	if config.MaxKeys == 0 {
+		config.MaxKeys = defaultMaxKeys
+	}
 	if config.KeyFunc == nil {
 		config.KeyFunc = keyFromContext
 	}
@@ -153,11 +168,18 @@ func defaultErrorHandler(_ *credo.Context, err error) error {
 	return credo.ErrInternalServerError.WithInternal(err)
 }
 
+// keyFromContext is the KeyFunc a nil Config.KeyFunc selects. A client whose
+// address is not known is refused: one shared key would let any of them spend
+// the budget of all.
 func keyFromContext(ctx *credo.Context) (string, error) {
-	if ctx != nil && ctx.Request() != nil {
-		if value := ctx.Request().RealIP(); value != "" {
-			return value, nil
-		}
+	value := ctx.Request().RealIP()
+	addr, err := netip.ParseAddr(value)
+	if err != nil {
+		return "", fmt.Errorf("the client address %q is not an IP address; behind a proxy that connects through a Unix socket, "+
+			`trust it with credo.WithTrustedProxies("unix"), else set Config.KeyFunc`, value)
 	}
-	return "", errors.New("remote address is empty")
+	if addr.Is4() {
+		return value, nil
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String(), nil
 }

@@ -15,6 +15,20 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ## [Unreleased]
 
+### Security
+
+- **BREAKING (behavior): a validation reports at most 100 violations**, then one entry of code `too_many_violations` with an empty field; a field path stops growing at 1 KiB. A small body could otherwise cost gigabytes of allocation or a response many times its size.
+- **BREAKING (behavior): `validation.Each` does not run on a field whose earlier rule failed**, so a list `SliceLength` refuses is not walked.
+- A mount at `/` hands its child the path as it was matched: an empty leading segment was dropped, so a guard in the parent judged another path than the one the child served.
+- With `app.UseDecompress`, a handler that hijacks the connection no longer has its request body closed under it, which could end the process.
+- A form, multipart or query bind into a type that embeds itself no longer overflows the stack, which ended the process; an embedded struct tagged `form:"-"` or `query:"-"` is skipped with its fields.
+- **BREAKING (behavior): a static file has one path under its prefix.** An empty or `.` segment, a slash sent as `%2F` and a trailing slash on a file answer 404, and so does, on Windows, a segment that ends in a dot or a space; the path was cleaned after routing, so another spelling could pass by a guard on a subtree. `StaticRoute.BuildURI` returns an error for a path static serving refuses.
+- **BREAKING (behavior): the client's address and scheme come from one named header each**: `server.client_ip_header` / `WithClientIPHeader` (`X-Forwarded-For` by default) and `server.scheme_header` / `WithSchemeHeader` (`X-Forwarded-Proto`). `Forwarded`, `X-Real-IP`, `X-Forwarded-Ssl` and `Front-End-Https` are read only when named: a proxy passes on a header it does not write, so a client could choose its own address. In a proxy chain a port is removed, and an entry that is no address ends the walk instead of being skipped.
+- `server.trusted_proxies` accepts `unix`, which trusts a proxy connected through a Unix socket. **BREAKING (behavior):** the rate limiter's default key refuses a client without an IP address with a 500, where all such clients shared one budget.
+- The rate limiter's default store holds at most `ratelimit.Config.MaxKeys` keys (100,000 by default) and a long key as its hash; its memory grew with every key a client sent. A new key in a full store displaces one that has spent little of its budget.
+- **BREAKING (behavior): the rate limiter's default key is an IPv6 client's /64 network**, not its full address, which a client could change with every request.
+- **BREAKING (behavior): `WrapStdMiddleware` builds the stdlib middleware once, when it is called.** It was built inside every request, so a limiter or cache in its closure started empty each time and limited nothing. A nil middleware panics.
+
 ## [0.28.0] - 2026-12-23
 
 **Caching, notifications and context loggers.** This release adds the `cache` package, the `store/pglisten` module, defaults for config sections and the telemetry seams v1 freezes, moves loggers into the context in place of `credo.Infra`, and closes a CORS hole. The [migration guide](docs/guides/pre-v1-migration.md#v0280-at-a-glance) maps every change.

@@ -675,7 +675,9 @@ app.PreRouting(ratelimit.Middleware(ratelimit.Config{
 }))
 ```
 
-Behind a reverse proxy, configure trusted proxy CIDRs on the app. The default rate-limit key uses `c.Request().RealIP()`:
+The default key is the client's address, an IPv6 address as its /64 network. The default in-memory store holds at most `MaxKeys` keys (100,000); when it is full, a new key displaces one that has spent little of its budget.
+
+Behind a reverse proxy, name the proxy and the header it writes ([Proxy Trust](proxy-trust.md)); without it every request has the proxy's address and shares one budget:
 
 ```go
 app, err := credo.New(credo.WithTrustedProxies("10.0.0.0/8"))
@@ -914,6 +916,8 @@ app.PreRouting(credo.WrapStdMiddleware(pkg.SomeMiddleware))
 ```
 
 The adapter hands the middleware the standard request through `c.Request().Std()`, whose context carries the values set before it, and takes the context of the request the middleware passes on as the request's context for the rest of the chain: a span or deadline the middleware adds is visible to the handler through `c.Context()`, and a value set inside — a user, a tenant — is still there for the layers outside it once the middleware returns. A middleware that runs the next handler on another goroutine, as `http.TimeoutHandler` does, is outside the adapter's contract: the Context is not safe for concurrent use.
+
+`WrapStdMiddleware` builds the middleware once, when you call it. A middleware with state of its own, such as a limiter or a cache, therefore works across requests, and shares that state between the routes you attach one value to. Call `WrapStdMiddleware` again for separate state.
 
 Adapted middleware is second-class by design: it receives only `*http.Request` and `r.Context()`, never `*credo.Context`. It cannot read route Meta or the typed principal (`c.GetUser[T]`), and if it short-circuits by writing to the `ResponseWriter` directly, that response bypasses Credo's centralized error envelope (responses produced by calling `next` still flow back through it). When a middleware needs the authenticated principal or the error pipeline, write it as a native `func(Handler) Handler` instead — that is the first-class path.
 

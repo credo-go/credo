@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"crypto/sha256"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,17 +12,28 @@ import (
 
 const (
 	sweepEveryNTakes = 1024
-	shardCount       = 16
+	maxShards        = 16
+
+	// maxKeyBytes is the longest key a bucket stores as it is; a longer one is
+	// stored as its SHA-256.
+	maxKeyBytes = 64
+
+	// evictionSample is the number of buckets a full shard looks at to choose
+	// the one it drops.
+	evictionSample = 8
 )
 
 type rateLimitShard struct {
 	mu      sync.Mutex
 	buckets map[string]*rateLimitBucket
+	maxKeys int
 	takes   uint64
 }
 
+// inMemoryRateLimitStore is the store a nil Config.Store selects. It holds at
+// most maxKeys buckets, split over its shards, whatever keys clients send.
 type inMemoryRateLimitStore struct {
-	shards [shardCount]rateLimitShard
+	shards []rateLimitShard
 
 	defaultTokens   uint64
 	defaultInterval time.Duration
@@ -37,20 +49,36 @@ type rateLimitBucket struct {
 	resetAt   time.Time
 }
 
-func newInMemoryRateLimitStore(tokens uint64, interval time.Duration) limiter.Store {
+func newInMemoryRateLimitStore(tokens uint64, interval time.Duration, maxKeys int) limiter.Store {
+	shards := min(maxShards, maxKeys)
 	s := &inMemoryRateLimitStore{
+		shards:          make([]rateLimitShard, shards),
 		defaultTokens:   tokens,
 		defaultInterval: interval,
 	}
 	for i := range s.shards {
 		s.shards[i].buckets = make(map[string]*rateLimitBucket, 16)
+		s.shards[i].maxKeys = maxKeys / shards
+		if i < maxKeys%shards {
+			s.shards[i].maxKeys++
+		}
 	}
 	return s
 }
 
 // shard returns the shard for the given key using FNV-1a hashing.
 func (s *inMemoryRateLimitStore) shard(key string) *rateLimitShard {
-	return &s.shards[fnv1aHash(key)%shardCount]
+	return &s.shards[fnv1aHash(key)%uint32(len(s.shards))]
+}
+
+// storedKey bounds the bytes a bucket keeps for its key. The NUL byte keeps a
+// digest apart from a key of the same bytes: no header value holds one.
+func storedKey(key string) string {
+	if len(key) <= maxKeyBytes {
+		return key
+	}
+	sum := sha256.Sum256([]byte(key))
+	return "\x00" + string(sum[:])
 }
 
 func (s *inMemoryRateLimitStore) Take(ctx context.Context, key string) (uint64, uint64, uint64, bool, error) {
@@ -65,6 +93,7 @@ func (s *inMemoryRateLimitStore) Take(ctx context.Context, key string) (uint64, 
 	}
 
 	now := time.Now().UTC()
+	key = storedKey(key)
 	sh := s.shard(key)
 
 	sh.mu.Lock()
@@ -101,6 +130,7 @@ func (s *inMemoryRateLimitStore) Get(ctx context.Context, key string) (uint64, u
 	}
 
 	now := time.Now().UTC()
+	key = storedKey(key)
 	sh := s.shard(key)
 
 	sh.mu.Lock()
@@ -129,17 +159,18 @@ func (s *inMemoryRateLimitStore) Set(ctx context.Context, key string, tokens uin
 	}
 
 	now := time.Now().UTC()
+	key = storedKey(key)
 	sh := s.shard(key)
 
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 
-	sh.buckets[key] = &rateLimitBucket{
+	sh.insertLocked(key, &rateLimitBucket{
 		tokens:    tokens,
 		interval:  interval,
 		remaining: tokens,
 		resetAt:   now.Add(interval),
-	}
+	}, now)
 
 	return nil
 }
@@ -156,6 +187,7 @@ func (s *inMemoryRateLimitStore) Burst(ctx context.Context, key string, tokens u
 	}
 
 	now := time.Now().UTC()
+	key = storedKey(key)
 	sh := s.shard(key)
 
 	sh.mu.Lock()
@@ -197,7 +229,7 @@ func (s *inMemoryRateLimitStore) ensureBucketLocked(sh *rateLimitShard, key stri
 			remaining: s.defaultTokens,
 			resetAt:   now.Add(s.defaultInterval),
 		}
-		sh.buckets[key] = b
+		sh.insertLocked(key, b, now)
 		return b
 	}
 
@@ -207,6 +239,41 @@ func (s *inMemoryRateLimitStore) ensureBucketLocked(sh *rateLimitShard, key stri
 	}
 
 	return b
+}
+
+// insertLocked stores b under key and, in a full shard, drops another bucket
+// first: of a few, the one with the largest share of its budget left. A client
+// that sends many keys then displaces its own fresh buckets, not an exhausted
+// one, whose loss would give its client a new budget.
+func (sh *rateLimitShard) insertLocked(key string, b *rateLimitBucket, now time.Time) {
+	if _, ok := sh.buckets[key]; !ok && len(sh.buckets) >= sh.maxKeys {
+		var (
+			victim string
+			most   = -1.0
+			seen   int
+		)
+		// A map iteration starts at a random entry, which is all the
+		// randomness a sample needs.
+		for candidate, bucket := range sh.buckets {
+			if left := bucket.budgetLeft(now); left > most {
+				victim, most = candidate, left
+			}
+			if seen++; seen == evictionSample {
+				break
+			}
+		}
+		delete(sh.buckets, victim)
+	}
+	sh.buckets[key] = b
+}
+
+// budgetLeft returns the share of its budget b has left, 1 for a bucket whose
+// interval ended.
+func (b *rateLimitBucket) budgetLeft(now time.Time) float64 {
+	if !now.Before(b.resetAt) {
+		return 1
+	}
+	return float64(b.remaining) / float64(b.tokens)
 }
 
 func sweepShardLocked(sh *rateLimitShard, now time.Time) {

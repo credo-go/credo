@@ -3,6 +3,7 @@ package credo
 import (
 	"crypto/tls"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -84,8 +85,17 @@ type serverConfig struct {
 	// false: unknown members are ignored.
 	StrictBodies bool `credo:"strict_bodies"`
 
-	// TrustedProxies configures CIDR ranges whose forwarded headers are trusted.
+	// TrustedProxies lists the peers whose forwarded headers are trusted: CIDR
+	// ranges, and "unix" for a peer connected through a Unix socket.
 	TrustedProxies []string `credo:"trusted_proxies"`
+
+	// ClientIPHeader names the one header a trusted proxy writes the client's
+	// address to. Empty (the default) = X-Forwarded-For.
+	ClientIPHeader string `credo:"client_ip_header"`
+
+	// SchemeHeader names the one header a trusted proxy writes the client's
+	// scheme to. Empty (the default) = X-Forwarded-Proto.
+	SchemeHeader string `credo:"scheme_header"`
 
 	// TLS holds the certificate and key file paths for serving HTTPS. When both
 	// are set — via WithTLSFiles or the server.tls.cert_file / key_file keys —
@@ -158,6 +168,8 @@ type appOptions struct {
 	maxBodyBytes          setting[int64]
 	redirectTrailingSlash setting[bool]
 	trustedProxies        setting[[]string]
+	clientIPHeader        setting[string]
+	schemeHeader          setting[string]
 	tlsFiles              setting[serverTLS]
 }
 
@@ -185,7 +197,21 @@ func (o *appOptions) overlayServer(cfg *serverConfig) {
 	if o.trustedProxies.isSet {
 		cfg.TrustedProxies = slices.Clone(o.trustedProxies.value)
 	}
+	o.clientIPHeader.overlay(&cfg.ClientIPHeader)
+	o.schemeHeader.overlay(&cfg.SchemeHeader)
 	o.tlsFiles.overlay(&cfg.TLS)
+}
+
+// checkHeaderNames refuses an explicitly empty header name, which the config
+// key's empty value, the default, would otherwise hide.
+func (o *appOptions) checkHeaderNames() error {
+	if o.clientIPHeader.isSet && o.clientIPHeader.value == "" {
+		return errors.New("credo: WithClientIPHeader: the name is empty; name the one header the proxy sets, or drop the option for X-Forwarded-For")
+	}
+	if o.schemeHeader.isSet && o.schemeHeader.value == "" {
+		return errors.New("credo: WithSchemeHeader: the name is empty; name the one header the proxy sets, or drop the option for X-Forwarded-Proto")
+	}
+	return nil
 }
 
 // WithRawConfig sets the RawConfig for the application. When provided,
@@ -266,14 +292,38 @@ func WithRedirectTrailingSlash(enabled bool) Option {
 	return func(o *appOptions) { o.redirectTrailingSlash.set(enabled) }
 }
 
-// WithTrustedProxies configures the CIDR ranges from which forwarded headers
-// such as X-Forwarded-For, X-Forwarded-Proto, and X-Real-IP are trusted.
-// Requests whose immediate peer is outside this list ignore forwarded headers.
+// WithTrustedProxies configures the peers from which forwarded headers are
+// trusted: CIDR ranges, and "unix" for a peer that connected through a Unix
+// socket. A request whose immediate peer is not in the list ignores forwarded
+// headers. The headers read are X-Forwarded-For and X-Forwarded-Proto unless
+// [WithClientIPHeader] and [WithSchemeHeader] name others.
 //
 // Pass no entries (the default) to disable proxy-header trust entirely.
-// Invalid CIDR entries cause [New] to return an error.
-func WithTrustedProxies(cidrs ...string) Option {
-	return func(o *appOptions) { o.trustedProxies.set(slices.Clone(cidrs)) }
+// Invalid entries cause [New] to return an error.
+func WithTrustedProxies(peers ...string) Option {
+	return func(o *appOptions) { o.trustedProxies.set(slices.Clone(peers)) }
+}
+
+// WithClientIPHeader names the one header a trusted proxy writes the client's
+// address to, which [Request.RealIP] reads. X-Forwarded-For, the default, and
+// Forwarded (RFC 7239) are read as proxy chains; any other header, such as
+// X-Real-IP or CF-Connecting-IP, holds one address.
+//
+// Name the header the proxy sets or overwrites: a proxy passes the others on as
+// the client sent them, so Credo reads no other. It has no effect without
+// [WithTrustedProxies]. A name that is not a header name causes [New] to return
+// an error. It wins over the server.client_ip_header config key.
+func WithClientIPHeader(name string) Option {
+	return func(o *appOptions) { o.clientIPHeader.set(name) }
+}
+
+// WithSchemeHeader names the one header a trusted proxy writes the client's
+// scheme to, which [Request.Scheme] reads: X-Forwarded-Proto by default,
+// Forwarded (its proto parameter), or a header that holds "https" or "on", such
+// as X-Forwarded-Ssl. The rules of [WithClientIPHeader] apply. It wins over the
+// server.scheme_header config key.
+func WithSchemeHeader(name string) Option {
+	return func(o *appOptions) { o.schemeHeader.set(name) }
 }
 
 // WithoutRecover disables the built-in panic recovery that covers the whole

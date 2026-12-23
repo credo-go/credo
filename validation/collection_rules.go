@@ -80,7 +80,12 @@ func checkCount(n, min, max int) error {
 }
 
 // Each creates a [Rule] that validates each element of a slice against the
-// given rules. Error fields use bracket notation: "[0]", "[1]", etc.
+// given rules. Error fields use bracket notation: "[0]", "[1]", etc. It does
+// not run once a rule before it on the same field failed, so
+//
+//	validation.Field(&r.Tags, validation.SliceLength[string](1, 100), validation.Each(validation.Length(2, 50)))
+//
+// walks no list the length rule refused.
 func Each[T any](rules ...Rule[T]) Rule[[]T] {
 	return &eachRule[T]{rules: rules}
 }
@@ -89,15 +94,24 @@ type eachRule[T any] struct {
 	rules []Rule[T]
 }
 
+// validatesElements implements elementRule.
+func (r *eachRule[T]) validatesElements() {}
+
 func (r *eachRule[T]) Validate(value []T) error {
 	var allErrors Violations
 	for i, elem := range value {
-		for _, rule := range r.rules {
-			if err := rule.Validate(elem); err != nil {
-				prefix := "[" + strconv.Itoa(i) + "]"
-				if internal := collectErrors(&allErrors, err, prefix); internal != nil {
-					return internal
-				}
+		if allErrors.closed() {
+			break
+		}
+		// The index is written only for an element that fails.
+		start := len(allErrors)
+		if internal := collectRules(&allErrors, r.rules, elem, ""); internal != nil {
+			return internal
+		}
+		if len(allErrors) > start {
+			prefix := "[" + strconv.Itoa(i) + "]"
+			for j := start; j < min(len(allErrors), maxViolations); j++ {
+				allErrors[j].Field = joinFieldPath(prefix, allErrors[j].Field)
 			}
 		}
 	}
@@ -130,12 +144,8 @@ func (r *whenRule[T]) Validate(value T) error {
 		return nil
 	}
 	var allErrors Violations
-	for _, rule := range r.rules {
-		if err := rule.Validate(value); err != nil {
-			if internal := collectErrors(&allErrors, err, ""); internal != nil {
-				return internal
-			}
-		}
+	if internal := collectRules(&allErrors, r.rules, value, ""); internal != nil {
+		return internal
 	}
 	if len(allErrors) == 0 {
 		return nil
@@ -165,12 +175,8 @@ func (r *nilSafeRule[T]) Validate(value *T) error {
 		return nil
 	}
 	var allErrors Violations
-	for _, rule := range r.rules {
-		if err := rule.Validate(*value); err != nil {
-			if internal := collectErrors(&allErrors, err, ""); internal != nil {
-				return internal
-			}
-		}
+	if internal := collectRules(&allErrors, r.rules, *value, ""); internal != nil {
+		return internal
 	}
 	if len(allErrors) == 0 {
 		return nil

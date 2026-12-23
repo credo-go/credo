@@ -1,193 +1,269 @@
 package proxy
 
 import (
+	"context"
 	"crypto/tls"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
 )
 
-func TestParsePrefixes(t *testing.T) {
-	prefixes, err := ParsePrefixes([]string{"10.0.0.0/8", " 127.0.0.1/32 "})
+func mustTrust(t *testing.T, clientIPHeader, schemeHeader string, peers ...string) *Trust {
+	t.Helper()
+	trust, err := NewTrust(peers, clientIPHeader, schemeHeader)
 	if err != nil {
-		t.Fatalf("ParsePrefixes() error: %v", err)
+		t.Fatal(err)
 	}
-	if len(prefixes) != 2 {
-		t.Fatalf("len(prefixes) = %d, want 2", len(prefixes))
-	}
+	return trust
+}
 
-	if _, err := ParsePrefixes([]string{"not-cidr"}); err == nil {
-		t.Fatal("expected invalid CIDR error")
+func TestNewTrust_Errors(t *testing.T) {
+	tests := []struct {
+		name             string
+		peers            []string
+		ipHeader, scheme string
+		want             string
+	}{
+		{"not a range", []string{"not-cidr"}, "", "", `trusted_proxies entry "not-cidr" is neither a CIDR range such as 10.0.0.0/8 nor "unix"`},
+		{"address without a prefix", []string{"10.0.0.1"}, "", "", `trusted_proxies entry "10.0.0.1" is neither`},
+		{"empty entry", []string{" "}, "", "", "trusted_proxies has an empty entry; give a CIDR range"},
+		{"space in the address header", nil, "X Real IP", "", `client_ip_header "X Real IP" is not a header name; name the one header the proxy sets, such as X-Forwarded-For`},
+		{"list as the address header", nil, "X-Real-IP,Forwarded", "", "client_ip_header"},
+		{"colon in the scheme header", nil, "", "X-Forwarded-Proto:", `scheme_header "X-Forwarded-Proto:" is not a header name; name the one header the proxy sets, such as X-Forwarded-Proto`},
 	}
-	if _, err := ParsePrefixes([]string{""}); err == nil {
-		t.Fatal("expected empty CIDR error")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewTrust(tt.peers, tt.ipHeader, tt.scheme)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("NewTrust error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+	if _, err := NewTrust([]string{"10.0.0.0/8", " 127.0.0.1/32 ", "unix"}, "x-real-ip", "forwarded"); err != nil {
+		t.Errorf("NewTrust: %v", err)
 	}
 }
 
 func TestRemoteAddrIP(t *testing.T) {
 	tests := []struct {
-		name         string
-		remoteAddr   string
-		wantFallback string
-		wantOK       bool
-	}{
-		{name: "ipv4 host port", remoteAddr: "203.0.113.1:1234", wantFallback: "203.0.113.1", wantOK: true},
-		{name: "ipv6 host port", remoteAddr: "[::1]:1234", wantFallback: "::1", wantOK: true},
-		{name: "raw ipv6", remoteAddr: "::1", wantFallback: "::1", wantOK: true},
-		{name: "invalid", remoteAddr: "client-name", wantFallback: "client-name", wantOK: false},
-		{name: "empty", remoteAddr: "", wantFallback: "", wantOK: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, gotFallback, gotOK := RemoteAddrIP(tt.remoteAddr)
-			if gotFallback != tt.wantFallback {
-				t.Fatalf("fallback = %q, want %q", gotFallback, tt.wantFallback)
-			}
-			if gotOK != tt.wantOK {
-				t.Fatalf("ok = %v, want %v", gotOK, tt.wantOK)
-			}
-		})
-	}
-}
-
-func TestScheme(t *testing.T) {
-	trusted, err := ParsePrefixes([]string{"10.0.0.0/8"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	tests := []struct {
-		name       string
 		remoteAddr string
-		tls        bool
-		headers    map[string]string
-		trusted    bool
 		want       string
+		wantOK     bool
 	}{
-		{name: "tls direct", remoteAddr: "203.0.113.1:1", tls: true, want: "https"},
-		{name: "default deny", remoteAddr: "203.0.113.1:1", headers: map[string]string{"X-Forwarded-Proto": "https"}, want: "http"},
-		{name: "trusted forwarded proto", remoteAddr: "10.0.0.1:1", headers: map[string]string{"X-Forwarded-Proto": "https"}, trusted: true, want: "https"},
-		{name: "trusted forwarded ssl", remoteAddr: "10.0.0.1:1", headers: map[string]string{"X-Forwarded-Ssl": "on"}, trusted: true, want: "https"},
-		{name: "invalid header fallback", remoteAddr: "10.0.0.1:1", headers: map[string]string{"X-Forwarded-Proto": "//evil.com"}, trusted: true, want: "http"},
-		{name: "rfc7239 proto https", remoteAddr: "10.0.0.1:1", headers: map[string]string{"Forwarded": "for=1.1.1.1;proto=https"}, trusted: true, want: "https"},
-		{name: "rfc7239 proto quoted", remoteAddr: "10.0.0.1:1", headers: map[string]string{"Forwarded": `proto="https"`}, trusted: true, want: "https"},
-		{name: "rfc7239 precedence over xfp", remoteAddr: "10.0.0.1:1", headers: map[string]string{"Forwarded": "proto=http", "X-Forwarded-Proto": "https"}, trusted: true, want: "http"},
-		{name: "rfc7239 unknown proto falls through", remoteAddr: "10.0.0.1:1", headers: map[string]string{"Forwarded": "proto=ftp", "X-Forwarded-Proto": "https"}, trusted: true, want: "https"},
-		{name: "rfc7239 ignored when untrusted", remoteAddr: "203.0.113.1:1", headers: map[string]string{"Forwarded": "proto=https"}, want: "http"},
+		{"203.0.113.1:1234", "203.0.113.1", true},
+		{"[::1]:1234", "::1", true},
+		{"::1", "::1", true},
+		{"[fe80::1%eth0]:1234", "fe80::1", true},
+		{"[::ffff:10.0.0.1]:80", "10.0.0.1", true},
+		{"client-name", "client-name", false},
+		{"@", "@", false},
+		{"", "", false},
 	}
-
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r, err := http.NewRequest(http.MethodGet, "/", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.RemoteAddr = tt.remoteAddr
-			if tt.tls {
-				r.TLS = &tls.ConnectionState{}
-			}
-			for k, v := range tt.headers {
-				r.Header.Set(k, v)
-			}
-
-			got := Scheme(r, nil)
-			if tt.trusted {
-				got = Scheme(r, trusted)
-			}
-			if got != tt.want {
-				t.Fatalf("Scheme() = %q, want %q", got, tt.want)
-			}
-		})
+		if _, got, ok := RemoteAddrIP(tt.remoteAddr); got != tt.want || ok != tt.wantOK {
+			t.Errorf("RemoteAddrIP(%q) = %q, %v; want %q, %v", tt.remoteAddr, got, ok, tt.want, tt.wantOK)
+		}
 	}
 }
 
+// Every request carries forged values in the headers the App does not name.
 func TestRealIP(t *testing.T) {
-	trusted, err := ParsePrefixes([]string{"10.0.0.0/8"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	const (
+		peer   = "10.0.0.1"
+		forged = "6.6.6.6"
+	)
+	hops := func(n int) string { return strings.Repeat("10.0.0.2, ", n-1) + "10.0.0.2" }
 
 	tests := []struct {
-		name       string
-		remoteAddr string
-		headers    map[string]string
-		trusted    bool
-		want       string
+		name   string
+		header string
+		values []string
+		want   string
 	}{
-		{name: "default deny", remoteAddr: "203.0.113.1:1", headers: map[string]string{"X-Forwarded-For": "1.1.1.1"}, want: "203.0.113.1"},
-		{name: "trusted xff single", remoteAddr: "10.0.0.1:1", headers: map[string]string{"X-Forwarded-For": "1.1.1.1"}, trusted: true, want: "1.1.1.1"},
-		{name: "trusted xff chain", remoteAddr: "10.0.0.1:1", headers: map[string]string{"X-Forwarded-For": "1.1.1.1, 10.0.0.2"}, trusted: true, want: "1.1.1.1"},
-		{name: "all xff hops trusted uses leftmost valid", remoteAddr: "10.0.0.9:1", headers: map[string]string{"X-Forwarded-For": "10.0.0.5, 10.0.0.3, 10.0.0.1"}, trusted: true, want: "10.0.0.5"},
-		{name: "hop limit clamps long xff", remoteAddr: "10.0.0.9:1", headers: map[string]string{"X-Forwarded-For": longForwardedForChain()}, trusted: true, want: "10.0.0.1"},
-		{name: "ipv4 mapped ipv6 xff is unmapped", remoteAddr: "10.0.0.1:1", headers: map[string]string{"X-Forwarded-For": "::ffff:1.1.1.1"}, trusted: true, want: "1.1.1.1"},
-		{name: "invalid xff entry skipped", remoteAddr: "10.0.0.1:1", headers: map[string]string{"X-Forwarded-For": "evil, 10.0.0.2"}, trusted: true, want: "10.0.0.2"},
-		{name: "xri fallback", remoteAddr: "10.0.0.1:1", headers: map[string]string{"X-Real-IP": "198.51.100.20"}, trusted: true, want: "198.51.100.20"},
-		{name: "empty xff and xri falls back to trusted peer", remoteAddr: "10.0.0.1:1", headers: map[string]string{"X-Forwarded-For": " ", "X-Real-IP": " "}, trusted: true, want: "10.0.0.1"},
-		{name: "xri ignored when untrusted", remoteAddr: "203.0.113.1:1", headers: map[string]string{"X-Real-IP": "198.51.100.20"}, want: "203.0.113.1"},
-		{name: "unparseable remote", remoteAddr: "client-name", headers: map[string]string{"X-Forwarded-For": "1.1.1.1"}, trusted: true, want: "client-name"},
-		{name: "rfc7239 single", remoteAddr: "10.0.0.1:1", headers: map[string]string{"Forwarded": "for=1.1.1.1;proto=https"}, trusted: true, want: "1.1.1.1"},
-		{name: "rfc7239 chain skips trusted hop", remoteAddr: "10.0.0.1:1", headers: map[string]string{"Forwarded": "for=1.1.1.1, for=10.0.0.2"}, trusted: true, want: "1.1.1.1"},
-		{name: "rfc7239 quoted ipv6 with port", remoteAddr: "10.0.0.1:1", headers: map[string]string{"Forwarded": `for="[2001:db8::17]:4711"`}, trusted: true, want: "2001:db8::17"},
-		{name: "rfc7239 ipv4 with port", remoteAddr: "10.0.0.1:1", headers: map[string]string{"Forwarded": `for="192.0.2.60:8080"`}, trusted: true, want: "192.0.2.60"},
-		{name: "rfc7239 obfuscated hop skipped", remoteAddr: "10.0.0.1:1", headers: map[string]string{"Forwarded": "for=1.1.1.1, for=_internal"}, trusted: true, want: "1.1.1.1"},
-		{name: "rfc7239 precedence over xff", remoteAddr: "10.0.0.1:1", headers: map[string]string{"Forwarded": "for=2.2.2.2", "X-Forwarded-For": "1.1.1.1"}, trusted: true, want: "2.2.2.2"},
-		{name: "rfc7239 unparseable falls back to xff", remoteAddr: "10.0.0.1:1", headers: map[string]string{"Forwarded": "for=unknown", "X-Forwarded-For": "1.1.1.1"}, trusted: true, want: "1.1.1.1"},
-		{name: "rfc7239 ignored when untrusted", remoteAddr: "203.0.113.1:1", headers: map[string]string{"Forwarded": "for=1.1.1.1"}, want: "203.0.113.1"},
-	}
+		{"xff single", "", []string{"1.1.1.1"}, "1.1.1.1"},
+		{"xff skips trusted hops", "", []string{"1.1.1.1, 10.0.0.2,10.0.0.3"}, "1.1.1.1"},
+		{"xff stops at the first untrusted hop", "", []string{"6.6.6.6, 1.1.1.1, 10.0.0.2"}, "1.1.1.1"},
+		{"xff all trusted is the leftmost", "", []string{"10.0.0.5, 10.0.0.3"}, "10.0.0.5"},
+		{"xff lines are one list", "", []string{"6.6.6.6", "1.1.1.1", "10.0.0.2"}, "1.1.1.1"},
+		{"xff with a port", "", []string{"6.6.6.6, 1.1.1.1:51234"}, "1.1.1.1"},
+		{"xff ipv6 with a port", "", []string{"6.6.6.6, [2001:db8::1]:51234"}, "2001:db8::1"},
+		{"xff ipv6 in brackets", "", []string{"[2001:db8::1]"}, "2001:db8::1"},
+		{"xff mapped address", "", []string{"::ffff:1.1.1.1"}, "1.1.1.1"},
+		{"xff zone is removed", "", []string{"fe80::1%any-text"}, "fe80::1"},
+		{"xff no address ends the walk", "", []string{"6.6.6.6, unknown"}, peer},
+		{"xff no address behind a trusted hop", "", []string{"6.6.6.6, unknown, 10.0.0.2"}, "10.0.0.2"},
+		{"xff empty entries", "", []string{"1.1.1.1, , ", ","}, "1.1.1.1"},
+		{"xff blank", "", []string{" "}, peer},
+		{"xff absent", "", nil, peer},
+		{"xff 32 hops", "", []string{"1.1.1.1, " + hops(31)}, "1.1.1.1"},
+		{"xff 33 hops", "", []string{"1.1.1.1, " + hops(32)}, "10.0.0.2"},
 
+		{"forwarded single", "Forwarded", []string{"for=1.1.1.1;proto=https"}, "1.1.1.1"},
+		{"forwarded skips trusted hops", "forwarded", []string{"for=6.6.6.6, for=1.1.1.1;by=10.0.0.9, for=10.0.0.2"}, "1.1.1.1"},
+		{"forwarded lines are one list", "Forwarded", []string{"for=6.6.6.6", "For=1.1.1.1"}, "1.1.1.1"},
+		{"forwarded quoted ipv6 and port", "Forwarded", []string{`for="[2001:db8::17]:4711"`}, "2001:db8::17"},
+		{"forwarded ipv6 without quotes", "Forwarded", []string{"for=[2001:db8::17]"}, "2001:db8::17"},
+		{"forwarded obfuscated node ends the walk", "Forwarded", []string{"for=6.6.6.6, for=_hidden"}, peer},
+		{"forwarded unknown node ends the walk", "Forwarded", []string{"for=6.6.6.6, for=unknown, for=10.0.0.2"}, "10.0.0.2"},
+		{"forwarded element without for ends the walk", "Forwarded", []string{"for=6.6.6.6, proto=https"}, peer},
+		{"forwarded quoted commas are text", "Forwarded", []string{`host="a, for=6.6.6.6";for=1.1.1.1`}, "1.1.1.1"},
+		{"forwarded quoted pair in quotes", "Forwarded", []string{`for=1.1.1.1;host="a\",for=6.6.6.6"`}, "1.1.1.1"},
+		{"forwarded open quote", "Forwarded", []string{`for=6.6.6.6, for="1.1.1.1`}, peer},
+		{"forwarded client's malformed line", "Forwarded", []string{`for="`, "for=1.1.1.1"}, "1.1.1.1"},
+		{"forwarded malformed line of the proxy", "Forwarded", []string{"for=6.6.6.6", "for==;"}, peer},
+		{"forwarded for given twice", "Forwarded", []string{"for=6.6.6.6;for=1.1.1.1"}, peer},
+		{"forwarded no pair", "Forwarded", []string{"1.1.1.1"}, peer},
+		{"forwarded text after a quoted value", "Forwarded", []string{`for="1.1.1.1"x`}, peer},
+		{"forwarded empty value", "Forwarded", []string{"for="}, peer},
+		{"forwarded empty elements", "Forwarded", []string{", for=1.1.1.1 ; proto=http ,;,"}, "1.1.1.1"},
+		{"forwarded 33 hops", "Forwarded", []string{"for=1.1.1.1, " + strings.ReplaceAll(hops(32), "10.", "for=10.")}, "10.0.0.2"},
+
+		{"single address", "X-Real-IP", []string{" 1.1.1.1 "}, "1.1.1.1"},
+		{"single address with a port", "x-real-ip", []string{"1.1.1.1:80"}, "1.1.1.1"},
+		{"single trusted address", "X-Real-IP", []string{"10.0.0.7"}, "10.0.0.7"},
+		{"single address sent twice", "X-Real-IP", []string{"6.6.6.6", "1.1.1.1"}, peer},
+		{"single address as a list", "X-Real-IP", []string{"6.6.6.6, 1.1.1.1"}, peer},
+		{"single address absent", "X-Real-IP", nil, peer},
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, err := http.NewRequest(http.MethodGet, "/", nil)
-			if err != nil {
-				t.Fatal(err)
+			trust := mustTrust(t, tt.header, "", "10.0.0.0/8")
+			r := request(t, peer+":1")
+			r.Header.Set("X-Forwarded-For", forged)
+			r.Header.Set("Forwarded", "for="+forged)
+			r.Header.Set("X-Real-IP", forged)
+			r.Header.Set("CF-Connecting-IP", forged)
+			named := tt.header
+			if named == "" {
+				named = DefaultClientIPHeader
 			}
-			r.RemoteAddr = tt.remoteAddr
-			for k, v := range tt.headers {
-				r.Header.Set(k, v)
+			r.Header.Del(named)
+			for _, v := range tt.values {
+				r.Header.Add(named, v)
 			}
-
-			got := RealIP(r, nil)
-			if tt.trusted {
-				got = RealIP(r, trusted)
+			if got := trust.RealIP(r); got != tt.want {
+				t.Errorf("RealIP() = %q, want %q", got, tt.want)
 			}
-			if got != tt.want {
-				t.Fatalf("RealIP() = %q, want %q", got, tt.want)
+			r.RemoteAddr = "203.0.113.1:1"
+			if got := trust.RealIP(r); got != "203.0.113.1" {
+				t.Errorf("RealIP() for an untrusted peer = %q, want the peer", got)
+			}
+			if got := (*Trust)(nil).RealIP(r); got != "203.0.113.1" {
+				t.Errorf("RealIP() without trust = %q, want the peer", got)
 			}
 		})
 	}
 }
 
-func longForwardedForChain() string {
-	hops := make([]string, MaxForwardedForHops+1)
-	hops[0] = "203.0.113.10"
-	for i := 1; i < len(hops); i++ {
-		hops[i] = "10.0.0.1"
+// Every request carries https in the headers the App does not name.
+func TestScheme(t *testing.T) {
+	tests := []struct {
+		name   string
+		header string
+		values []string
+		want   string
+	}{
+		{"proto https", "", []string{"https"}, "https"},
+		{"proto http", "", []string{"http"}, "http"},
+		{"proto upper case", "", []string{" HTTPS "}, "https"},
+		{"proto invalid", "", []string{"//evil.com"}, "http"},
+		{"proto absent", "", nil, "http"},
+		{"proto sent twice", "", []string{"https", "http"}, "http"},
+		{"proto as a list", "", []string{"https, http"}, "http"},
+		{"ssl on", "X-Forwarded-Ssl", []string{"on"}, "https"},
+		{"ssl off", "X-Forwarded-Ssl", []string{"off"}, "http"},
+		{"forwarded", "Forwarded", []string{"for=1.1.1.1;proto=https"}, "https"},
+		{"forwarded quoted", "Forwarded", []string{`proto="https"`}, "https"},
+		{"forwarded client's own element", "Forwarded", []string{"for=6.6.6.6;proto=https, for=1.1.1.1;proto=http"}, "http"},
+		{"forwarded client's own line", "Forwarded", []string{"proto=https", "for=1.1.1.1"}, "http"},
+		{"forwarded past a trusted hop", "Forwarded", []string{"for=1.1.1.1;proto=https, for=10.0.0.2;proto=http"}, "https"},
+		{"forwarded behind an unknown node", "Forwarded", []string{"for=6.6.6.6;proto=https, for=unknown;proto=http"}, "http"},
+		{"forwarded proto given twice", "Forwarded", []string{"proto=https;proto=http"}, "http"},
+		{"forwarded unknown scheme", "Forwarded", []string{"for=1.1.1.1;proto=ftp"}, "http"},
 	}
-	return strings.Join(hops, ", ")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			trust := mustTrust(t, "", tt.header, "10.0.0.0/8")
+			r := request(t, "10.0.0.1:1")
+			r.Header.Set("X-Forwarded-Proto", "https")
+			r.Header.Set("Forwarded", "proto=https")
+			r.Header.Set("X-Forwarded-Ssl", "on")
+			r.Header.Set("Front-End-Https", "on")
+			named := tt.header
+			if named == "" {
+				named = DefaultSchemeHeader
+			}
+			r.Header.Del(named)
+			for _, v := range tt.values {
+				r.Header.Add(named, v)
+			}
+			if got := trust.Scheme(r); got != tt.want {
+				t.Errorf("Scheme() = %q, want %q", got, tt.want)
+			}
+			r.RemoteAddr = "203.0.113.1:1"
+			if got := trust.Scheme(r); got != "http" {
+				t.Errorf("Scheme() for an untrusted peer = %q, want http", got)
+			}
+			r.TLS = &tls.ConnectionState{}
+			if got := trust.Scheme(r); got != "https" {
+				t.Errorf("Scheme() over TLS = %q, want https", got)
+			}
+		})
+	}
 }
 
-// TestRealIP_MultiLineForwardedFor guards against an X-Forwarded-For spoof that
-// succeeded while RealIP read only the first header line (Header.Get). A client
-// sends its own X-Forwarded-For line; the trusted proxy then appends the real
-// client address as a SECOND line. Reading only the first line returns the
-// forged value; reading every line (Header.Values) walks the full chain and
-// returns the proxy-appended address.
-func TestRealIP_MultiLineForwardedFor(t *testing.T) {
-	trusted, err := ParsePrefixes([]string{"10.0.0.0/8"})
+// Whether a peer came through a Unix socket is read from the listener's
+// address: the peer names its own, and may name an IP address.
+func TestUnixPeer(t *testing.T) {
+	for _, remoteAddr := range []string{"@", "", "/run/client.sock", "10.0.0.1:1"} {
+		r := request(t, remoteAddr)
+		r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey,
+			net.Addr(&net.UnixAddr{Name: "/run/app.sock", Net: "unix"})))
+		r.Header.Set("X-Forwarded-For", "1.1.1.1")
+		r.Header.Set("X-Forwarded-Proto", "https")
+
+		for _, tt := range []struct {
+			peer, ip, scheme string
+		}{{"unix", "1.1.1.1", "https"}, {"10.0.0.0/8", "@", "http"}} {
+			trust := mustTrust(t, "", "", tt.peer)
+			if ip, scheme := trust.RealIP(r), trust.Scheme(r); ip != tt.ip || scheme != tt.scheme {
+				t.Errorf("peer %q, trusting %s: %s, %s; want %s, %s", remoteAddr, tt.peer, ip, scheme, tt.ip, tt.scheme)
+			}
+		}
+	}
+
+	// "unix" trusts no TCP peer, whatever its address reads.
+	r := request(t, "@")
+	r.Header.Set("X-Forwarded-For", "1.1.1.1")
+	if got := mustTrust(t, "", "", "unix").RealIP(r); got != "@" {
+		t.Errorf("RealIP() without a Unix listener = %q, want @", got)
+	}
+}
+
+func request(t *testing.T, remoteAddr string) *http.Request {
+	t.Helper()
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.RemoteAddr = remoteAddr
+	return r
+}
 
-	r, err := http.NewRequest(http.MethodGet, "/", nil)
+func BenchmarkRealIP(b *testing.B) {
+	trust, err := NewTrust([]string{"10.0.0.0/8"}, "", "")
 	if err != nil {
-		t.Fatal(err)
+		b.Fatal(err)
 	}
-	r.RemoteAddr = "10.0.0.1:1234"                 // immediate peer is a trusted proxy
-	r.Header.Add("X-Forwarded-For", "1.1.1.1")     // forged by the client
-	r.Header.Add("X-Forwarded-For", "203.0.113.7") // appended by the trusted proxy
-
-	if got := RealIP(r, trusted); got != "203.0.113.7" {
-		t.Fatalf("RealIP() = %q, want 203.0.113.7 (forged first line must not win)", got)
+	r, err := http.NewRequestWithContext(b.Context(), http.MethodGet, "/", nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	r.RemoteAddr = "10.0.0.1:1234"
+	r.Header.Set("X-Forwarded-For", "203.0.113.10, 10.0.0.2")
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = trust.RealIP(r)
 	}
 }

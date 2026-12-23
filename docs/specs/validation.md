@@ -291,9 +291,19 @@ When a field's value implements `Validatable`, `ValidateStruct` calls its `Valid
 - **A struct field's `Validate` runs on the field itself**, through the field's own pointer, so what a pointer-receiver `Validate` normalizes (trimming, lower-casing) is kept in the bound value, as the bind target's own `Validate` does; no copy is made. A value-receiver `Validate` sees the field's value.
 - **A nested value's `Validate` runs after its field's rules.** A field with rules runs its value's `Validate` once the rules pass, as ozzo-validation does, so `validation.Field(&c.Billing, validation.NotNil[Address]())` checks that the billing address is present and then validates it. A field whose rules fail reports their violations only and does not run `Validate`; a nil value reports only `NotNil`'s violation. One `Field` per value carries its rules: a second `Field` on the same value runs its `Validate` again and reports its violations twice.
 
+### Limits
+
+One validation reports at most 100 violations. When it finds more, it stops and the list ends with one entry of code `too_many_violations`, an empty `field` and the limit as its `max` parameter; a rule after that point does not run, so an internal error it would have returned is not reached. A field path longer than 1 KiB keeps its innermost part behind `…`. The limits are fixed ([ADR-011](../adr/011-validation-strategy.md#the-violation-list-is-bounded)).
+
+`Each` does not run once an earlier rule of the same field, or of the same `When` or `NilSafe`, failed, so the size rule goes first and a list it refuses is not walked:
+
+```go
+validation.Field(&r.Tags, validation.SliceLength[string](1, 100), validation.Each(validation.Length(2, 50)))
+```
+
 ### Slices and Arrays of Structs
 
-A slice or array of structs is validated like a nested struct: an element that is `Validatable`, or a struct reachable by pointer, is validated, and its violations carry the index in `Each`'s form, `items[0].name`. An `Each` rule on the same field still runs, and the two never report one violation twice: the elements are validated once the field's rules pass, so a failing `Each` reports its own violations only. A nil element is valid, as a nil nested pointer is, and a slice type with a `Validate` of its own is validated by it rather than element by element.
+A slice or array of structs is validated like a nested struct: an element that is `Validatable`, or a struct reachable by pointer, is validated, and its violations carry the index in `Each`'s form, `items[0].name`. An `Each` rule on the same field still runs, unless a rule before it on the field failed, and the two never report one violation twice: the elements are validated once the field's rules pass, so a failing `Each` reports its own violations only. A nil element is valid, as a nil nested pointer is, and a slice type with a `Validate` of its own is validated by it rather than element by element.
 
 ```go
 type CreateOrderInput struct {

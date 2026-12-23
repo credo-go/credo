@@ -73,7 +73,7 @@ func (c *Context) initHead(r *http.Request) {
 	c.head = r.Context()
 	inStep := true
 	if app := c.app; app != nil && appFrom(c.head) != app {
-		c.adapter = appContext{Context: c.head, app: app}
+		c.adapter = appContext{Context: c.head, app: app, owner: c}
 		c.head = &c.adapter
 		inStep = false
 	}
@@ -88,6 +88,31 @@ func (c *Context) initHead(r *http.Request) {
 	if inStep {
 		c.installedGen = c.headGen
 	}
+}
+
+// ownHead makes the head name the Context, so that contextOf finds it from any
+// context derived from the head. A head that names it already stays as it is.
+// The node is the embedded adapter unless that one is part of a context already
+// handed out, from which a middleware's unrelated context cut the head off.
+func (c *Context) ownHead() {
+	c.materialize()
+	if contextOf(c.head) == c {
+		return
+	}
+	node := &c.adapter
+	if node.Context != nil {
+		node = new(appContext)
+	}
+	*node = appContext{Context: c.head, app: c.app, owner: c}
+	c.head = node
+	c.headGen++
+}
+
+// contextOf returns the Context whose head ctx derives from, or nil. With
+// mounted Apps it is the innermost one.
+func contextOf(ctx context.Context) *Context {
+	c, _ := ctx.Value(ownerKey{}).(*Context)
+	return c
 }
 
 // Set stores val under key for the rest of the request. The value is a node

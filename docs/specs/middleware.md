@@ -28,6 +28,10 @@ app.PreRouting(credo.WrapStdMiddleware(thirdPartyMiddleware))
 
 Runnable as `ExampleWrapStdMiddleware`.
 
+**The middleware is built once**, when `WrapStdMiddleware` is called, as in `net/http` code. State it keeps in its closure lasts as long as the returned value, and one value attached to several routes keeps one state for all of them; a second `WrapStdMiddleware` call builds a second one ([why](../adr/010-middleware-architecture.md#stdlib-adapter)). A nil middleware panics.
+
+The handlers after the middleware are found through the request it passes on: through its context, or, when that does not derive from the request's, through the `ResponseWriter`, the one the middleware was given or one whose `Unwrap` method leads to it. A middleware that passes on both an unrelated context and a writer without `Unwrap` panics, with a message that names it and the remedy, and the request answers 500.
+
 The adapter hands the request on through `c.Request().Std()`, whose context is the Context's current head, and takes the context of the request the middleware passes on as the head of the inner chain. A value set before the middleware is read there with `Value` and its key, and a deadline or span the middleware adds is visible to the handler through `c.Context()`; when the middleware returns, the head reverts to the outer one and the values set inside are applied again over it, at the first read of the head after it. The contract excludes a middleware that runs the next handler on another goroutine, as `http.TimeoutHandler` does: the Context is not safe for concurrent use, and the goroutine would move the head while the outer layer reverts it. A middleware that passes on a context not derived from the request's — which drops the request's cancellation too — cuts the handlers after it off from the values set before it, through `c.Get` as through `Value`. The user's key stays unexported, so the middleware cannot read the user ([ADR-012](../adr/012-authentication-and-authorization.md)).
 
 Adapted middleware sees only `*http.Request` and `r.Context()`, never `*credo.Context`. A response it writes to the `ResponseWriter` by itself bypasses Credo's error pipeline; only responses produced by calling `next` flow back through centralized handling ([why](../adr/010-middleware-architecture.md#stdlib-adapter)).
@@ -172,7 +176,7 @@ Runnable as `ExampleCORS`.
 | `TimeoutConfig` | `Timeout` 0 sets no deadline; `ErrorHandler`, called only once the middleware's own deadline expired, maps an error that is `context.DeadlineExceeded` to 503 `request_timeout` and returns any other unchanged |
 | `ContractConfig` | `APIVersionHeader` `X-API-Version`; no `ScopeChecker` (a declared scope is denied); a body without a `Content-Type` is refused; no custom checks |
 | `RewriteConfig` | none beside `Skipper`: `Rules` is required |
-| `ratelimit.Config` | `Tokens` 60; `Interval` one minute; an in-memory `Store`; `KeyFunc` the client IP; `InternalErrorHandler` 500; `DeniedHandler` 429 |
+| `ratelimit.Config` | `Tokens` 60; `Interval` one minute; an in-memory `Store` of at most `MaxKeys` 100,000 keys; `KeyFunc` the client's address, an IPv6 one as its /64; `InternalErrorHandler` 500; `DeniedHandler` 429 |
 
 ## Middleware Catalog
 
@@ -313,7 +317,8 @@ type Config struct {
     Store                limiter.Store // default: in-memory store with Tokens/Interval
     Tokens               uint64        // default 60
     Interval             time.Duration // default 1 minute
-    KeyFunc              func(ctx *credo.Context) (string, error) // default: Request.RealIP()
+    MaxKeys              int           // default 100,000; bounds the default store only
+    KeyFunc              func(ctx *credo.Context) (string, error) // default: the client's address
     InternalErrorHandler func(ctx *credo.Context, err error) error // default: 500
     DeniedHandler        func(ctx *credo.Context, limit, remaining uint64, reset time.Time) error // default: 429
 }
@@ -335,6 +340,10 @@ limit := ratelimit.Middleware(ratelimit.Config{Tokens: 120})
 app.GET("/search", search).Middleware(limit)
 app.GET("/export", export).Middleware(limit) // spends the /search budget
 ```
+
+**The default key** is the client's address, [`Request.RealIP()`](context.md#scheme-and-realip): an IPv4 address whole, an IPv6 address as its /64 network, since one client is given at least that much and could take a new address for every request. A client without an IP address, behind a Unix socket the App does not trust, is refused through `InternalErrorHandler` with an error that names the remedy; one shared key would let any such client spend the budget of all. A `KeyFunc` keys by anything else, the full address included.
+
+**The default store is bounded.** It holds at most `MaxKeys` keys, and one longer than 64 bytes as its SHA-256, so the memory it takes (about 17 MB when full) does not depend on what clients send. When it is full, a new key displaces one of a few sampled keys, the one with the largest share of its budget left. A flood of new keys therefore displaces its own, and an exhausted key keeps its refusal. A negative `MaxKeys` panics; a `Store` passed in keeps its own bounds.
 
 **Lifecycle.** The rate limiter is not a component, so nothing is handed to `app.Manage` ([why](../adr/010-middleware-architecture.md#rate-limiting-one-constructor-in-its-own-package)). Without `Config.Store`, `Middleware` creates an in-memory store that the middleware owns for its lifetime, and nothing must be stopped at shutdown ([why](#the-in-memory-store)). The in-memory store keeps `Close`, which `limiter.Store` requires. A store passed in through `Config.Store` stays its owner's: the middleware never closes it, and a store that holds a connection or a goroutine is registered by the application as a component of its own.
 

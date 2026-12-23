@@ -41,7 +41,7 @@ type execState struct {
 	compress *compressResponseWriter
 
 	// body is the decoded request body installed by decompression; it is
-	// closed at finalization.
+	// closed at finalization, unless the connection was hijacked.
 	body io.Closer
 
 	// traceEnd is the request tracer's end function, called after the
@@ -164,7 +164,12 @@ func (app *App) finishRequest(c *Context) {
 	}
 	if body := c.exec.body; body != nil {
 		c.exec.body = nil
-		_ = body.Close()
+		// A hijacked connection belongs to the application: closing the body
+		// would read from it, and net/http panics on that read in whichever
+		// goroutine owns the connection. The decoder is left to the collector.
+		if !c.response.Hijacked() {
+			_ = body.Close()
+		}
 	}
 	if lm := app.lifecycle; lm.draining.Load() && errors.Is(context.Cause(c.Context()), ErrShutdownDeadline) {
 		lm.deadlineCancelled.Add(1)

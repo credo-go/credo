@@ -47,15 +47,28 @@ func appFrom(ctx context.Context) *App {
 // and again after the request tracer's start). A Context is never pooled: the
 // adapter is part of a context handed to other goroutines, so a reused
 // Context would rewrite a context someone still holds.
+//
+// It also answers ownerKey with the Context itself, which is how the handler
+// inside a stdlib middleware finds its request; see Context.ownHead.
 type appContext struct {
 	context.Context
-	app *App
+	app   *App
+	owner *Context
 }
 
-// Value answers appKey with the App and forwards every other key.
+// ownerKey is the key under which an appContext holds its Context.
+type ownerKey struct{}
+
+// Value answers appKey with the App and ownerKey with the Context, and
+// forwards every other key.
 func (a *appContext) Value(key any) any {
-	if key == (appKey{}) {
-		return a.app
+	switch key {
+	case appKey{}:
+		if a.app != nil {
+			return a.app
+		}
+	case ownerKey{}:
+		return a.owner
 	}
 	return a.Context.Value(key)
 }

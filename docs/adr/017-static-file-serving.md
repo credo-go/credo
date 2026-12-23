@@ -62,7 +62,7 @@ When `SPA` and `Browse` are both on, an SPA candidate takes the SPA fallback and
 
 ### Security Model
 
-Path safety has two layers with separate jobs. The sanitizer is lexical and runs on every request: it rejects NUL bytes, backslashes and explicit `..` segments with 400 instead of normalizing them, so a traversal attempt is refused rather than silently rewritten into an in-root path. Exactly one decode, the router's, runs before it, so a double-encoded `%252e%252e` stays the literal name `%2e%2e` and never becomes `..`. A lexical check cannot see symlinks, so confinement against a link that leads outside the directory is the filesystem's job: `credo.DirFS` (or `os.Root.FS()`) provides it, `os.DirFS` does not, which is one more reason the source stays visible at the call site. Served content carries `X-Content-Type-Options: nosniff`, and `Browse` is off by default, so a directory never exposes its listing unless asked. The threat table is in the [spec](../specs/static.md#security).
+Path safety has two layers with separate jobs. The path check is lexical and runs on every request: it rejects NUL bytes, backslashes and `..` segments with 400, and answers 404 for a path that names a file a second way (an empty or `.` segment, a slash sent as `%2F`, a trailing slash on a file). It rewrites nothing, because the router has already chosen the route, and with it the middleware, from the path as received: a path cleaned afterwards could serve a file that another route guards. A redirect to the clean path is rejected for the reason [ADR-007](007-router-and-routing.md#the-path-as-received) rejects it for routes. A filesystem that ignores case still knows a file by several names; finding the stored one takes a directory read per segment, so the spec names the remedy instead. Exactly one decode, the router's, runs before it, so a double-encoded `%252e%252e` stays the literal name `%2e%2e` and never becomes `..`. A lexical check cannot see symlinks either, so confinement against a link that leads outside the directory is the filesystem's job: `credo.DirFS` (or `os.Root.FS()`) provides it, `os.DirFS` does not, which is one more reason the source stays visible at the call site. Served content carries `X-Content-Type-Options: nosniff`, and `Browse` is off by default, so a directory never exposes its listing unless asked. The threat table is in the [spec](../specs/static.md#security).
 
 ## Rejected Alternatives
 
@@ -78,7 +78,7 @@ Path safety has two layers with separate jobs. The sanitizer is lexical and runs
 - The `fs.FS` interface supports embed, `os.Root`, `os.DirFS` and custom implementations, with no lock-in to a specific filesystem.
 - The SPA dot heuristic prevents the common pitfall of assets returning HTML.
 - `StaticRoute` applies `SetMeta` and `Middleware` consistently to both internal routes.
-- Security defaults are safe: no directory listing, `nosniff`, path sanitization.
+- Security defaults are safe: no directory listing, `nosniff`, path checks that rewrite nothing.
 
 **Negative:**
 
