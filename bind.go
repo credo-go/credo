@@ -47,11 +47,19 @@ var tagTypeCache sync.Map
 // walked as encoding/json walks them (see [embeddedStruct]).
 func buildTagFields(t reflect.Type, tagName string) []tagField {
 	var fields []tagField
-	buildTagFieldsRecursive(t, tagName, nil, &fields)
+	buildTagFieldsRecursive(t, tagName, nil, map[reflect.Type]bool{}, &fields)
 	return fields
 }
 
-func buildTagFieldsRecursive(t reflect.Type, tagName string, parentIndex []int, fields *[]tagField) {
+// buildTagFieldsRecursive appends t's bindable fields. path holds the struct
+// types the walk is inside: a type that embeds a pointer to itself, directly
+// or through another, is not entered a second time.
+func buildTagFieldsRecursive(t reflect.Type, tagName string, parentIndex []int, path map[reflect.Type]bool, fields *[]tagField) {
+	if path[t] {
+		return
+	}
+	path[t] = true
+	defer delete(path, t)
 	for i := range t.NumField() {
 		f := t.Field(i)
 		idx := make([]int, len(parentIndex)+1)
@@ -59,7 +67,11 @@ func buildTagFieldsRecursive(t reflect.Type, tagName string, parentIndex []int, 
 		idx[len(parentIndex)] = i
 
 		if st, ok := embeddedStruct(f); ok {
-			buildTagFieldsRecursive(st, tagName, idx, fields)
+			// As in encoding/json, "-" leaves the embedded struct out.
+			if f.Tag.Get(tagName) == "-" {
+				continue
+			}
+			buildTagFieldsRecursive(st, tagName, idx, path, fields)
 			continue
 		}
 		if !f.IsExported() {
