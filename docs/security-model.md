@@ -34,7 +34,7 @@ These hold for an App built with `credo.New()` and no option that changes them.
 
 ### Forwarded headers and logs
 
-- `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Real-IP` are ignored until the immediate peer is inside `server.trusted_proxies`; `RealIP`, `Scheme`, HSTS, the rate limiter's default key and the access log's `remote_addr` all read through that one check ([proxy trust guide](guides/proxy-trust.md)).
+- Forwarded headers are ignored until the immediate peer is in `server.trusted_proxies`. Then one header names the client's address and one its scheme, `X-Forwarded-For` and `X-Forwarded-Proto` unless the configuration names others, and no other is read; an entry that is no address ends the walk along a proxy chain. `RealIP`, `Scheme`, HSTS, the rate limiter's default key and the access log's `remote_addr` all read through that one check ([proxy trust guide](guides/proxy-trust.md)).
 - A `*config.Config` formats as metadata only, a reload logs key names and never values, and the automatic configuration load records the files it read, never a key or a value ([config spec](specs/config.md)).
 - The access record carries the path without its query string. `httpclient` logs each attempt's URL without its query string and userinfo ([httpclient spec](specs/httpclient.md)).
 - An incoming request ID is kept only when it is at most 64 characters of safe header and log characters, else a new one is generated; a credential header (`Authorization`, `Proxy-Authorization`, `Cookie`) cannot be configured as the request ID header, since the ID is echoed on the response and written to every record.
@@ -66,7 +66,7 @@ The JWT authenticator accepts one signing algorithm, HS256 unless `SigningMethod
 - **Go's standard library.** net/http parses requests, rejects conflicting lengths and malformed framing, and serves HTTP/2 and TLS; Credo starts after net/http hands it a request. `crypto/*`, `encoding/json/v2` and `os.Root` are trusted the same way.
 - **The wrapped modules** behind thin adapters, pinned in `go.sum`: golang-jwt (`auth/jwtauth`), coder/websocket (`websocket`), Bun and the SQL drivers (`store/sqldb`), go-limiter (`middleware/ratelimit`). The root package links only the modules on an allowlist a test enforces ([ADR-002](adr/002-code-acquisition-strategy.md#what-lives-in-the-root-package)).
 - **The adapted code.** Router, binder, DI container, config loader, validation engine and cron parser are copied from their upstreams and owned by Credo, so a dependency scanner does not see them; [SECURITY-UPSTREAMS.md](../SECURITY-UPSTREAMS.md) records how their advisories are followed.
-- **The proxies listed in `server.trusted_proxies`**, for the forwarded headers they set.
+- **The proxies listed in `server.trusted_proxies`**, for the one address header and the one scheme header `server.client_ip_header` and `server.scheme_header` name. A name the proxy does not write leaves the client to choose the value ([proxy trust guide](guides/proxy-trust.md#name-the-header-your-proxy-writes)).
 - **The application's own code and configuration**: its handlers, its authenticators and the values in its configuration sources. Credo validates the shape of its configuration, not whether a value is safe.
 
 ## Where protection ends

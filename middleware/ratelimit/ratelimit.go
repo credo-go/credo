@@ -1,9 +1,9 @@
 package ratelimit
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
@@ -153,11 +153,14 @@ func defaultErrorHandler(_ *credo.Context, err error) error {
 	return credo.ErrInternalServerError.WithInternal(err)
 }
 
+// keyFromContext is the KeyFunc a nil Config.KeyFunc selects. A client whose
+// address is not known is refused: one shared key would let any of them spend
+// the budget of all.
 func keyFromContext(ctx *credo.Context) (string, error) {
-	if ctx != nil && ctx.Request() != nil {
-		if value := ctx.Request().RealIP(); value != "" {
-			return value, nil
-		}
+	value := ctx.Request().RealIP()
+	if _, err := netip.ParseAddr(value); err != nil {
+		return "", fmt.Errorf("the client address %q is not an IP address; behind a proxy that connects through a Unix socket, "+
+			`trust it with credo.WithTrustedProxies("unix"), else set Config.KeyFunc`, value)
 	}
-	return "", errors.New("remote address is empty")
+	return value, nil
 }

@@ -15,7 +15,6 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"reflect"
 	"strings"
@@ -194,12 +193,13 @@ func (r *Request) QueryValues(name string) []string {
 // Scheme reports the scheme the original client used: "http" or "https".
 //
 // If the request arrived over TLS directly, Scheme returns "https". Otherwise,
-// forwarded scheme headers are considered only when the immediate peer
-// RemoteAddr is configured as a trusted proxy on the App. Untrusted peers cannot
-// influence the result.
+// when the immediate peer is a trusted proxy of the App ([WithTrustedProxies]),
+// it is what the peer wrote to the scheme header: X-Forwarded-Proto, or the one
+// [WithSchemeHeader] names. No other header is read, and an untrusted peer
+// cannot influence the result.
 //
-// Only "http" and "https" are returned. Invalid forwarded header values fall
-// back to the underlying transport.
+// Only "http" and "https" are returned. A header value that is neither falls
+// back to the underlying transport, and so does a header sent twice.
 func (r *Request) Scheme() string {
 	if r == nil {
 		return "http"
@@ -208,26 +208,24 @@ func (r *Request) Scheme() string {
 		return r.cachedScheme
 	}
 
-	var trustedProxies []netip.Prefix
-	if r.app != nil {
-		trustedProxies = r.app.trustedProxies
-	}
-	r.cachedScheme = internalproxy.Scheme(r.Request, trustedProxies)
+	r.cachedScheme = r.proxyTrust().Scheme(r.Request)
 	r.cachedSchemeSet = true
 	return r.cachedScheme
 }
 
 // RealIP returns the address of the original client.
 //
-// When the immediate peer RemoteAddr is trusted, RealIP walks the proxy
-// chain — the RFC 7239 Forwarded header's for= parameters first, then
-// X-Forwarded-For — from right to left, skipping trusted proxy hops and
-// returning the first untrusted address. If neither yields a usable value,
-// X-Real-IP is used. If the peer is untrusted, all forwarded headers are
+// When the immediate peer is a trusted proxy of the App ([WithTrustedProxies]),
+// the address is read from one header: X-Forwarded-For, or the one
+// [WithClientIPHeader] names. A proxy chain is walked from right to left,
+// skipping trusted proxies, to the first address that is not one; an entry that
+// is no address ends the walk at the last address reached. A header that names
+// no client yields the peer's address, and an untrusted peer's headers are
 // ignored.
 //
-// The returned value is an IP address only for parseable addresses. If
-// RemoteAddr itself is unparseable, RealIP falls back to RemoteAddr verbatim.
+// The returned value is an IP address without a port or zone, unless the peer
+// itself has none: a peer connected through a Unix socket is "@", and an
+// unparseable RemoteAddr is returned verbatim.
 func (r *Request) RealIP() string {
 	if r == nil {
 		return ""
@@ -236,13 +234,18 @@ func (r *Request) RealIP() string {
 		return r.cachedRealIP
 	}
 
-	var trustedProxies []netip.Prefix
-	if r.app != nil {
-		trustedProxies = r.app.trustedProxies
-	}
-	r.cachedRealIP = internalproxy.RealIP(r.Request, trustedProxies)
+	r.cachedRealIP = r.proxyTrust().RealIP(r.Request)
 	r.cachedRealIPSet = true
 	return r.cachedRealIP
+}
+
+// proxyTrust returns the App's proxy trust, nil (which trusts no peer) for a
+// Request without an App.
+func (r *Request) proxyTrust() *internalproxy.Trust {
+	if r.app == nil {
+		return nil
+	}
+	return r.app.proxyTrust
 }
 
 // query returns the parsed query values, caching the result for reuse

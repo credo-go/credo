@@ -43,8 +43,12 @@ server:
                                        # programmatic option always wins over its key.
   reload_timeout: "30s"                # Budget for a SIGHUP-triggered app.Reload
   strict_bodies: false                 # true: BindBody rejects unknown JSON members (400)
-  # trusted_proxies:                   # CIDRs allowed to set X-Forwarded-* (empty = none)
-  #   - "10.0.0.0/8"
+  # trusted_proxies:                   # Peers whose forwarded headers are read (empty
+  #   - "10.0.0.0/8"                   # = none); "unix" trusts a Unix-socket peer.
+  # client_ip_header: "X-Real-IP"      # The one header that names the client's address
+  #                                    # (X-Forwarded-For when unset).
+  # scheme_header: "Forwarded"         # The one header that names its scheme
+  #                                    # (X-Forwarded-Proto when unset).
   # tls:                               # Serving HTTPS requires BOTH paths; the pair
   #   cert_file: "/etc/ssl/app.pem"    # rotates when its files change on disk, without
   #   key_file: "/etc/ssl/app.key"     # a signal; a new path takes a restart.

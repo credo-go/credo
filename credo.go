@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"slices"
 
 	"github.com/credo-go/credo/config"
@@ -122,12 +121,12 @@ func New(opts ...Option) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	trustedProxies, err := internalproxy.ParsePrefixes(serverCfg.TrustedProxies)
+	proxyTrust, err := internalproxy.NewTrust(serverCfg.TrustedProxies, serverCfg.ClientIPHeader, serverCfg.SchemeHeader)
 	if err != nil {
-		return nil, fmt.Errorf("credo: invalid trusted proxies: %w", err)
+		return nil, fmt.Errorf("credo: invalid server config: %w", err)
 	}
 	c := buildContainer(o.rawConfig, logger, components)
-	app := assembleApp(&o, serverCfg, c, logger, trustedProxies)
+	app := assembleApp(&o, serverCfg, c, logger, proxyTrust)
 	app.logOut = logOut
 	app.componentLogs = components
 	return app, nil
@@ -195,6 +194,9 @@ func resolveServerConfig(o *appOptions) (serverConfig, error) {
 	if err != nil {
 		return serverConfig{}, fmt.Errorf("credo: invalid server config: %w", err)
 	}
+	if err := o.checkHeaderNames(); err != nil {
+		return serverConfig{}, err
+	}
 	o.overlayServer(&cfg)
 	applyServerDefaults(&cfg)
 	if err := validateServerConfig(&cfg); err != nil {
@@ -223,7 +225,7 @@ func assembleApp(
 	serverCfg serverConfig,
 	c *di.Container,
 	logger *slog.Logger,
-	trustedProxies []netip.Prefix,
+	proxyTrust *internalproxy.Trust,
 ) *App {
 	app := &App{
 		logger: logger,
@@ -234,10 +236,10 @@ func assembleApp(
 			redirectTrailingSlash: serverCfg.RedirectTrailingSlash == nil || *serverCfg.RedirectTrailingSlash,
 		},
 		appRequest: appRequest{
-			debug:          o.debug || serverCfg.Debug,
-			strictBodies:   o.strictBodies || serverCfg.StrictBodies,
-			jsonOpts:       jsonv2.JoinOptions(append([]jsonv2.Options{defaultJSONOptions}, o.jsonOptions...)...),
-			trustedProxies: trustedProxies,
+			debug:        o.debug || serverCfg.Debug,
+			strictBodies: o.strictBodies || serverCfg.StrictBodies,
+			jsonOpts:     jsonv2.JoinOptions(append([]jsonv2.Options{defaultJSONOptions}, o.jsonOptions...)...),
+			proxyTrust:   proxyTrust,
 		},
 		appHealth: appHealth{
 			healthEngine: internalhealth.NewEngine(defaultHealthCheckTimeout),

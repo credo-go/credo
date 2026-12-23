@@ -62,7 +62,7 @@ func TestKeyFromContext(t *testing.T) {
 		{
 			name: "raw remote addr",
 			req:  httptestRequest("client-name"),
-			want: "client-name",
+			err:  true,
 		},
 		{
 			name: "empty remote addr",

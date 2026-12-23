@@ -33,6 +33,8 @@ type referenceConfig struct {
 		Debug                 bool
 		StrictBodies          bool
 		TrustedProxies        []string
+		ClientIPHeader        string
+		SchemeHeader          string
 		TLS                   struct {
 			CertFile string
 			KeyFile  string

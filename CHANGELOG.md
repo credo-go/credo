@@ -23,6 +23,8 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - With `app.UseDecompress`, a handler that hijacks the connection no longer has its request body closed under it, which could end the process.
 - A form, multipart or query bind into a type that embeds itself no longer overflows the stack, which ended the process; an embedded struct tagged `form:"-"` or `query:"-"` is skipped with its fields.
 - **BREAKING (behavior): a static file has one path under its prefix.** An empty or `.` segment, a slash sent as `%2F` and a trailing slash on a file answer 404, and so does, on Windows, a segment that ends in a dot or a space; the path was cleaned after routing, so another spelling could pass by a guard on a subtree. `StaticRoute.BuildURI` returns an error for a path static serving refuses.
+- **BREAKING (behavior): the client's address and scheme come from one named header each**: `server.client_ip_header` / `WithClientIPHeader` (`X-Forwarded-For` by default) and `server.scheme_header` / `WithSchemeHeader` (`X-Forwarded-Proto`). `Forwarded`, `X-Real-IP`, `X-Forwarded-Ssl` and `Front-End-Https` are read only when named: a proxy passes on a header it does not write, so a client could choose its own address. In a proxy chain a port is removed, and an entry that is no address ends the walk instead of being skipped.
+- `server.trusted_proxies` accepts `unix`, which trusts a proxy connected through a Unix socket. **BREAKING (behavior):** the rate limiter's default key refuses a client without an IP address with a 500, where all such clients shared one budget.
 
 ## [0.28.0] - 2026-12-23
 

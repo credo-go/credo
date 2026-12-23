@@ -4,12 +4,12 @@ import (
 	"crypto/tls"
 	jsonv2 "encoding/json/v2"
 	"net/http"
-	"net/netip"
 	"sync"
 	"sync/atomic"
 
 	"github.com/credo-go/credo/internal/di"
 	internalhealth "github.com/credo-go/credo/internal/health"
+	internalproxy "github.com/credo-go/credo/internal/proxy"
 )
 
 // App's fields are grouped by subsystem. Each group is a struct embedded in
@@ -205,8 +205,8 @@ type appRequest struct {
 	// profile of every framework error body; joined once at construction.
 	errorJSONOpts jsonv2.Options
 
-	// trustedProxies contains parsed CIDR ranges allowed to influence forwarded headers.
-	trustedProxies []netip.Prefix
+	// proxyTrust says which peers may name the client, and in which headers.
+	proxyTrust *internalproxy.Trust
 }
 
 // appHealth holds the health feature: the check engine, whether UseHealth was
