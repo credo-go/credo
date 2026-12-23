@@ -36,7 +36,18 @@ type Probe struct {
 type probeFlight struct {
 	started time.Time
 	done    chan struct{}
+	failed  func(Result)
 	result  Result
+}
+
+// report tells the flight's starter that it failed. It runs outside every
+// request, where a panicking log handler would end the process.
+func (f *probeFlight) report(result Result) {
+	if f.failed == nil || result.Status == "up" {
+		return
+	}
+	defer func() { _ = recover() }()
+	f.failed(result)
 }
 
 // NewProbe creates a stable probe for check.
@@ -50,7 +61,13 @@ func NewProbe(check func(context.Context) Result) *Probe {
 // applies its own timeout as a maximum wait. The callback context is detached
 // from the first waiter's cancellation, so one canceled HTTP request cannot
 // invalidate a flight already shared by another readiness request.
-func (p *Probe) Run(ctx context.Context, timeout time.Duration) Result {
+//
+// failed, which may be nil, is told the result of a failing flight this call
+// started, whether or not this call still waits. It is called on the flight's
+// goroutine: before a caller receives the flight's result, and beside a caller
+// whose own wait ends at the deadline.
+// Callers that join a flight are not told, so each failing run is reported once.
+func (p *Probe) Run(ctx context.Context, timeout time.Duration, failed func(Result)) Result {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -67,7 +84,7 @@ func (p *Probe) Run(ctx context.Context, timeout time.Duration) Result {
 	waiterCtx, cancelWait := context.WithTimeout(ctx, timeout)
 	defer cancelWait()
 
-	flight := p.joinOrStart(ctx, timeout)
+	flight := p.joinOrStart(ctx, timeout, failed)
 	select {
 	case <-flight.done:
 		return flight.result
@@ -76,7 +93,7 @@ func (p *Probe) Run(ctx context.Context, timeout time.Duration) Result {
 	}
 }
 
-func (p *Probe) joinOrStart(ctx context.Context, timeout time.Duration) *probeFlight {
+func (p *Probe) joinOrStart(ctx context.Context, timeout time.Duration, failed func(Result)) *probeFlight {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -87,6 +104,7 @@ func (p *Probe) joinOrStart(ctx context.Context, timeout time.Duration) *probeFl
 	flight := &probeFlight{
 		started: time.Now(),
 		done:    make(chan struct{}),
+		failed:  failed,
 	}
 	p.flight = flight
 
@@ -108,10 +126,13 @@ func (p *Probe) execute(flight *probeFlight, ctx context.Context, cancel context
 		// result, whatever the callback reported.
 		result.Latency = time.Since(flight.started)
 		cancel()
+		flight.report(result)
 		p.complete(flight, result)
 	case <-ctx.Done():
 		cancel()
-		p.publishRetained(flight, failureResult(ctx.Err(), time.Since(flight.started)))
+		result := failureResult(ctx.Err(), time.Since(flight.started))
+		flight.report(result)
+		p.publishRetained(flight, result)
 
 		// Do not clear the flight at the deadline. A non-cooperative callback
 		// is still running, and clearing here would let every new probe start

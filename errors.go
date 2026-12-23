@@ -5,9 +5,11 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
+	"strings"
 
 	"github.com/credo-go/credo/fault"
 	internalfaultstatus "github.com/credo-go/credo/internal/faultstatus"
@@ -653,6 +655,9 @@ func (app *App) renderError(ctx *Context, info *ErrorInfo) {
 		if err := writeRenderedError(ctx, info.Status, body); err != nil {
 			ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelError,
 				"credo: failed to write error response", slog.Any("error", err))
+			if !ctx.Response().Committed() && !ctx.Response().Hijacked() {
+				defaultRenderError(ctx, info)
+			}
 		}
 		return
 	}
@@ -663,8 +668,9 @@ func writeRenderedError(ctx *Context, status int, body any) error {
 	if ctx.Response().Header().Get("Content-Type") == "" {
 		ctx.Response().Header().Set("Content-Type", "application/json; charset=utf-8")
 	}
-	ctx.Response().WriteHeader(status)
-	return jsonv2.MarshalWrite(ctx.Response(), body, ctx.app.jsonOptions())
+	return ctx.Response().encode(status, func(w io.Writer) error {
+		return jsonv2.MarshalWrite(w, body, ctx.app.jsonOptions())
+	})
 }
 
 // classifyError converts an error into normalized [ErrorInfo].
@@ -789,26 +795,36 @@ func safeInternalErrorInfo() *ErrorInfo {
 	}
 }
 
-// defaultRenderError writes Credo's default JSON error envelope.
+// defaultRenderError writes Credo's default JSON error envelope. One whose
+// details or violations cannot be encoded, such as client input that is not
+// UTF-8, is written without them, so the client still reads the code.
 func defaultRenderError(ctx *Context, info *ErrorInfo) {
 	if err := writeDefaultError(ctx, info); err != nil {
 		ctx.recordLogger().LogAttrs(ctx.Request().Context(), slog.LevelError,
 			"credo: failed to write error response", slog.Any("error", err))
+		if !ctx.Response().Committed() && !ctx.Response().Hijacked() {
+			_ = writeDefaultError(ctx, &ErrorInfo{
+				Status:  info.Status,
+				Code:    info.Code,
+				Message: strings.ToValidUTF8(info.Message, "\uFFFD"),
+			})
+		}
 	}
 }
 
 func writeDefaultError(ctx *Context, info *ErrorInfo) error {
 	ctx.Response().Header().Set("Content-Type", "application/json; charset=utf-8")
-	ctx.Response().WriteHeader(info.Status)
-	return jsonv2.MarshalWrite(ctx.Response(), ErrorResponse{
-		Success: false,
-		Error: ErrorBody{
-			Code:       info.Code,
-			Message:    info.Message,
-			Details:    info.Details,
-			Violations: info.Violations,
-		},
-	}, ctx.app.errorJSONOptions())
+	return ctx.Response().encode(info.Status, func(w io.Writer) error {
+		return jsonv2.MarshalWrite(w, ErrorResponse{
+			Success: false,
+			Error: ErrorBody{
+				Code:       info.Code,
+				Message:    info.Message,
+				Details:    info.Details,
+				Violations: info.Violations,
+			},
+		}, ctx.app.errorJSONOptions())
+	})
 }
 
 // resolveErrorMessage looks the effective key up in the catalog, then falls

@@ -395,6 +395,12 @@ The error's message names the rule, its culprit and the remedy, `PageWithCount`.
 
 A `BeforeAppendModel` hook keeps the automatic total: on a SELECT, Bun calls it only for values already in the destination, `Page` scans into an empty slice of its own, and `Count` runs no hook. A `BeforeSelect` hook is the case the wrapper cannot count, because it may change the data query in a way Bun's count would not see.
 
+`Exists` does not run a `BeforeSelect` hook either, and returns an error for such a model:
+
+```go
+ok, err := db.Select().TableExpr("projects").ApplyFilter(forTenant(id)).Exists(ctx)
+```
+
 On MySQL, Bun counts a grouped or `DISTINCT` query through a CTE, which requires unique output names. If such a count returns `ER_DUP_FIELDNAME` (1060), Credo wraps it with `sqldb.ErrUnsupportedCountQuery` and keeps the driver cause; give the projection's columns unique aliases. A 1060 from any other statement passes through unchanged. Keep the retained cause for logs and diagnostics; never render raw driver messages directly to HTTP clients.
 
 #### Paging with your own count

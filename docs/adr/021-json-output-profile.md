@@ -21,6 +21,12 @@ The Duration row is the hard constraint. Go issue 71631 was closed deliberately:
 
 ## Decision
 
+### The status waits for the encoding
+
+`Response.JSON` holds the first 32 KiB of the body, in a pooled buffer, and commits the status when the value is encoded or the body outgrows them. A value that fails to encode before that leaves the response uncommitted, so the error pipeline answers, where the client used to read a 200 with an empty body. `Response.XML` and the error bodies follow the same rule; an error body that cannot be encoded falls back to the default envelope, without its details and violations when those are the fault, under the same status and code.
+
+Rejected: encoding every body into memory first. It would also catch a fault late in a large body, at the price of a second copy of a large response in memory. Rejected: committing with the first byte the encoder writes. `encoding/json/v2` writes whenever its own pooled buffer is three quarters full, which may be after 48 bytes, so whether a client reads a 500 or a cut 200 would depend on earlier requests.
+
 ### One profile per application, applied at every framework encode site
 
 `Response.JSON`, renderer-returned JSON, and the default error writer encode through `jsonv2.MarshalWrite` with one application-level options value: json/v2's defaults plus `Deterministic(true)` (sorted map keys) and `FormatDurationAsNano(true)` (a Duration as integer nanoseconds).

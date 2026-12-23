@@ -36,8 +36,8 @@ These hold for an App built with `credo.New()` and no option that changes them.
 ### Forwarded headers and logs
 
 - Forwarded headers are ignored until the immediate peer is in `server.trusted_proxies`. Then one header names the client's address and one its scheme, `X-Forwarded-For` and `X-Forwarded-Proto` unless the configuration names others, and no other is read; an entry that is no address ends the walk along a proxy chain. `RealIP`, `Scheme`, HSTS, the rate limiter's default key and the access log's `remote_addr` all read through that one check ([proxy trust guide](guides/proxy-trust.md)).
-- A `*config.Config` formats as metadata only, a reload logs key names and never values, and the automatic configuration load records the files it read, never a key or a value ([config spec](specs/config.md)).
-- The access record carries the path without its query string. `httpclient` logs each attempt's URL without its query string and userinfo ([httpclient spec](specs/httpclient.md)).
+- A `*config.Config` formats as metadata only, a reload logs key names and never values, and the automatic configuration load records the files it read, never a key or a value ([config spec](specs/config.md)). A malformed file is reported by its line and the kind of fault. A type's own `UnmarshalText` error is reported as the type wrote it, so a type that decodes a secret must not quote its input.
+- The access record carries the path without its query string. `httpclient` logs each attempt's URL without its query string and userinfo; the error its call returns still carries the full URL, as net/http's does, and reaches the log when a handler returns it ([httpclient spec](specs/httpclient.md#a-returned-error-carries-the-url)).
 - An incoming request ID is kept only when it is at most 64 characters of safe header and log characters, else a new one is generated; a credential header (`Authorization`, `Proxy-Authorization`, `Cookie`) cannot be configured as the request ID header, since the ID is echoed on the response and written to every record.
 
 ### WebSocket

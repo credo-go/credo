@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"time"
 	"unicode/utf8"
 	"uuid"
 )
@@ -16,7 +17,8 @@ var emailRegex = regexp.MustCompile(`^[a-zA-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+
 func Required[T comparable]() Rule[T] {
 	return funcRule[T](func(value T) error {
 		var zero T
-		if value == zero {
+		t, isTime := any(value).(time.Time)
+		if value == zero || isTime && t.IsZero() {
 			return newRuleError("required", "is required", nil)
 		}
 		return nil

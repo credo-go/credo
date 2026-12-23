@@ -2,6 +2,8 @@ package credo
 
 import (
 	"encoding"
+	"errors"
+	"math"
 	"mime/multipart"
 	"net/url"
 	"reflect"
@@ -245,6 +247,9 @@ func setScalarField(field reflect.Value, kind reflect.Kind, name, val string) er
 
 	case reflect.Float32, reflect.Float64:
 		n, err := strconv.ParseFloat(val, floatBitSize(kind))
+		if err == nil && (math.IsNaN(n) || math.IsInf(n, 0)) {
+			err = errors.New("the value is not a finite number")
+		}
 		if err != nil {
 			return &BindError{Reason: BindReasonTypeMismatch, Field: name,
 				Expected: "number", Internal: err}

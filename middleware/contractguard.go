@@ -62,9 +62,10 @@ var (
 	// non-empty.
 	MetaRequireQuery = credo.NewKey[[]string]("require_query")
 
-	// MetaAPIVersion lists the acceptable API versions. The request version is
-	// read from the configured header (default "X-API-Version"), falling back
-	// to a "version" route parameter (e.g. /v{version}/...).
+	// MetaAPIVersion lists the acceptable API versions. On a route with a
+	// "version" parameter (/v{version}/...) that parameter is the request's
+	// version, and a version header that names another one is refused too;
+	// on any other route the header is (default "X-API-Version").
 	MetaAPIVersion = credo.NewKey[[]string]("api_version")
 
 	// MetaScope lists scopes the request must satisfy (all of them). It is
@@ -265,11 +266,14 @@ func checkRequireQuery(ctx *credo.Context, names []string) error {
 }
 
 func checkAPIVersion(ctx *credo.Context, header string, allowed []string) error {
-	got := ctx.Request().Header.Get(header)
+	// The handler reads the parameter, so the guard judges it: a header must
+	// not vouch for a path it disagrees with.
+	named := ctx.Request().Header.Get(header)
+	got := ctx.Request().RouteParam("version")
 	if got == "" {
-		got = ctx.Request().RouteParam("version")
+		got = named
 	}
-	if got != "" && slices.Contains(allowed, got) {
+	if got != "" && (named == "" || named == got) && slices.Contains(allowed, got) {
 		return nil
 	}
 	return credo.NewHTTPError(http.StatusBadRequest, "unsupported_api_version")

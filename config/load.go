@@ -143,7 +143,7 @@ func parseConfig(data []byte, format string) (map[string]any, error) {
 		// silently taking the last value.
 		var out map[string]any
 		if err := jsonv2.Unmarshal(data, &out); err != nil {
-			return nil, err
+			return nil, jsonFault(data, err)
 		}
 		return out, nil
 	case FormatYAML, "yml":
@@ -166,13 +166,13 @@ func parseYAML(data []byte) (map[string]any, error) {
 		if errors.Is(err, io.EOF) {
 			return map[string]any{}, nil
 		}
-		return nil, err
+		return nil, yamlFault(err)
 	}
 	var next yaml.Node
 	switch err := dec.Decode(&next); {
 	case errors.Is(err, io.EOF):
 	case err != nil:
-		return nil, err
+		return nil, yamlFault(err)
 	default:
 		return nil, errors.New("yaml: a config file holds one document; found another after the first")
 	}

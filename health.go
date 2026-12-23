@@ -216,11 +216,13 @@ func (app *App) contributedReadinessFunc() internalhealth.ReadinessFunc {
 
 // livenessHandler returns 200/503 with a JSON status body.
 func (app *App) livenessHandler(ctx *Context) error {
-	status, checks := app.healthEngine.CheckLiveness(ctx.Request().Context())
+	status, _ := app.healthEngine.CheckLiveness(ctx.Context())
+	if err := ctx.Context().Err(); err != nil {
+		return err // the client left, which says nothing about the checks
+	}
 	code := http.StatusOK
 	if status != "up" {
 		code = http.StatusServiceUnavailable
-		app.logFailedChecks("liveness", checks)
 	}
 	return ctx.Response().JSON(code, map[string]string{"status": status})
 }
@@ -236,14 +238,14 @@ func (app *App) readinessHandler(ctx *Context) error {
 		return ctx.Response().JSON(http.StatusServiceUnavailable, map[string]string{"status": "shutting_down"})
 	}
 
-	status, checks := app.healthEngine.CheckReadiness(ctx.Request().Context(), app.contributedReadinessFunc())
+	status, checks := app.healthEngine.CheckReadiness(ctx.Context(), app.contributedReadinessFunc())
+	if err := ctx.Context().Err(); err != nil {
+		return err // the client left, which says nothing about the checks
+	}
 	code := http.StatusOK
 	if status == "down" {
 		code = http.StatusServiceUnavailable
 	}
-	// A failing entry is logged whenever an execution finds it failing, an
-	// optional one while readiness answers degraded included.
-	app.logFailedChecks("readiness", checks)
 
 	checksMap := make(map[string]any, len(checks))
 	for _, c := range checks {
@@ -261,13 +263,11 @@ func (app *App) readinessHandler(ctx *Context) error {
 	return ctx.Response().JSON(code, body)
 }
 
-// logFailedChecks logs failing health checks so operators keep the error
-// detail even when it is masked from the HTTP response.
-func (app *App) logFailedChecks(kind string, checks []internalhealth.CheckResult) {
-	for _, c := range checks {
-		if c.Status != "up" {
-			app.logger.Warn("credo: health check failed",
-				"kind", kind, "check", c.Name, "error", c.Error, "latency", c.Latency)
-		}
-	}
+// logFailedCheck logs a run of a health check that failed, an optional one
+// included, so operators keep the error detail even when it is masked from the
+// HTTP response. The engine calls it once per run, however many requests share
+// the run.
+func (app *App) logFailedCheck(kind string, c internalhealth.CheckResult) {
+	app.logger.Warn("credo: health check failed",
+		"kind", kind, "check", c.Name, "error", c.Error, "latency", c.Latency)
 }

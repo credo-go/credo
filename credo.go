@@ -258,6 +258,7 @@ func assembleApp(
 			configureServer:      o.configureServer,
 		},
 	}
+	app.healthEngine.OnFailure(app.logFailedCheck)
 	app.errorJSONOpts = jsonv2.JoinOptions(app.jsonOpts, jsonv2.Deterministic(true))
 	if !o.disableRecover {
 		app.recover = newRecoverFeature(o.recoverCfg)

@@ -119,6 +119,11 @@ func (ri RouteInfo) GetMeta[T any](key Key[T]) (T, bool) {
 // empty catch-all value is valid: the catch-all matches an empty rest, so
 // "/files/{path...}" with "" builds "/files/".
 //
+// It returns an error, too, for a path with a "." or ".." segment, from a value
+// or from a value joined with static text: a client removes such a segment
+// before it sends the request (RFC 3986, section 5.2.4), so the URL would name
+// another path.
+//
 // The result is a path that stands alone as a reference, in a Location header
 // or a link, so BuildURI also returns an error when the path it built begins
 // with "//": a client reads such a reference as a host and a path, not as a

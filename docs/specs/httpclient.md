@@ -137,3 +137,17 @@ The package writes no `traceparent` and creates no span. Tracing an outbound cal
 7. **Plain DI registration** — an outbound client sits at an application boundary, so the application constructs it and binds it: `app.ProvideValue[*http.Client]`, or a wrapper type per client when it needs several. No `app.HTTPClient()` sugar.
 8. **QUERY redirect policy at the client seam** — retry without redirect correctness would still permit a silent method change. A small `CheckRedirect` policy restores only QUERY's method, replayable body, and body headers; a custom redirect transport would duplicate security-sensitive stdlib behavior.
 9. **`Retry-After` honored within the configured bound** — a server that names its wait is retried no sooner than it asks, so the retry is not spent while it is still unavailable. A wait beyond `MaxDelay` or the request's deadline is not taken: the caller gets the 503 at once and decides. Rejected: honoring any value, which lets a server hold a request for as long as it names; ignoring the header, which retries before the server is back.
+
+### A returned error carries the URL
+
+The error of a failed call is net/http's `*url.Error`, whose text holds the full URL, query string included (a password in it is masked). `httpclient` returns it unchanged. A handler that returns it writes it to the log, so a caller whose URL carries a secret keeps the cause and drops the URL:
+
+```go
+resp, err := client.Do(req)
+if err != nil {
+    if ue, ok := errors.AsType[*url.Error](err); ok {
+        err = ue.Err // the cause, without the URL
+    }
+    return fmt.Errorf("geocode: %w", err)
+}
+```

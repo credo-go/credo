@@ -133,7 +133,7 @@ These keys are read by framework features and framework middleware. Application 
 | `middleware.MetaMaxBody` | `credo.Key[int64]` (bytes) | `ContractGuard` — 413 over the per-route cap |
 | `middleware.MetaRequireHeaders` | `credo.Key[[]string]` | `ContractGuard` — 400 if a header is missing |
 | `middleware.MetaRequireQuery` | `credo.Key[[]string]` | `ContractGuard` — 400 if a query param is missing |
-| `middleware.MetaAPIVersion` | `credo.Key[[]string]` | `ContractGuard` — 400 on version mismatch |
+| `middleware.MetaAPIVersion` | `credo.Key[[]string]` | `ContractGuard` — 400 on version mismatch. On a route with a `version` parameter the parameter is judged, and a version header that differs from it is refused; on any other route the header is |
 | `middleware.MetaScope` | `credo.Key[[]string]` | `ContractGuard` — 403 (requires `ScopeChecker`) |
 
 A value of another type does not compile, so the guard never meets a contract it cannot read: a named type converts where the contract is declared (`[]string{string(scope)}`), and a byte count is an `int64`. The request ID is a typed key that stays unexported; `c.RequestID()` reads it.

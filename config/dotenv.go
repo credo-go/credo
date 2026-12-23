@@ -38,7 +38,7 @@ func parseDotenv(data []byte) (map[string]string, error) {
 		// Split on the first "=" separator.
 		key, val, ok := strings.Cut(line, "=")
 		if !ok {
-			return nil, fmt.Errorf("line %d: missing '=' in %q", i+1, line)
+			return nil, fmt.Errorf("line %d: missing '='; write each entry as KEY=VALUE on one line", i+1)
 		}
 
 		key = strings.TrimSpace(key)
