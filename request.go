@@ -60,6 +60,10 @@ type Request struct {
 	paramsMap      map[string]string
 	paramsMapValid bool
 
+	// encodedSlash reports that the matched catch-all's value holds a slash
+	// that was sent as "%2F". Static serving refuses such a path.
+	encodedSlash bool
+
 	// cachedQuery is lazy-parsed from URL.Query() on first access, and parsed
 	// again when URL.RawQuery is no longer cachedRawQuery, the text it was
 	// parsed from: a rewrite before routing may change the query after a

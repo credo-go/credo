@@ -207,9 +207,10 @@ func (sr *StaticRoute) Middleware(m ...Middleware) *StaticRoute {
 //
 // It returns an error, naming the path and the reason, for a path no URL can
 // represent: one that is not valid UTF-8, which the router answers with 400,
-// and one with a "." or ".." segment, which a client removes before it sends
-// the request (RFC 3986, section 5.2.4), so that the URL would name another
-// file or leave the prefix.
+// one with a "." or ".." segment, which a client removes before it sends the
+// request (RFC 3986, section 5.2.4), so that the URL would name another file or
+// leave the prefix, and one static serving refuses, such as a path with an
+// empty segment or a backslash.
 func (sr *StaticRoute) BuildURI(filePath string) (string, error) {
 	p := strings.TrimLeft(filePath, "/")
 	if !utf8.ValidString(p) {
@@ -220,6 +221,9 @@ func (sr *StaticRoute) BuildURI(filePath string) (string, error) {
 			return "", fmt.Errorf("credo: StaticRoute.BuildURI(%q): the segment %q is a dot-segment, which a client removes "+
 				"before sending (RFC 3986, section 5.2.4), so the URL would not name this file", filePath, seg)
 		}
+	}
+	if reason := internalstatic.Refusal(p); reason != "" {
+		return "", fmt.Errorf("credo: StaticRoute.BuildURI(%q): %s; static serving refuses it", filePath, reason)
 	}
 	base := sr.prefix + "/"
 	if sr.prefix == "/" {
@@ -405,7 +409,8 @@ func newStaticHandler(fsys fs.FS, cfg StaticConfig) Handler {
 	srv := internalstatic.NewServer(fsys, cfg.internal())
 	return func(ctx *Context) error {
 		req := ctx.Request()
-		return mapStaticError(srv.Serve(ctx.Response(), req.Request, ctx.OriginalPath(), req.RouteParam("_static")))
+		filePath := internalstatic.FilePath{Value: req.RouteParam("_static"), EncodedSlash: req.encodedSlash}
+		return mapStaticError(srv.Serve(ctx.Response(), req.Request, ctx.OriginalPath(), filePath))
 	}
 }
 
@@ -414,7 +419,7 @@ func newStaticHandler(fsys fs.FS, cfg StaticConfig) Handler {
 func newStaticIndexHandler(fsys fs.FS, cfg StaticConfig) Handler {
 	srv := internalstatic.NewServer(fsys, cfg.internal())
 	return func(ctx *Context) error {
-		return mapStaticError(srv.Serve(ctx.Response(), ctx.Request().Std(), ctx.OriginalPath(), ""))
+		return mapStaticError(srv.Serve(ctx.Response(), ctx.Request().Std(), ctx.OriginalPath(), internalstatic.FilePath{}))
 	}
 }
 

@@ -22,6 +22,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - A mount at `/` hands its child the path as it was matched: an empty leading segment was dropped, so a guard in the parent judged another path than the one the child served.
 - With `app.UseDecompress`, a handler that hijacks the connection no longer has its request body closed under it, which could end the process.
 - A form, multipart or query bind into a type that embeds itself no longer overflows the stack, which ended the process; an embedded struct tagged `form:"-"` or `query:"-"` is skipped with its fields.
+- **BREAKING (behavior): a static file has one path under its prefix.** An empty or `.` segment, a slash sent as `%2F` and a trailing slash on a file answer 404, and so does, on Windows, a segment that ends in a dot or a space; the path was cleaned after routing, so another spelling could pass by a guard on a subtree. `StaticRoute.BuildURI` returns an error for a path static serving refuses.
 
 ## [0.28.0] - 2026-12-23
 

@@ -569,6 +569,8 @@ func (n *Node[V]) findCatchAll(rctx *RouteContext, method MethodTyp, path string
 	}
 	rctx.Params.Values = append(rctx.Params.Values, value)
 	if h, ok := child.resolveEndpoint(rctx, method); ok {
+		// The canonical path spells its escapes in upper case.
+		rctx.EncodedSlash = strings.Contains(path, "%2F")
 		return h, true
 	}
 	// Method not allowed on catch-all

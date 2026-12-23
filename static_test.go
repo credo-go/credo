@@ -774,7 +774,8 @@ func TestStatic_DecodesCapturedPathOnce(t *testing.T) {
 		{"/static/100%25.txt", http.StatusOK, "percent"},
 		// Two files, different content: the body shows which one was chosen.
 		{"/static/a%252Fb.txt", http.StatusOK, "literal"},
-		{"/static/a%2Fb.txt", http.StatusOK, "nested"},
+		// An encoded slash is data inside a segment, and no file name holds one.
+		{"/static/a%2Fb.txt", http.StatusNotFound, ""},
 		{"/static/a/b.txt", http.StatusOK, "nested"},
 		// Reachable only through a second decode, which no longer happens.
 		{"/static/sub%252Ffile.txt", http.StatusNotFound, ""},
@@ -964,7 +965,7 @@ func TestStaticRoute_BuildURI(t *testing.T) {
 		{"a b/ü.txt", "/assets/a%20b/%C3%BC.txt"},
 		{"100%.txt", "/assets/100%25.txt"},
 		{"q?x#y;z.txt", "/assets/q%3Fx%23y%3Bz.txt"},
-		{"..x/x..", "/assets/..x/x.."},
+		{"..x/..y", "/assets/..x/..y"},
 	}
 	for _, tt := range tests {
 		got, err := sr.BuildURI(tt.path)
@@ -1024,6 +1025,9 @@ func TestStaticRoute_BuildURI_Unrepresentable(t *testing.T) {
 		{"../secret.txt", `credo: StaticRoute.BuildURI("../secret.txt"): the segment ".." is a dot-segment, which a client removes before sending (RFC 3986, section 5.2.4), so the URL would not name this file`},
 		{"css/./app.css", `credo: StaticRoute.BuildURI("css/./app.css"): the segment "." is a dot-segment, which a client removes before sending (RFC 3986, section 5.2.4), so the URL would not name this file`},
 		{"css/..", `credo: StaticRoute.BuildURI("css/.."): the segment ".." is a dot-segment, which a client removes before sending (RFC 3986, section 5.2.4), so the URL would not name this file`},
+		{"css//app.css", `credo: StaticRoute.BuildURI("css//app.css"): the path has an empty segment; static serving refuses it`},
+		{`css\app.css`, `credo: StaticRoute.BuildURI("css\\app.css"): the path holds a backslash; static serving refuses it`},
+		{"css/a\x00.css", `credo: StaticRoute.BuildURI("css/a\x00.css"): the path holds a NUL byte; static serving refuses it`},
 	}
 	for _, tt := range tests {
 		got, err := sr.BuildURI(tt.path)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"testing"
 	"testing/fstest"
 )
@@ -43,32 +44,48 @@ func TestNewCacheContext_SPAFallbackResolvedIndex(t *testing.T) {
 	}
 }
 
-func TestSanitizePath(t *testing.T) {
+func TestServedName(t *testing.T) {
 	tests := []struct {
-		in      string
+		in      FilePath
 		want    string
-		wantErr bool
+		wantErr error
 	}{
-		{"", ".", false},
-		{"css/app.css", "css/app.css", false},
-		{"/css//app.css", "css/app.css", false},
-		{"a/./b", "a/b", false},
-		{"../etc/passwd", "", true},
-		{"a/../../b", "", true},
-		{"a\\b", "", true},
-		{"a\x00b", "", true},
+		{FilePath{}, ".", nil},
+		{FilePath{Value: "css/app.css"}, "css/app.css", nil},
+		{FilePath{Value: "css/"}, "css", nil},
+		{FilePath{Value: "100%.txt"}, "100%.txt", nil},
+		{FilePath{Value: "..."}, "...", nil},
+		{FilePath{Value: "/"}, "", ErrNotFound},
+		{FilePath{Value: "."}, "", ErrNotFound},
+		{FilePath{Value: "./"}, "", ErrNotFound},
+		{FilePath{Value: "/css/app.css"}, "", ErrNotFound},
+		{FilePath{Value: "css//app.css"}, "", ErrNotFound},
+		{FilePath{Value: "css//"}, "", ErrNotFound},
+		{FilePath{Value: "a/./b"}, "", ErrNotFound},
+		{FilePath{Value: "a/b", EncodedSlash: true}, "", ErrNotFound},
+		{FilePath{Value: "../b", EncodedSlash: true}, "", ErrBadRequest},
+		{FilePath{Value: "../etc/passwd"}, "", ErrBadRequest},
+		{FilePath{Value: "a/../../b"}, "", ErrBadRequest},
+		{FilePath{Value: "a\\b"}, "", ErrBadRequest},
+		{FilePath{Value: "a\x00b"}, "", ErrBadRequest},
 	}
 	for _, tt := range tests {
-		got, err := sanitizePath(tt.in)
-		if (err != nil) != tt.wantErr {
-			t.Errorf("sanitizePath(%q) error = %v, wantErr %v", tt.in, err, tt.wantErr)
+		if tt.in.Value == "..." && runtime.GOOS == "windows" {
 			continue
 		}
-		if err != nil && !errors.Is(err, ErrBadRequest) {
-			t.Errorf("sanitizePath(%q) error = %v, want ErrBadRequest", tt.in, err)
+		got, err := servedName(tt.in)
+		if !errors.Is(err, tt.wantErr) || got != tt.want {
+			t.Errorf("servedName(%+v) = %q, %v; want %q, %v", tt.in, got, err, tt.want, tt.wantErr)
 		}
-		if got != tt.want {
-			t.Errorf("sanitizePath(%q) = %q, want %q", tt.in, got, tt.want)
+	}
+}
+
+func TestWindowsAlias(t *testing.T) {
+	for in, want := range map[string]bool{
+		"private.": true, "private ": true, "private. .": true, "a.txt": false, ".well-known": false, "a b": false,
+	} {
+		if got := windowsAlias(in); got != want {
+			t.Errorf("windowsAlias(%q) = %v, want %v", in, got, want)
 		}
 	}
 }
@@ -125,7 +142,7 @@ func TestServerAndFileServer(t *testing.T) {
 		t.Helper()
 		rec := &recorder{ResponseRecorder: httptest.NewRecorder()}
 		req := httptest.NewRequest(http.MethodGet, "/static/"+filePath, nil)
-		if err := srv.Serve(rec, req, "/static/"+filePath, filePath); err != nil {
+		if err := srv.Serve(rec, req, "/static/"+filePath, FilePath{Value: filePath}); err != nil {
 			t.Fatalf("Serve(%q): %v", filePath, err)
 		}
 		return rec
@@ -143,17 +160,17 @@ func TestServerAndFileServer(t *testing.T) {
 
 	rec := &recorder{ResponseRecorder: httptest.NewRecorder()}
 	req := httptest.NewRequest(http.MethodGet, "/missing", nil)
-	if err := srv.Serve(rec, req, "/missing", "missing"); !errors.Is(err, ErrNotFound) {
+	if err := srv.Serve(rec, req, "/missing", FilePath{Value: "missing"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing: err = %v, want ErrNotFound", err)
 	}
 	// The input is already decoded: "%zz" is a file name, not a malformed
 	// escape (net/http rejects that at the HTTP boundary).
-	if err := srv.Serve(rec, req, "/p", "%zz"); !errors.Is(err, ErrNotFound) {
+	if err := srv.Serve(rec, req, "/p", FilePath{Value: "%zz"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing %%zz: err = %v, want ErrNotFound", err)
 	}
 	percent := NewServer(fstest.MapFS{"%zz": {Data: []byte("literal")}}, Config{})
 	rec = &recorder{ResponseRecorder: httptest.NewRecorder()}
-	if err := percent.Serve(rec, req, "/p", "%zz"); err != nil || rec.Body.String() != "literal" {
+	if err := percent.Serve(rec, req, "/p", FilePath{Value: "%zz"}); err != nil || rec.Body.String() != "literal" {
 		t.Errorf("existing %%zz: err = %v, body = %q, want the file", err, rec.Body.String())
 	}
 

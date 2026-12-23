@@ -180,6 +180,7 @@ func (app *App) dispatch(c *Context) error {
 				c.request.addRouteParam(k, v)
 			}
 
+			c.request.encodedSlash = rctx.EncodedSlash
 			c.route = rh.route
 
 			return rh.compiled(c)

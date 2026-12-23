@@ -12,6 +12,7 @@ Each row is one change since v0.28.0: the old call or behavior, then what the ne
 | `validation.SliceLength` and `validation.Each` on one field both reported | Only the size violation: `Each` does not run once an earlier rule of its field failed. Compiles unchanged. |
 | A `form:"-"` or `query:"-"` tag on an embedded struct had no effect | The embedded struct's fields are not bound. Compiles unchanged. |
 | A child mounted at `/` received `//a` as `/a` | It receives `//a`, as a child mounted at a prefix already did. Compiles unchanged. |
+| `/static//css/app.css`, `/static/./app.js`, `/static/css%2Fapp.css` and `/static/app.js/` served the file | 404. Correct the link; build it with `StaticRoute.BuildURI`, which returns an error for such a path. Compiles unchanged. |
 
 ## v0.28.0 at a glance
 

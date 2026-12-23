@@ -19,7 +19,7 @@ These hold for an App built with `credo.New()` and no option that changes them.
 
 - The router matches the path the client sent: no dot-segment is removed and no empty segment is merged, so the handler that serves `/a/../b` is the handler a proxy or guard in front of the App judged for that spelling ([ADR-007](adr/007-router-and-routing.md#the-path-as-received)).
 - Matching runs on one canonical form of the escaped path; an encoded reserved character keeps its meaning as data (`%2F` inside a segment, `%3B` never a `;` delimiter), and a capture that decodes to invalid UTF-8 answers 400 `invalid_path_encoding` ([router spec](specs/router.md#encoded-parameter-values)).
-- Static files refuse a `..` segment, a backslash and a NUL byte with 400, and list no directory unless `Browse` is set. Served from `credo.DirFS`, files are opened through an `os.Root`, which refuses a symlink that leads out of the directory ([static spec](specs/static.md#security)).
+- A static file has one path under its prefix: a `..` segment, a backslash or a NUL byte answers 400, and any other second spelling (an empty or `.` segment, an encoded slash, a trailing slash on a file) 404, so none passes by a guard on the route of that path. Credo lists no directory unless `Browse` is set. Served from `credo.DirFS`, files are opened through an `os.Root`, which refuses a symlink that leads out of the directory ([static spec](specs/static.md#security)).
 
 ### Binding
 
@@ -78,6 +78,7 @@ The JWT authenticator accepts one signing algorithm, HS256 unless `SigningMethod
 - **Queries.** Bun binds the values passed as query arguments; SQL text an application builds itself, through `Apply`, `Unwrap` or a raw expression, is its own.
 - **Sessions.** Credo has no session store and no token-based CSRF; `middleware.CSRF` relies on the browser's `Sec-Fetch-Site`.
 - **Paths judged as strings.** Middleware on `app.PreRouting` sees the path as received, before any match; a decision that depends on the route belongs on `app.Middleware`, where `c.Route()` is known. `ContractGuard` on `PreRouting` fails every request closed for that reason.
+- **A guarded tree inside a public one.** On Windows and macOS file names ignore case and the router does not, so a guard on `/files/private` does not cover `/files/PRIVATE` of a public `Static("/files", …)`. Keep guarded files in a tree of their own, or guard the route that serves both ([static spec](specs/static.md#a-guarded-tree-inside-a-public-one)).
 - **`os.DirFS`.** Static files served from `os.DirFS` instead of `credo.DirFS` follow symlinks out of the directory.
 - **Timing and side channels**, apart from `auth.SecureCompare`, are not considered.
 
