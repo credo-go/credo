@@ -126,13 +126,15 @@ func (m *module) Services(app *credo.App) {
 	app.Alias[trace.TracerProvider, *sdktrace.TracerProvider]()
 	app.ProvideValue[propagation.TextMapPropagator](propagator)
 
+	tracer := provider.Tracer(scopeName)
 	requests := &requestTracer{
-		tracer:     provider.Tracer(scopeName),
+		tracer:     tracer,
 		propagator: propagator,
 		public:     m.cfg.Traces.PublicEndpoint,
 		recordPath: m.cfg.Traces.RecordPath,
 	}
 	app.UseRequestTracer(requests.trace)
+	app.Workers().UseRunTracer(runTracer(tracer))
 }
 
 // Handlers registers nothing.
