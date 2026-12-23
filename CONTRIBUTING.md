@@ -77,6 +77,7 @@ Credo is a multi-module repository. The root module and its nested modules are r
 - `github.com/credo-go/credo` is the root framework module, tagged `vX.Y.Z`.
 - `github.com/credo-go/credo/store/sqldb` is a nested module for the Bun SQL wrapper and its heavier database dependencies, tagged `store/sqldb/vX.Y.Z`.
 - `github.com/credo-go/credo/store/pglisten` is a nested module for the PostgreSQL notification listener, which links pgx, tagged `store/pglisten/vX.Y.Z`.
+- `github.com/credo-go/credo/observability` is a nested module for tracing, which links the OpenTelemetry SDK, tagged `observability/vX.Y.Z`.
 
 The tooling reads the nested modules from one list per file; [Adding a module](#adding-a-module) names them. The `examples/` modules are not released and are not in these lists.
 

@@ -19,6 +19,7 @@ env:
   # The nested modules released in lockstep with the root module, one per
   # line (CONTRIBUTING.md#adding-a-module).
   NESTED_MODULES: |-
+    observability
     store/pglisten
     store/sqldb
 

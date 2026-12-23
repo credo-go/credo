@@ -25,6 +25,7 @@ var maturityByPackage = map[string]string{
 	"fault":                 "beta",
 	"httpclient":            "beta",
 	"middleware":            "beta",
+	"observability":         "experimental",
 	"pagination":            "beta",
 	"store":                 "beta",
 	"store/pglisten":        "beta",

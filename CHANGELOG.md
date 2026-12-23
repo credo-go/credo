@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Credo is pre-1.0: minor (`0.x`) releases may contain breaking changes; when they do, the break is called out explicitly under **Changed** or **Removed**.
 
-The `store/sqldb` and `store/pglisten` submodules are versioned in lockstep with the root module (path-prefixed tags such as `store/sqldb/vX.Y.Z` — see [CONTRIBUTING.md#releasing](CONTRIBUTING.md#releasing)); their changes are recorded here.
+The `store/sqldb`, `store/pglisten` and `observability` submodules are versioned in lockstep with the root module (path-prefixed tags such as `store/sqldb/vX.Y.Z` — see [CONTRIBUTING.md#releasing](CONTRIBUTING.md#releasing)); their changes are recorded here.
 
 The `v0.1.0` section records the initial public development baseline; it was not published as a Git tag. Tagged root and `store/sqldb` releases begin with `v0.2.0`, and `store/pglisten` releases with `v0.28.0`.
 
@@ -12,6 +12,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 | --- | --- |
 | `github.com/credo-go/credo/store/sqldb vX.Y.Z` | `github.com/credo-go/credo vX.Y.Z` |
 | `github.com/credo-go/credo/store/pglisten vX.Y.Z` | `github.com/credo-go/credo vX.Y.Z` |
+| `github.com/credo-go/credo/observability vX.Y.Z` | `github.com/credo-go/credo vX.Y.Z` |
 
 ## [Unreleased]
 
