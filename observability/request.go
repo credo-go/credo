@@ -180,8 +180,8 @@ func splitHostPort(s string) (host string, port int) {
 	return h, int(n)
 }
 
-// clientValue bounds a value the client chose and makes it valid UTF-8: the
-// OTLP exporter refuses a whole batch for one string that is not.
+// clientValue bounds a value the client chose and makes it valid UTF-8,
+// which OTLP's strings are.
 func clientValue(s string) string {
 	if len(s) > maxClientValue {
 		s = s[:maxClientValue]

@@ -16,6 +16,10 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ## [Unreleased]
 
+### Added
+
+- The `observability` module (experimental): an OpenTelemetry span for each request and each run of a scheduled worker, and `trace_id` and `span_id` on the log records written inside one. `observability/observabilitytest` records spans in a test. See the [observability guide](docs/guides/observability.md).
+
 ## [0.29.0] - 2026-12-23
 
 **Security fixes.** This release fixes what a security review of the framework found. The [migration guide](docs/guides/pre-v1-migration.md#v0290-at-a-glance) maps every change.

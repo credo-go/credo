@@ -659,7 +659,7 @@ The values are matched without regard to case, so `CREDO_LOG__LEVEL=DEBUG` overr
 - **The name is the framework's.** An application section called `log` with other keys fails `credo.New()` with the unknown key. Rename it, or build the logger yourself and pass it with `credo.WithLogger`: the section is then not read at all.
 - **The section may come and go.** Without it the logger is a text handler at `info`. A `log` section that first appears in a reload reconfigures the logger, and removing it, or leaving `log:` with nothing under it, returns the logger to the defaults.
 - **Anything else takes `WithLogger`.** Another writer, a source location, attribute rewriting or a handler of your own is a logger you build; the level and format keys do not apply to it.
-- **A wrap keeps the section.** `app.UseLogHandler(wrap)` wraps the handler the App's logger writes through, the section's included, for every logger derived from it; the observability module installs it to add a record's trace. A reload still applies the level and the format beneath the wrap.
+- **A wrap keeps the section.** `app.UseLogHandler(wrap)` wraps the handler the App's logger writes through, the section's included, for every logger derived from it; the [observability module](observability.md) installs it to add a record's trace. A reload still applies the level and the format beneath the wrap.
 
 Sections the application reads itself (`databases.*`, `i18n`, `auth.*`, and your own) are reloadable exactly when the application declares them live with `Section.Live`; a section bound through `Decode` is restart-only, and a reload reports its changed keys.
 

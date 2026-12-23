@@ -519,10 +519,10 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 
 **Source**: Original (wraps OpenTelemetry and the Prometheus client)
 
-A module of its own on the seams the root package has had since v0.28.0. The decisions are in [ADR-014](docs/adr/014-observability.md#the-modules-shape), the delivery in the [plan](docs/plans/observability.md); it blocks no tag. The pub/sub spike (4.1) can start after Part B.
+A module of its own on the seams the root package has had since v0.28.0. The decisions are in [ADR-014](docs/adr/014-observability.md#the-modules-shape), the delivery in the [plan](docs/plans/observability.md); it blocks no tag. The pub/sub spike (4.1) can start.
 
 - [x] Part A: probes and the decision record — no span lost at shutdown, exchanges that stay open, the place of `trace_id` on a record, contexts without a request (2026-12-23)
-- [ ] Part B: the module, the tracer provider and propagation, a span per request and per scheduled run, `trace_id` on log records, the test package
+- [x] Part B: the module, the tracer provider and propagation, a span per request and per scheduled run, `trace_id` on log records, the test package (2026-12-23)
 - [ ] Part C: metrics — the Prometheus registry and `/metrics`, the request histogram, workers, pools and caches, reloads
 - [ ] Part D: spans for outbound HTTP, SQL statements and a networked cache
 
