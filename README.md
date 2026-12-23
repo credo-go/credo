@@ -47,6 +47,7 @@ Credo is **Beta** overall. Shipped packages are usable for real development; the
 | Server WebSocket adapter (`websocket`) | Beta |
 | Observability — structured logging (slog, `credo.Logger(ctx)`) | Beta |
 | Observability — tracing with OpenTelemetry (`observability`) | Experimental |
+| Observability — a span recorder for tests (`observability/observabilitytest`) | Experimental |
 | Observability — metrics (Prometheus) | Planned |
 | pubsub (incl. in-process events) · grpc · openapi · admin server · CLI | Planned |
 

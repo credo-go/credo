@@ -616,6 +616,29 @@ func TestStore(t *testing.T) {
 
 ---
 
+## A Trace in a Test
+
+An application that installs the [observability module](observability.md) hands it a recorder in a test, in the exporter's place. The recorder keeps the spans that ended; a request's has when `ServeHTTP` returns. `AssertNotHas` fails the test for a value found anywhere in a span, which is how to check that an address, a name or a token a request carries is not exported:
+
+```go
+func TestInvoices_TraceHoldsNoAddress(t *testing.T) {
+    rec := observabilitytest.NewRecorder()
+    app := testutil.NewApp(t, testutil.WithModules(
+        observability.New(observability.Config{Traces: observability.TracesConfig{Processor: rec}}),
+        InvoicesModule{},
+    ))
+
+    r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/customers/ada@example.com/invoices", nil)
+    app.ServeHTTP(httptest.NewRecorder(), r)
+
+    request := rec.Span(t, "GET /customers/{email}/invoices")
+    if child := rec.Spans()[0]; child.Parent().SpanID() != request.SpanContext().SpanID() {
+        t.Errorf("the span %q is not a child of the request's", child.Name())
+    }
+    rec.AssertNotHas(t, "ada@example.com")
+}
+```
+
 ## Message Keys
 
 An application with message catalogs has one test that checks the message keys its sources use against them; the [localization guide](localization.md#keys-are-typed-and-checked) lists what it reports:
