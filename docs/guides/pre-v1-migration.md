@@ -20,6 +20,7 @@ Each row is one change since v0.28.0: the old call or behavior, then what the ne
 | An XML body bound into a type without `xml` tags | `BindBody` answers 415. Add an `XMLName` field or `xml` tags to a type that accepts XML, and `xml:"-"` to each of its fields tagged `json:"-"`. Compiles unchanged. |
 | A body without a `Content-Type` was bound as JSON | `BindBody` answers 415: the client sends `Content-Type: application/json`, and so does a test's request. Compiles unchanged. |
 | A `Content-Type` a handler or middleware set reached the error body a custom renderer returned | Set it in the renderer. Compiles unchanged. |
+| A request had the whole shutdown budget | It has three quarters of `WithShutdownTimeout` (or of the `Shutdown` context's deadline) and is cancelled then. Raise the timeout to 4/3 of the slowest request. Compiles unchanged. |
 
 ## v0.28.0 at a glance
 

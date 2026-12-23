@@ -448,6 +448,9 @@ func WithTLSConfig(cfg *tls.Config) Option {
 // tears the whole app down — the same as a failure of the main listener — so a
 // requested redirect can never silently die while the app reports healthy. It
 // does not apply to ServeContext, which serves the caller's listener as-is.
+//
+// The listener answers one request per connection, gives a client 10 seconds to
+// send it, and holds the drain for one second at most.
 func WithHTTPRedirect(addr string) Option {
 	return func(o *appOptions) { o.httpRedirectAddr = addr }
 }
@@ -494,8 +497,9 @@ func WithMaxBodyBytes(n int64) Option {
 // the rollback of a failed or interrupted start. The HTTP drain, the ingress
 // tier and the internal tier share this one absolute budget, spent in order;
 // a component or hook that has not returned by its end is abandoned, and a
-// request still running is cancelled with [ErrShutdownDeadline], then closed
-// one second later (see [App.Shutdown]). Zero (the default) applies a 30s
+// request still running once three quarters of the budget are spent is
+// cancelled with [ErrShutdownDeadline], then closed at most one second later
+// (see [App.Shutdown]). Zero (the default) applies a 30s
 // budget. An explicit Shutdown(ctx) call ignores this and honours the
 // caller's context deadline instead. Can also be set via the
 // server.shutdown_timeout config key.

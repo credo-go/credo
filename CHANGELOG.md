@@ -32,6 +32,8 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - **BREAKING (behavior): `BindBody` answers 415 `content_type_required` to a body without a `Content-Type`**, which it read as JSON.
 - An error response no longer keeps the `Content-Type` and the other body headers a handler set before it returned the error.
 - A directory listing's links begin with `./`, so a file name that reads as a URL stays a link to the file.
+- **BREAKING (behavior): requests have three quarters of the shutdown budget**, 22.5 of the default 30 seconds, and one still running then is cancelled with `ErrShutdownDeadline`. One slow client could keep every stop hook and internal component from being stopped.
+- The `WithHTTPRedirect` listener closes each connection after its response, bounds reading and writing at 10 seconds, and holds the drain for one second at most.
 
 ## [0.28.0] - 2026-12-23
 
