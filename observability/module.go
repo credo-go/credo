@@ -110,6 +110,7 @@ func (m *module) Services(app *credo.App) {
 		app.ProvideValue[propagation.TextMapPropagator](propagator)
 		if m.cfg.Traces.PropagateOnly {
 			app.UseRequestTracer(propagateOnly(propagator))
+			app.UseLogHandler(newLogHandler)
 		}
 		return
 	}
@@ -135,6 +136,7 @@ func (m *module) Services(app *credo.App) {
 	}
 	app.UseRequestTracer(requests.trace)
 	app.Workers().UseRunTracer(runTracer(tracer))
+	app.UseLogHandler(newLogHandler)
 }
 
 // Handlers registers nothing.
