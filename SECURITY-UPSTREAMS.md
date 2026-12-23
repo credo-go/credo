@@ -10,10 +10,10 @@ surfaces so advisories and upgrades reach the correct review path.
 
 | Upstream | Exact baseline | Wrapped by | Automated monitoring | Upgrade gate |
 | --- | --- | --- | --- | --- |
-| [coder/websocket](https://github.com/coder/websocket) | `v1.8.15` (`9c8faad`) | `websocket/` | root Dependabot `gomod` entry and scheduled root `govulncheck ./...` | root test/race/lint CI, including `websocket/upstream_*_conformance_test.go` and the adapter's origin, handshake, real-network, and lifecycle suites |
+| [coder/websocket](https://github.com/coder/websocket) | `v1.8.17` (`a3ffca6`) | `websocket/` | root Dependabot `gomod` entry and scheduled root `govulncheck ./...` | root test/race/lint CI, including `websocket/upstream_*_conformance_test.go` and the adapter's origin, handshake, real-network, and lifecycle suites |
 
 The selected coder/websocket tag states that the protocol engine passes the
-[Autobahn Testsuite](https://github.com/coder/websocket/tree/v1.8.15#readme). Credo treats
+[Autobahn Testsuite](https://github.com/coder/websocket/tree/v1.8.17#readme). Credo treats
 that upstream protocol evidence as tag-scoped: an upgrade PR must record the
 candidate tag/commit and re-run the executable Credo conformance gate above.
 Credo does not claim that the adapter itself has a separate Autobahn report.

@@ -12,7 +12,7 @@ Credo therefore needs an integrated server API without owning RFC 6455 frame par
 
 ### Wrap and pin the protocol engine
 
-Credo imports exact-pinned `github.com/coder/websocket v1.8.15` under its ISC license. The upstream library owns the wire protocol, framing, masking, close handshake, ping/pong, and per-message deflate. Package `websocket` owns the public types, secure defaults, error normalization, logging, admission, and App lifecycle integration. The package stays in the root module: a module of its own waits for a consumer that cannot resolve a version conflict or must keep coder/websocket out of its module graph.
+Credo imports exact-pinned `github.com/coder/websocket v1.8.17` under its ISC license. The upstream library owns the wire protocol, framing, masking, close handshake, ping/pong, and per-message deflate. Package `websocket` owns the public types, secure defaults, error normalization, logging, admission, and App lifecycle integration. The package stays in the root module: a module of its own waits for a consumer that cannot resolve a version conflict or must keep coder/websocket out of its module graph.
 
 The upstream connection is reachable only through `Conn.Unwrap` as an expert escape hatch. It remains borrowed: raw calls do not transfer ownership and bypass Credo's validation, normalized errors, close policy, and logging.
 
@@ -96,7 +96,7 @@ The adapter depends on specific public and handshake behavior of the pinned upst
 
 ## References
 
-- [coder/websocket v1.8.15](https://github.com/coder/websocket/tree/v1.8.15)
+- [coder/websocket v1.8.17](https://github.com/coder/websocket/tree/v1.8.17)
 - [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455.html)
 - [RFC 8441](https://www.rfc-editor.org/rfc/rfc8441.html)
 - [WHATWG WebSockets](https://websockets.spec.whatwg.org/)
