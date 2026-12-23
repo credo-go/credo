@@ -49,7 +49,8 @@ type fieldRules[T any] struct {
 // Once the rules pass, a field whose value implements Validatable is
 // validated by its Validate (nested struct support), and its failures are
 // prefixed with the field's name; a field whose rules fail reports their
-// violations only. A slice or array whose elements implement Validatable, or
+// violations only, and an [Each] rule does not run once a rule before it
+// failed. A slice or array whose elements implement Validatable, or
 // are structs whose pointer does, has each element validated the same way,
 // its failures prefixed with the field's name and the element's index, as in
 // items[0].name. A struct field's or element's Validate runs on the value
@@ -88,6 +89,9 @@ func ValidateStruct(structPtr any, fields ...FieldRules) error {
 
 	var allErrors Violations
 	for _, f := range fields {
+		if allErrors.closed() {
+			break
+		}
 		if err := f.validate(structPtr); err != nil {
 			if internal := collectErrors(&allErrors, err, ""); internal != nil {
 				return internal
@@ -105,14 +109,9 @@ func (f *fieldRules[T]) validate(structPtr any) error {
 	fieldName := resolveFieldName(structPtr, f.ptr)
 
 	if len(f.rules) > 0 {
-		value := *f.ptr
 		var fieldErrors Violations
-		for _, rule := range f.rules {
-			if err := rule.Validate(value); err != nil {
-				if internal := collectErrors(&fieldErrors, err, fieldName); internal != nil {
-					return internal
-				}
-			}
+		if internal := collectRules(&fieldErrors, f.rules, *f.ptr, fieldName); internal != nil {
+			return internal
 		}
 		// A field whose rules fail reports their violations only, so an Each
 		// rule and the element validation below never report one violation
@@ -125,6 +124,33 @@ func (f *fieldRules[T]) validate(structPtr any) error {
 	// Once the rules pass, a value that implements Validatable, or a slice or
 	// array of such values, is validated by its own Validate.
 	return validateNested(fieldName, f.ptr)
+}
+
+// elementRule marks a rule that validates each element of a collection.
+type elementRule interface{ validatesElements() }
+
+// collectRules runs rules on value and appends their failures to dst under
+// fieldPath. An [Each] rule does not run once an earlier rule of the list
+// failed, as a nested Validate does not: a list refused for its length is not
+// walked. It returns the first internal error.
+func collectRules[T any](dst *Violations, rules []Rule[T], value T, fieldPath string) error {
+	start := len(*dst)
+	for _, rule := range rules {
+		if len(*dst) > start {
+			if dst.closed() {
+				return nil
+			}
+			if _, ok := rule.(elementRule); ok {
+				continue
+			}
+		}
+		if err := rule.Validate(value); err != nil {
+			if internal := collectErrors(dst, err, fieldPath); internal != nil {
+				return internal
+			}
+		}
+	}
+	return nil
 }
 
 // Validatable is implemented by types that can validate themselves.
@@ -242,6 +268,9 @@ func validateNested[T any](fieldName string, fieldPtr *T) error {
 func validateElements(fieldName string, rv reflect.Value, mode nestedMode) error {
 	var allErrors Violations
 	for i := range rv.Len() {
+		if allErrors.closed() {
+			break
+		}
 		ev := rv.Index(i)
 		var v Validatable
 		if mode == nestedAddr {

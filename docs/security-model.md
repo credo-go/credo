@@ -13,6 +13,7 @@ These hold for an App built with `credo.New()` and no option that changes them.
 - A request body is read through `http.MaxBytesReader` with a limit of 4 MiB (`server.max_body_bytes`, `WithMaxBodyBytes`); reading past it answers 413. A negative value removes the limit.
 - Request headers must arrive within 10 seconds (`server.read_header_timeout`), which bounds a client that trickles its headers to hold a connection open. The header size and the number of header lines are net/http's defaults (1 MiB, 500 lines) unless `server.max_header_bytes` or `server.max_header_value_count` set them.
 - A body with a `Content-Encoding` other than identity is refused with 415 `unsupported_content_encoding`; Credo decompresses nothing unless the application installs `app.UseDecompress`, whose decompressed size is bounded separately (4 MiB by default) so a small compressed body cannot expand without limit ([context spec](specs/context.md#bindbody), [HTTP features](specs/http-features.md)).
+- A validation reports at most 100 violations, then one closing entry, so neither its work nor its response grows with the number of mistakes in a body ([validation spec](specs/validation.md#limits)).
 
 ### Routing
 

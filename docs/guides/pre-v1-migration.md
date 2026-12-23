@@ -4,7 +4,12 @@
 
 ## Unreleased
 
-No change on `main` since v0.28.0 yet.
+Each row is one change since v0.28.0: the old call or behavior, then what the next release needs.
+
+| v0.28.0 | Next release |
+| --- | --- |
+| A 422 response listed every violation | At most 100, then one entry with code `too_many_violations` and an empty `field`. A client that maps violations to form fields skips an entry without a field. Compiles unchanged. |
+| `validation.SliceLength` and `validation.Each` on one field both reported | Only the size violation: `Each` does not run once an earlier rule of its field failed. Compiles unchanged. |
 
 ## v0.28.0 at a glance
 

@@ -15,6 +15,11 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ## [Unreleased]
 
+### Security
+
+- **BREAKING (behavior): a validation reports at most 100 violations**, then one entry of code `too_many_violations` with an empty field; a field path stops growing at 1 KiB. A small body could otherwise cost gigabytes of allocation or a response many times its size.
+- **BREAKING (behavior): `validation.Each` does not run on a field whose earlier rule failed**, so a list `SliceLength` refuses is not walked.
+
 ## [0.28.0] - 2026-12-23
 
 **Caching, notifications and context loggers.** This release adds the `cache` package, the `store/pglisten` module, defaults for config sections and the telemetry seams v1 freezes, moves loggers into the context in place of `credo.Infra`, and closes a CORS hole. The [migration guide](docs/guides/pre-v1-migration.md#v0280-at-a-glance) maps every change.

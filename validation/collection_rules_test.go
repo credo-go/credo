@@ -160,8 +160,8 @@ func TestMapLength(t *testing.T) {
 	}
 }
 
-// A size rule and Each on one field each report their own violations: the
-// count once on the field, an element's failure on its index.
+// A size rule and Each on one field: the size rule's failure is reported
+// alone, and a list of an accepted size reports its elements by index.
 func TestSliceLength_BesideEach(t *testing.T) {
 	type Order struct {
 		Tags []string `json:"tags"`
@@ -179,14 +179,20 @@ func TestSliceLength_BesideEach(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected validation.Violations, got %T", err)
 	}
-	if len(errs) != 2 {
-		t.Fatalf("len = %d, want 2: %v", len(errs), errs)
+	if len(errs) != 1 || errs[0].Field != "tags" || errs[0].Code != "count" {
+		t.Errorf("violations = %v, want tags/count alone", errs)
 	}
-	if errs[0].Field != "tags" || errs[0].Code != "count" {
-		t.Errorf("errs[0] = %s/%s, want tags/count", errs[0].Field, errs[0].Code)
-	}
-	if errs[1].Field != "tags[1]" || errs[1].Code != "required" {
-		t.Errorf("errs[1] = %s/%s, want tags[1]/required", errs[1].Field, errs[1].Code)
+
+	order.Tags = order.Tags[:2]
+	err = validation.ValidateStruct(order,
+		validation.Field(&order.Tags,
+			validation.SliceLength[string](1, 2),
+			validation.Each(validation.Required[string]()),
+		),
+	)
+	errs, _ = errors.AsType[validation.Violations](err)
+	if len(errs) != 1 || errs[0].Field != "tags[1]" || errs[0].Code != "required" {
+		t.Errorf("violations = %v, want tags[1]/required alone", errs)
 	}
 }
 
