@@ -216,7 +216,7 @@ func Open(cfg *Config, opts ...Option) (*DB, error) {
 	if pingTimeout == 0 {
 		pingTimeout = DefaultPingTimeout
 	}
-	return &DB{
+	db := &DB{
 		db:               bunDB,
 		family:           family,
 		txScope:          store.NewTxScope[bun.IDB](),
@@ -224,7 +224,11 @@ func Open(cfg *Config, opts ...Option) (*DB, error) {
 		pingTimeout:      pingTimeout,
 		logger:           o.logger,
 		optionalStart:    o.optionalStart,
-	}, nil
+	}
+	if o.queryTracer != nil {
+		db.db = bunDB.WithQueryHook(newQueryHook(db, o.queryTracer))
+	}
+	return db, nil
 }
 
 func applyPoolConfig(pool poolConfigurer, cfg *Config) {

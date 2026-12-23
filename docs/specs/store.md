@@ -295,6 +295,14 @@ func WithLogger(l *slog.Logger) Option
 
 The behavior of both is in [Lifecycle of a bound database](#lifecycle-of-a-bound-database).
 
+```go
+// WithQueryTracer gives the DB a tracer that is called for every statement it
+// sends. A nil tracer is ignored.
+func WithQueryTracer(t store.QueryTracer) Option
+```
+
+Its behavior is in [Query Tracer](#query-tracer).
+
 ### Query Builders
 
 Four query builder proxy types wrap Bun's query builders:
@@ -420,7 +428,32 @@ func (db *DB) Query(ctx context.Context, dest any, query string, args ...any) er
 
 7. **Escape hatches make the total the caller's** — `Count` and `Page` fail before I/O with `ErrUnsupportedCountQuery` for a query built with `Apply`, `Unwrap` or a `Relation` callback, whose changes the wrapper cannot see; the caller pages it with `PageWithCount` ([pagination spec](pagination.md#logical-total-and-supported-count-shapes)). Executing a terminal through `Unwrap` bypasses every proxy guarantee.
 
-**Planned observability:** `Open` will take a query tracer, a function type in `store` that the observability module implements ([ADR-014](../adr/014-observability.md#the-modules-shape)); none is installed today. `sqldb` calls it from a query hook on the Bun DB, which will cover proxy queries, native `Client()`/`Conn()` builders, raw SQL, and migrations without duplicating instrumentation in terminal wrappers.
+### Query Tracer
+
+```go
+package store
+
+type QueryTracer func(ctx context.Context, q Query) (queryCtx context.Context, end func(err error))
+
+type Query struct {
+    System    string        // postgresql, mysql, sqlite or other_sql
+    Operation string        // SELECT, BEGIN, SAVEPOINT; "" when unknown
+    Table     string        // "" when unknown
+    Statement func() string // the text without its values, or ""
+}
+```
+
+A `store.QueryTracer` opens the telemetry scope of one statement. The type names no telemetry library, and the [observability module](observability.md#the-statement-span) has an implementation. `sqldb.WithQueryTracer` installs it as a query hook on the Bun DB, so it sees every statement whichever way it is sent: the proxies, `Conn` and `Client` builders, raw SQL, the statements that load a relation, migrations, and the `BEGIN`, `COMMIT`, `ROLLBACK` and savepoints of `InTx`. A ping is no statement. Without a tracer no hook is installed.
+
+The tracer is called before the statement is sent, with the call's context, and the driver receives the context it returns. `end` is called when the statement has answered, with the error `sqldb` classified. `sql.ErrNoRows` is an answer and ends the scope with nil, and so does the `ROLLBACK` of a transaction that `database/sql` has already rolled back because its context ended. A panic of the tracer or of `end` is logged at Error (`sqldb: query tracer panicked`), and the statement goes on.
+
+**No field holds a value.** Bun formats a statement with its values in place, so `Statement` builds it a second time with Bun's placeholder generator, and then replaces every string and number literal that is left with a question mark: the key list of a relation's query, a soft delete's time, `LIMIT` and `OFFSET`, and what the application wrote into its SQL. Three rules follow.
+
+- The text shows the statement's shape. It is not the text that was sent: an alias or the quoting may differ, and a savepoint's random name is left out.
+- A text whose values cannot be told from the rest is `""`: one with a comment to the end of a line, a dollar-quoted string, a backslash in a string, or a quote that does not close.
+- `Table` is the first table of a builder's query. An expression that is no plain table has none, and neither has raw SQL.
+
+A second build costs about what the first did. `Statement` is therefore a function: a tracer calls it only for a scope that is recorded, and before it returns. A statement of an in-memory SQLite costs 4 allocations and about 0.5 KB more with a tracer that does not ask for the text, and 12 and 1.3 KB with one that does.
 
 ### TX Management
 

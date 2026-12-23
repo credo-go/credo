@@ -1,6 +1,6 @@
 # ADR-014: Observability
 
-**Status:** Accepted; tracing and metrics implemented in the `observability` module, the spans of outbound calls and SQL statements decided and not implemented yet **Date:** 2026-03-01 **Depends on:** ADR-004, ADR-010 **Related:** ADR-001, ADR-002, ADR-009 **Specification:** [Observability module](../specs/observability.md), [HTTP features](../specs/http-features.md#observability-contract), [HTTP client](../specs/httpclient.md#trace-propagation), [DI container](../specs/container.md) **Guide:** [Observability guide](../guides/observability.md), [Middleware guide](../guides/middleware.md)
+**Status:** Accepted; tracing and metrics implemented in the `observability` module, with the spans of outbound calls, SQL statements and networked caches **Date:** 2026-03-01 **Depends on:** ADR-004, ADR-010 **Related:** ADR-001, ADR-002, ADR-009 **Specification:** [Observability module](../specs/observability.md), [HTTP features](../specs/http-features.md#observability-contract), [HTTP client](../specs/httpclient.md#trace-propagation), [DI container](../specs/container.md) **Guide:** [Observability guide](../guides/observability.md), [Middleware guide](../guides/middleware.md)
 
 ## Context
 
@@ -101,7 +101,7 @@ Rejected:
 
 ### The module's shape
 
-Decided on 2026-12-23 with the module of the spike above moved onto the seams that shipped (OpenTelemetry Go v1.48.0, Go 1.27.3). The delivery is in the [plan](../plans/observability.md): tracing first, then metrics, then the spans of what a request waits for.
+Decided on 2026-12-23 with the module of the spike above moved onto the seams that shipped (OpenTelemetry Go v1.48.0, Go 1.27.3).
 
 **A span does not carry the content of a request.** A trace is exported to a system that a log record may never reach. A span therefore holds no error text, query, body, route parameter value or statement argument; an error is its classified code. What it takes from the client is what identifies the caller and the connection, as the conventions name it: the host, the user agent and the addresses. No other header is recorded. Two consequences revise what this record said before.
 
@@ -122,7 +122,11 @@ Two defaults of the SDK work against the rule and are changed. A span whose defe
 
 **No seam where there is no request and no run.** A continuous worker or a component that wants a span for a unit of work takes `trace.TracerProvider` in its constructor. No framework call to a component or a hook opens a span, so a logger that a component keeps from `credo.Logger(ctx)` in `Start` is bound to no span: a record it writes later carries the identity of the context passed with it, or none.
 
-**`sqldb` gets a query tracer without an OpenTelemetry type**, a function type in `store` given to `sqldb.Open`, which the module implements. Bun's query hook sees a statement with its values in place (`WHERE (name = 'ada')`), so the statement is written a second time with Bun's placeholder generator, by the package that wraps Bun, and only when a span is sampled.
+**`sqldb` gets a query tracer without an OpenTelemetry type**, a function type in `store` given to `sqldb.Open`, which the module implements. Bun's query hook sees a statement with its values in place (`WHERE (name = 'ada')`), so the statement is written a second time with Bun's placeholder generator, by the package that wraps Bun, and only when a span is recorded. The generator does not reach everything: the keys of a relation's query (`IN ('ada', 'grace')`), a soft delete's time and an application's own literals are part of the text by then. `sqldb` therefore replaces each literal that is left with a question mark, and leaves the text out when it cannot tell one from the rest. The statements of every builder were checked on PostgreSQL, MySQL and SQLite.
+
+**The span of an outbound call ends with the response's headers**, as the client's log line does. A span that waited for the body would never end when the body is not closed. A call that its caller canceled has `error.type` `canceled` and no error status, for a statement and a cache operation as for a request.
+
+**The application places the wrappers of its dependencies.** The module binds the outbound transport, because it needs the module's propagator and metrics; the query tracer and the cache wrapper are functions of a `trace.TracerProvider`, because a database is opened and a store is built where the application chooses. An in-memory cache is not wrapped: a call of it takes less time than its span.
 
 **`/metrics` is served only when the application turns metrics on**, at a configured path, behind a group when one is given, and `Metrics.DisableEndpoint` leaves it out. The registry is a binding, so an application can serve it elsewhere. A scrape gets no span and no access record. A collector that fails costs its own series and an Error record, not the scrape.
 

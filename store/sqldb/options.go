@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/uptrace/bun/schema"
+
+	"github.com/credo-go/credo/store"
 )
 
 const defaultTxCleanupTimeout = 5 * time.Second
@@ -21,6 +23,7 @@ type options struct {
 	txCleanupTimeout time.Duration
 	logger           *slog.Logger
 	optionalStart    bool
+	queryTracer      store.QueryTracer
 }
 
 // WithLogger gives the DB a logger of its own for what [DB.Start] logs: the

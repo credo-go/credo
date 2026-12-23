@@ -10,9 +10,15 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/credo-go/credo"
+	"github.com/credo-go/credo/cache"
+	"github.com/credo-go/credo/cache/cachetest"
+	"github.com/credo-go/credo/fault"
 	"github.com/credo-go/credo/observability"
 	"github.com/credo-go/credo/observability/observabilitytest"
+	"github.com/credo-go/credo/store"
 	"github.com/credo-go/credo/testutil"
 	"github.com/credo-go/credo/validation"
 )
@@ -39,6 +45,24 @@ func callOut(ctx context.Context, tr *observability.Transport) error {
 	return nil
 }
 
+// callStores runs a statement and the operations of a cache, each of which
+// fails with the marker in its error. What a statement tells the tracer is
+// tested where it is built, in sqldb.
+func callStores(ctx context.Context, tp trace.TracerProvider) {
+	_, end := observability.NewQueryTracer(tp)(ctx, store.Query{System: "postgresql", Operation: "INSERT", Table: "notes",
+		Statement: func() string { return "INSERT INTO notes VALUES (?)" }})
+	end(&store.Error{Kind: fault.KindAlreadyExists, Code: "23505", Cause: errors.New("Key (text)=(plant-sql) already exists")})
+
+	broken := cachetest.NewFaultStore(cache.NewMemoryStore())
+	broken.Fail(errors.New("GET plant-key: refused"), cachetest.OpGet)
+	c := observability.NewCacheStore(broken, tp, "valkey")
+	_, _, _ = c.Get(ctx, "plant-key")
+	_ = c.Set(ctx, "plant-key", []byte("plant-key"), time.Minute)
+	_ = c.Delete(ctx, "plant-key")
+	broken.Fail(nil)
+	_, _, _ = c.Get(ctx, "plant-key")
+}
+
 // TestNoClientInputOnSpans plants a value in every place a client or an error
 // reaches and checks that no span and no metric has one. An item that adds a
 // span adds its place here.
@@ -46,7 +70,7 @@ func TestNoClientInputOnSpans(t *testing.T) {
 	planted := []string{
 		"plant-param", "plant-query", "plant-body", "plant-invalid", "plant-header", "plant-state",
 		"plant-method", "plant-unrouted", "plant-error", "plant-panic", "plant-run",
-		"plant-outbound",
+		"plant-outbound", "plant-sql", "plant-key",
 	}
 	synctest.Test(t, func(t *testing.T) {
 		rec := observabilitytest.NewRecorder()
@@ -64,12 +88,14 @@ func TestNoClientInputOnSpans(t *testing.T) {
 				handlers: func(app *credo.App) {
 					s := app.MustResolve[*orderService]()
 					tr := app.MustResolve[*observability.Transport]()
+					tp := app.MustResolve[trace.TracerProvider]()
 					app.POST("/notes/{id}", func(c *credo.Context) error {
 						ctx, span := s.tracer.Start(c.Context(), "write note")
 						defer span.End()
 						if err := callOut(ctx, tr); err != nil {
 							return err
 						}
+						callStores(ctx, tp)
 						var in noteInput
 						if err := c.Request().BindBody(&in); err != nil {
 							return err
@@ -111,8 +137,8 @@ func TestNoClientInputOnSpans(t *testing.T) {
 		time.Sleep(time.Hour + time.Second)
 		synctest.Wait()
 
-		if n := len(rec.Spans()); n != 15 { // six requests, four with a child that makes a call, and one run
-			t.Errorf("%d spans, want 15", n)
+		if n := len(rec.Spans()); n != 35 { // six requests, four with a child that makes six calls, and one run
+			t.Errorf("%d spans, want 35", n)
 		}
 		rec.AssertNotHas(t, planted...)
 

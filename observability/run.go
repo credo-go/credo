@@ -62,6 +62,12 @@ func runErrorType(err error) string {
 	if errors.Is(err, credo.ErrWorkerRunTimeout) {
 		return timeoutError
 	}
+	return failureType(err)
+}
+
+// failureType returns the class of an error that has a code or a kind, else
+// _OTHER.
+func failureType(err error) string {
 	if f, ok := errors.AsType[*fault.Error](err); ok && f.Code != "" {
 		return f.Code
 	}

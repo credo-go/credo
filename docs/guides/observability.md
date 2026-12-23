@@ -2,7 +2,7 @@
 
 Credo's logs need no setup: every record carries what the request or the run added to its context ([middleware guide](middleware.md)). This guide adds tracing, which shows where a slow request spent its time and which log records belong to it, and metrics, which show how a route, a worker or a pool does over time. The module `observability` connects the App to OpenTelemetry. For the exact contracts see the [observability spec](../specs/observability.md), and for the reasoning [ADR-014](../adr/014-observability.md#the-modules-shape).
 
-The module is experimental: its API may change in any release. The spans of outbound calls and SQL statements are not written yet ([TODO.md](../../TODO.md#35-observability-observability)).
+The module is experimental: its API may change in any release.
 
 ---
 
@@ -86,9 +86,31 @@ Send the request with the `ctx` your method was given (`http.NewRequestWithConte
 - A server of someone else's gets the `traceparent` too. It names a trace and holds no data; build that client without the transport if it should not.
 - URLs that clients gave you, such as webhooks: build that client without the transport as well. Each host would be a series of the metric.
 
+## SQL Statements
+
+Give the database the module's tracer where you open it:
+
+```go
+app.Provide(func(tp trace.TracerProvider) (*sqldb.DB, error) {
+    return sqldb.Open(&cfg, sqldb.WithQueryTracer(observability.NewQueryTracer(tp)))
+})
+```
+
+Each statement is now a span under the request or the run that sent it, `BEGIN` and `COMMIT` included. Pass the `ctx` your method was given to `Scan` and `Exec`, or the span has no parent. A trace with thirty spans named `SELECT order_items` is a query in a loop.
+
+The span shows the statement with a question mark for each value, also for one written into the SQL itself. A statement with a `--` comment shows no text; write `/* … */`.
+
+## A Networked Cache
+
+```go
+prices := cache.New[Price](observability.NewCacheStore(valkeyStore, tp, "valkey"), "prices", time.Minute)
+```
+
+Each call to the store is a span with whether it found its key, and without the key. Do not wrap a `cache.MemoryStore`: a call takes less time than its span.
+
 ## What a Span Does Not Carry
 
-Spans are sent to a system that your log records may never reach. The module's own therefore hold no error text, query, body or path: a failed request shows its status and its error code, and the message is on the log record with the same `trace_id`.
+Spans are sent to a system that your log records may never reach. The module's own therefore hold no error text, query string, body, path or statement argument: a failed request shows its status and its error code, and the message is on the log record with the same `trace_id`.
 
 Keep your own spans to the same rule. `span.RecordError(err)` and `span.SetStatus(codes.Error, err.Error())` both copy the error's text, which can quote what a client sent; `span.SetStatus(codes.Error, "")` marks the failure without it. A test can check it: see [A Trace in a Test](testing.md#a-trace-in-a-test).
 

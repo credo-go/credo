@@ -1,6 +1,6 @@
 # Observability Module Specification
 
-**Status:** Tracing and metrics implemented (experimental) **Package:** `observability/`, `observability/observabilitytest/`, a module of its own **ADR:** [ADR-014](../adr/014-observability.md#the-modules-shape) **Guide:** [Observability guide](../guides/observability.md)
+**Status:** Implemented (experimental) **Package:** `observability/`, `observability/observabilitytest/`, a module of its own **ADR:** [ADR-014](../adr/014-observability.md#the-modules-shape) **Guide:** [Observability guide](../guides/observability.md)
 
 This spec owns the module that connects an App to OpenTelemetry: what it binds, the spans it opens, the metrics it records and what both carry. The seams it installs belong to the [HTTP features](http-features.md#observability-contract), [worker](worker.md) [configuration](config.md) and [lifecycle](lifecycle.md#appusereloadtracert-reloadtracer) specs.
 
@@ -18,6 +18,9 @@ type Config struct {
 
 type Transport struct{ /* … */ } // an http.RoundTripper
 func (t *Transport) With(base http.RoundTripper) *Transport
+
+func NewQueryTracer(tp trace.TracerProvider) store.QueryTracer
+func NewCacheStore(s cache.Store, tp trace.TracerProvider, system string) cache.Store
 
 func NewPoolMetrics(mp metric.MeterProvider, name string, stats func() sql.DBStats) (*PoolMetrics, error)
 func NewCacheMetrics(mp metric.MeterProvider, name string, stats func() cache.Stats) (*CacheMetrics, error)
@@ -110,6 +113,26 @@ Its name is the method, `HTTP` for one outside the known ones. Its attributes ar
 The span ends when the response's headers have arrived, as the client's log line does. A body that is read slowly, or never closed, changes neither.
 
 With tracing and metrics off the request is sent as it is. The zero `Transport` only sends.
+
+## The Statement Span
+
+```go
+func NewQueryTracer(tp trace.TracerProvider) store.QueryTracer
+```
+
+`NewQueryTracer` implements [`store.QueryTracer`](store.md#query-tracer), for `sqldb.WithQueryTracer`. It opens a client span per statement, a child of the span in the call's context, named after the operation and the table (`SELECT orders`), the operation alone, or the system.
+
+Its attributes are `db.system.name`, `db.operation.name`, `db.collection.name` and `db.query.text`, the statement with a question mark for each value, cut at 4 KiB. The text is built for a recorded span only. A failure has an `error.type`: the code or kind of the error (`already_exists`, `deadlock`), else `timeout`, `canceled` or `_OTHER`. One other than `canceled` sets the error status, without a description. A missing row is no failure.
+
+## The Cache Span
+
+```go
+func NewCacheStore(s cache.Store, tp trace.TracerProvider, system string) cache.Store
+```
+
+`NewCacheStore` returns the store with a client span per operation, named `GET`, `SET` or `DELETE`, for a store reached over the network. Its attributes are `db.system.name` (the `system` given), `db.operation.name`, `credo.cache.hit` on a read that answered, and `error.type` as above. The key is on none of them.
+
+Both panic for a nil argument, and `NewCacheStore` for an empty system. Neither needs the module: any `trace.TracerProvider` does.
 
 ## The Run Span
 

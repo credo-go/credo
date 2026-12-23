@@ -29,7 +29,7 @@ var sqliteMemorySequence atomic.Uint64
 // openTestDB creates an isolated shared-memory SQLite DB with a bounded pool.
 // A bare :memory: DSN creates one database per physical connection, so a test
 // can otherwise lose its schema when database/sql opens a second connection.
-func openTestDB(t *testing.T) *sqldb.DB {
+func openTestDB(t *testing.T, opts ...sqldb.Option) *sqldb.DB {
 	t.Helper()
 	maxIdle := 4
 	db, err := sqldb.Open(&sqldb.Config{
@@ -37,7 +37,7 @@ func openTestDB(t *testing.T) *sqldb.DB {
 		DSN:     fmt.Sprintf("file:credo-test-%d?mode=memory&cache=shared", sqliteMemorySequence.Add(1)),
 		MaxOpen: 4,
 		MaxIdle: &maxIdle,
-	})
+	}, opts...)
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}
