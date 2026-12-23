@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 The `store/sqldb` and `store/pglisten` submodules are versioned in lockstep with the root module (path-prefixed tags such as `store/sqldb/vX.Y.Z` — see [CONTRIBUTING.md#releasing](CONTRIBUTING.md#releasing)); their changes are recorded here.
 
-The `v0.1.0` section records the initial public development baseline; it was not published as a Git tag. Tagged root and `store/sqldb` releases begin with `v0.2.0`.
+The `v0.1.0` section records the initial public development baseline; it was not published as a Git tag. Tagged root and `store/sqldb` releases begin with `v0.2.0`, and `store/pglisten` releases with `v0.28.0`.
 
 | Release module | Compatible root module |
 | --- | --- |
@@ -14,6 +14,10 @@ The `v0.1.0` section records the initial public development baseline; it was not
 | `github.com/credo-go/credo/store/pglisten vX.Y.Z` | `github.com/credo-go/credo vX.Y.Z` |
 
 ## [Unreleased]
+
+## [0.28.0] - 2026-12-23
+
+**Caching, notifications and context loggers.** This release adds the `cache` package, the `store/pglisten` module, defaults for config sections and the telemetry seams v1 freezes, moves loggers into the context in place of `credo.Infra`, and closes a CORS hole. The [migration guide](docs/guides/pre-v1-migration.md#v0280-at-a-glance) maps every change.
 
 ### Security
 
@@ -1176,7 +1180,8 @@ Initial public development baseline.
 
 Adapted open-source code is attributed in [NOTICES](NOTICES); the per-component acquisition strategy is documented in [docs/adr/002-code-acquisition-strategy.md](docs/adr/002-code-acquisition-strategy.md).
 
-[Unreleased]: https://github.com/credo-go/credo/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/credo-go/credo/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/credo-go/credo/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/credo-go/credo/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/credo-go/credo/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/credo-go/credo/compare/v0.24.1...v0.25.0
