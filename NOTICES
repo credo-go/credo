@@ -217,13 +217,27 @@ Copyright The OpenTelemetry Authors
 License: Apache-2.0 (https://github.com/open-telemetry/opentelemetry-go/blob/main/LICENSE)
 
 Wrapped in:
-  - observability/    — tracing module over the OpenTelemetry SDK
+  - observability/    — tracing and metrics module over the OpenTelemetry SDK
     Files:
       module.go       — the application module and the tracer provider
       request.go      — a span per request
       run.go          — a span per run of a scheduled worker
+      reload.go       — a span and a duration per configuration reload
+      metrics.go      — the meter provider, the request, run and worker metrics
+      stats.go        — connection pool and cache metrics
       loghandler.go   — trace_id and span_id on log records
       observabilitytest/ — span recorder for tests
+
+----------------------------------------------------------------------
+
+Prometheus Go client library (https://github.com/prometheus/client_golang)
+Copyright 2012-2015 The Prometheus Authors
+License: Apache-2.0 (https://github.com/prometheus/client_golang/blob/main/LICENSE)
+
+Wrapped in:
+  - observability/    — metrics registry and endpoint
+    Files:
+      metrics.go      — the registry, its collectors and the scrape handler
 
 ----------------------------------------------------------------------
 

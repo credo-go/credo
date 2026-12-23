@@ -19,6 +19,8 @@ The `v0.1.0` section records the initial public development baseline; it was not
 ### Added
 
 - The `observability` module (experimental): an OpenTelemetry span for each request and each run of a scheduled worker, and `trace_id` and `span_id` on the log records written inside one. `observability/observabilitytest` records spans in a test. See the [observability guide](docs/guides/observability.md).
+- `observability` metrics: a Prometheus registry served at `/metrics`, with the duration of requests, scheduled runs and configuration reloads and the state of workers; `NewPoolMetrics` and `NewCacheMetrics` report a database's pool and a cache.
+- `app.UseReloadTracer` installs one tracer around each configuration reload.
 
 ## [0.29.0] - 2026-12-23
 

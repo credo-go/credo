@@ -1,8 +1,8 @@
 # Observability Module Specification
 
-**Status:** Tracing implemented (experimental); metrics planned **Package:** `observability/`, `observability/observabilitytest/`, a module of its own **ADR:** [ADR-014](../adr/014-observability.md#the-modules-shape) **Guide:** [Observability guide](../guides/observability.md)
+**Status:** Tracing and metrics implemented (experimental) **Package:** `observability/`, `observability/observabilitytest/`, a module of its own **ADR:** [ADR-014](../adr/014-observability.md#the-modules-shape) **Guide:** [Observability guide](../guides/observability.md)
 
-This spec owns the module that connects an App to OpenTelemetry: what it binds, the spans it opens and what they carry. The seams it installs belong to the [HTTP features](http-features.md#observability-contract), [worker](worker.md) and [configuration](config.md) specs.
+This spec owns the module that connects an App to OpenTelemetry: what it binds, the spans it opens, the metrics it records and what both carry. The seams it installs belong to the [HTTP features](http-features.md#observability-contract), [worker](worker.md) [configuration](config.md) and [lifecycle](lifecycle.md#appusereloadtracert-reloadtracer) specs.
 
 ## API
 
@@ -13,7 +13,11 @@ type Config struct {
     ServiceName    string
     ServiceVersion string
     Traces         TracesConfig
+    Metrics        MetricsConfig
 }
+
+func NewPoolMetrics(mp metric.MeterProvider, name string, stats func() sql.DBStats) (*PoolMetrics, error)
+func NewCacheMetrics(mp metric.MeterProvider, name string, stats func() cache.Stats) (*CacheMetrics, error)
 ```
 
 | `TracesConfig` field | Default | Meaning |
@@ -24,7 +28,16 @@ type Config struct {
 | `PublicEndpoint` | off | Each request begins a trace of its own, linked to the caller's |
 | `RecordPath` | off | Adds `url.path` to a request's span |
 
-`New` panics for more than one `Config`, for `PropagateOnly` with a `Processor` and for `PropagateOnly` with `PublicEndpoint`. The other fields of `TracesConfig` have no effect without a processor, so an application can leave the processor out where there is no collector.
+| `MetricsConfig` field | Default | Meaning |
+| --- | --- | --- |
+| `Enabled` | off | Turns metrics on. The other fields have no effect without it |
+| `Path` | `/metrics` | Where the registry is served |
+| `Group` | nil | A `*credo.Group` of the App whose prefix and middleware apply to the endpoint |
+| `DisableEndpoint` | off | Leaves the registry unserved |
+| `Readers` | none | `sdkmetric.Reader`s beside the registry, for a push. The provider owns them |
+| `CardinalityLimit` | the SDK's 2000 | The most attribute sets an instrument keeps |
+
+`New` panics for more than one `Config`, for `PropagateOnly` with a `Processor`, for `PropagateOnly` with `PublicEndpoint` and for a negative `CardinalityLimit`. The other fields of `TracesConfig` have no effect without a processor, so an application can leave the processor out where there is no collector.
 
 ## What It Binds and Installs
 
@@ -38,11 +51,21 @@ type Config struct {
 | Log handler | — | yes | yes |
 | OpenTelemetry's error handler | — | — | the App's logger, `credo: opentelemetry error` at Error with `module=observability` |
 
-An unconfigured module costs a request nothing. The error handler is one value for the process, so of two Apps the last one installed has it. The global tracer provider and propagator are left alone.
+| | Metrics off | Metrics on |
+| --- | --- | --- |
+| `metric.MeterProvider` | OpenTelemetry's no-op | an alias of the SDK's provider |
+| `*sdkmetric.MeterProvider` | — | bound, the component `otel.meter_provider` |
+| `*prometheus.Registry` | — | bound: the module's own, with the collectors of the Go runtime and the process |
+| Observer | — | the request histogram |
+| Run tracer | — | the run histogram |
+| `GET` and `HEAD` on `Path` | — | the registry |
+| OpenTelemetry's error handler | — | as with a processor |
 
-The SDK's provider is an internal component with no `Start`. Its `Shutdown` flushes what the processor holds within the drain's deadline; a flush that does not finish is abandoned and reported in the `LifecycleError` under the component's name.
+With a processor or with metrics the module also installs the [reload tracer](lifecycle.md#appusereloadtracert-reloadtracer). An unconfigured module costs a request nothing. The error handler is one value for the process, so of two Apps the last one installed has it. The global tracer provider and propagator are left alone.
 
-**Order.** The module is listed first in `App.UseModules`. Installing it with a processor panics when a scheduled worker is already registered, naming the worker: the loop would stop after the provider, and the span of its last run would be lost.
+The SDK's providers are internal components with no `Start`. Their `Shutdown` flushes what the processor and the readers hold within the drain's deadline; a flush that does not finish is abandoned and reported in the `LifecycleError` under the component's name.
+
+**Order.** The module is listed first in `App.UseModules`. Installing it with a processor or with metrics panics when a scheduled worker is already registered, naming the worker: the loop would stop after the provider, and the span of its last run would be lost.
 
 **Resource.** The SDK's default resource, which reads `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`, with `ServiceName` and `ServiceVersion` over it.
 
@@ -69,7 +92,7 @@ A sampler sees the attributes set at the start. A status of 500 or more sets the
 
 **Inside another span.** When the request's context already holds a span of the process, which is so in an App mounted in a traced one, the span is an internal child of it and the header is not read again.
 
-**Not traced:** the health probes `App.UseHealth` registered and requests the lifecycle refuses before the executor.
+**Not traced:** the health probes `App.UseHealth` registered, a scrape of the metrics endpoint (unless the prefix or the host of its group has a parameter) and requests the lifecycle refuses before the executor.
 
 **Long exchanges.** A WebSocket connection or a streamed response is one span, exported when it ends.
 
@@ -77,9 +100,47 @@ A sampler sees the attributes set at the start. A status of 500 or more sets the
 
 Each run of a scheduled worker is a trace of its own: a root span named after the worker, with `credo.worker.run_id` and, unless the run is the one of `RunOnStart`, `credo.worker.scheduled_at` (RFC 3339). A failed run has the error status and an `error.type`: `timeout` for `ErrWorkerRunTimeout`, the code of a `fault.Error`, the kind of another `fault.Provider`, else `_OTHER`. A run that the shutdown cut short is no failure. A continuous worker has no span.
 
+## The Reload Span
+
+Each configuration reload is a span `config reload` with `credo.config.reload.result`: `published`, `callback_failed` (published, and an `OnChange` callback failed) or `aborted`. The last two have the error status, without a description. It is a child of the span in the context `App.Reload` was given, and a root for a signal's reload. The `OnChange` callbacks' records and spans belong to it.
+
+## Metrics
+
+The names are OpenTelemetry's. The registry has them in Prometheus's form: `http.server.request.duration` in seconds is `http_server_request_duration_seconds`, and a counter ends in `_total`.
+
+| Instrument | Kind | Attributes |
+| --- | --- | --- |
+| `http.server.request.duration` | histogram, s | `http.request.method`, `http.response.status_code`, `url.scheme`; `http.route` when a route matched; `error.type` as on the span |
+| `credo.worker.run.duration` | histogram, s | `credo.worker.name`; `error.type` for a failed run |
+| `credo.worker.status` | 1 or 0 | `credo.worker.name`, `credo.worker.status`: one series per status, 1 for the current one |
+| `credo.worker.restarts` | counter | `credo.worker.name`, continuous workers |
+| `credo.worker.consecutive_failures` | gauge | `credo.worker.name`, scheduled workers |
+| `credo.config.reload.duration` | histogram, s | `credo.config.reload.result` |
+| `credo.config.restart_required` | gauge | none: the keys whose change takes a restart, as of the last published reload; absent before one |
+
+**The request histogram** has the conventions' boundaries, 5 ms to 10 s. It measures every request the executor serves, health probes and scrapes among them, and leaves out one that switched protocols (status 101). A request whose span was sampled is an exemplar of its bucket. It needs no tracing.
+
+**The endpoint** answers in the text format, and in OpenMetrics, which alone carries exemplars, when the scraper asks for it. It has no access record and is a raw response. A collector that fails is logged as `credo: metrics scrape failed` at Error with `module=observability`, and the others are served. A `Group` of another App panics.
+
+**The limit.** Once an instrument has `CardinalityLimit` attribute sets, one of them for the overflow, a new one is counted in the series with `otel_metric_overflow="true"`.
+
+**A pool and a cache** are reported by a component the application hands to `App.Manage`; its `Shutdown` ends the reports. Both constructors return an error for a nil provider, an empty name and a nil function, and accept the no-op provider.
+
+| Instrument | Kind | Attributes beside the name |
+| --- | --- | --- |
+| `db.client.connection.count` | up-down counter | `db.client.connection.state`: `idle`, `used` |
+| `db.client.connection.limit` | up-down counter | absent for a pool without a limit |
+| `credo.db.pool.waits`, `credo.db.pool.wait_time` | counters, the second in s | |
+| `credo.db.pool.closed` | counter | `credo.db.pool.close_reason`: `max_idle`, `max_idle_time`, `max_lifetime` |
+| `credo.cache.reads` | counter | `credo.cache.result`: `hit`, `miss` |
+| `credo.cache.loads`, `credo.cache.skipped` | counters | |
+| `credo.cache.failures` | counter | `credo.cache.failed`: `load`, `store`, `codec` |
+
+The name is `db.client.connection.pool.name` and `credo.cache.name`. The two names under `db.client.connection` follow conventions that are not stable and may change with a release of the module.
+
 ## What a Span Does Not Carry
 
-The module's spans hold no error text, panic value, query, body, header other than the host and the user agent, route parameter value or caller's trace state (a continued trace passes its own on, as W3C requires). The provider does not record the value of a panic that passes through a span's deferred `End`, which the SDK does by default. A value the client chose is cut at 1 KiB and made valid UTF-8, which OTLP's strings are.
+The module's spans hold no error text, panic value, query, body, header other than the host and the user agent, route parameter value or caller's trace state (a continued trace passes its own on, as W3C requires). The provider does not record the value of a panic that passes through a span's deferred `End`, which the SDK does by default. A value the client chose is cut at 1 KiB and made valid UTF-8, which OTLP's strings are. A metric has no value the client chose at all.
 
 ## Log Records
 

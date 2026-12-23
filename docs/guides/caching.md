@@ -208,7 +208,7 @@ A cache is an optimization, so its outage costs time and not requests: `GetOrLoa
 
 `Get`, `Set` and `Delete` return the store's error. A flow that must not load during an outage is written with `Get` and `Set`.
 
-`Stats()` returns the counters: hits, misses, loads and what failed. A hit rate that stays low says that the time to live is too short, the store too small or the key too specific.
+`Stats()` returns the counters: hits, misses, loads and what failed. A hit rate that stays low says that the time to live is too short, the store too small or the key too specific. The [observability module](observability.md#pools-and-caches) reports them as metrics.
 
 ### Patterns
 

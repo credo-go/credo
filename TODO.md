@@ -523,7 +523,7 @@ A module of its own on the seams the root package has had since v0.28.0. The dec
 
 - [x] Part A: probes and the decision record — no span lost at shutdown, exchanges that stay open, the place of `trace_id` on a record, contexts without a request (2026-12-23)
 - [x] Part B: the module, the tracer provider and propagation, a span per request and per scheduled run, `trace_id` on log records, the test package (2026-12-23)
-- [ ] Part C: metrics — the Prometheus registry and `/metrics`, the request histogram, workers, pools and caches, reloads
+- [x] Part C: metrics — the Prometheus registry and `/metrics`, the request histogram, workers, pools and caches, reloads (2026-12-24)
 - [ ] Part D: spans for outbound HTTP, SQL statements and a networked cache
 
 ### 3.6 Pagination (`pagination/`)

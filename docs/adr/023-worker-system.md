@@ -260,6 +260,6 @@ Deferred, each until something needs it:
 
 Constructor-injected workers are the default path, ordered against the components they use in both directions, and registration is testable: a test reads `Snapshot()` and asserts the effective policy of every worker without running it. A continuous worker cannot disappear silently, a timeout cannot report a success, and a panic cannot pass as a shutdown. An in-process consumer sees every job the handlers enqueued before the drain, and its database closes after it. Operators get one start and one stop line per worker, correlated run lines, one terminal line to alert on and a stable JSON snapshot.
 
-A scheduled run is traced through the run tracer, whose span encloses the run's records; the observability module's run metrics reuse the `run_id` and `duration` attributes ([ADR-014](014-observability.md)).
+A scheduled run is traced through the run tracer, whose span encloses the run's records; the observability module records its duration by worker in the same hook, without the `run_id`, which would make a series of every run ([ADR-014](014-observability.md)).
 
 Restart backoff spaces restarts without changing whether they happen: a worker with `Restart.Limit` N reaches `failed` — and an `UnreadyWhenFailed` readiness check drops — later than a fixed 3 s delay would make it: with the defaults, `Limit: 5` waits roughly 48–93 s in total instead of 15 s. Equal `MinDelay` and `MaxDelay` give a fixed delay.

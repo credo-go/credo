@@ -231,6 +231,14 @@ Triggers a partial reload. Succeeds only in the `running` state: before `running
 
 No other binding changes, a reload runs no hook of its own, and certificate files [rotate on their own](#certificate-files-rotate-when-they-change). Over a configuration that cannot reload — `testutil`'s, a custom `RawConfig` — `app.Reload` returns an error naming the configuration's type and `config.Load` (`credo: Reload: the configuration is a …, which cannot reload; …`). A nil `ctx` is an error, and a caller whose context has ended by the time it holds the slot returns `ctx.Err()` without re-reading anything. The triggers are unchanged: `app.Reload(ctx)`, SIGHUP under `Run` bounded by `WithReloadTimeout` or `server.reload_timeout`, and `WithoutReloadSignals`; `RunContext` and `ServeContext` stay signal-free. The drain waits for a reload in flight, its callbacks included, before the internal tier ([Shutdown in tiers](#shutdown-in-tiers)).
 
+### `app.UseReloadTracer(t ReloadTracer)`
+
+```go
+type ReloadTracer func(ctx context.Context) (reloadCtx context.Context, end func(res config.ReloadResult, err error))
+```
+
+Installs the App's one reload tracer; the observability module does ([observability spec](observability.md#the-reload-span)). `app.Reload` calls it once it holds the slot and before step 1, whatever triggered the reload. The context it returns, which must derive from `ctx`, is the one the `OnChange` callbacks receive and the reload's records are written with; nil keeps `ctx`. `end`, when not nil, is called after step 4's records with what `Reload` returns. A call that begins no reload — the App is not running, the configuration cannot reload, the caller's context ended while it waited — is not passed to the tracer. A panic in either function is logged at Error (`credo: reload tracer panicked`, with `panic`) and changes nothing else. It panics for a nil tracer, on a second call and after preparation.
+
 ### `credo.WithReloadTimeout(d time.Duration) Option`
 
 Construction option setting the context budget for SIGHUP-triggered reloads under `Run`. Zero (the default) applies 30s. A programmatic `Reload(ctx)` ignores it and uses the caller's context. Also settable via the `server.reload_timeout` config key.

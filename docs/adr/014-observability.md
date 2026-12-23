@@ -1,6 +1,6 @@
 # ADR-014: Observability
 
-**Status:** Accepted; tracing implemented in the `observability` module, metrics decided and not implemented yet **Date:** 2026-03-01 **Depends on:** ADR-004, ADR-010 **Related:** ADR-001, ADR-002, ADR-009 **Specification:** [Observability module](../specs/observability.md), [HTTP features](../specs/http-features.md#observability-contract), [HTTP client](../specs/httpclient.md#trace-propagation), [DI container](../specs/container.md) **Guide:** [Observability guide](../guides/observability.md), [Middleware guide](../guides/middleware.md)
+**Status:** Accepted; tracing and metrics implemented in the `observability` module, the spans of outbound calls and SQL statements decided and not implemented yet **Date:** 2026-03-01 **Depends on:** ADR-004, ADR-010 **Related:** ADR-001, ADR-002, ADR-009 **Specification:** [Observability module](../specs/observability.md), [HTTP features](../specs/http-features.md#observability-contract), [HTTP client](../specs/httpclient.md#trace-propagation), [DI container](../specs/container.md) **Guide:** [Observability guide](../guides/observability.md), [Middleware guide](../guides/middleware.md)
 
 ## Context
 
@@ -124,7 +124,13 @@ Two defaults of the SDK work against the rule and are changed. A span whose defe
 
 **`sqldb` gets a query tracer without an OpenTelemetry type**, a function type in `store` given to `sqldb.Open`, which the module implements. Bun's query hook sees a statement with its values in place (`WHERE (name = 'ada')`), so the statement is written a second time with Bun's placeholder generator, by the package that wraps Bun, and only when a span is sampled.
 
-**`/metrics` is served only when the application turns metrics on**, at a configured path, behind a group when one is given. The registry is a binding, so an application can serve it elsewhere.
+**`/metrics` is served only when the application turns metrics on**, at a configured path, behind a group when one is given, and `Metrics.DisableEndpoint` leaves it out. The registry is a binding, so an application can serve it elsewhere. A scrape gets no span and no access record. A collector that fails costs its own series and an Error record, not the scrape.
+
+**A metric's labels come from the application, never from the client.** The request histogram has the method (`_OTHER` for an unknown one), the route pattern, the scheme, the status and the classified error code. A request that matched no route has no route label. The SDK keeps 2000 attribute sets per instrument and counts the rest in one series marked `otel.metric.overflow`. A set of the request histogram was measured at 2.4 to 3.7 KB of memory and about 4 KB of an uncompressed scrape, so 2000 sets already make a scrape of 7.8 MB. The default therefore stays, and `Metrics.CardinalityLimit` raises it for an application whose routes need more. The limit cannot be derived from the route table: the provider is built before the routes are registered, and the Prometheus exporter takes one limit for all instruments. Building the attributes of a measurement costs about 0.7 µs and 5 allocations, so the observer keeps the sets it has built, as many as the limit allows: 0.2 µs and none.
+
+**One histogram counts and times.** A run and a reload are each one histogram, whose count by `error.type` or by result is the counter an operator asks for. The state of the workers is read from `Workers().Snapshot()` at each collection.
+
+**A pool or a cache is reported by a component the application adds**, `observability.NewPoolMetrics` and `NewCacheMetrics`, from a name and the function that returns its counters. The module neither finds the databases in the container nor imports `sqldb`. The connection count and limit have OpenTelemetry's names, which its conventions do not call stable; what `sql.DBStats` has and the conventions do not is under `credo.db.pool`.
 
 **A reload gets a tracer with two ends in the root package**, like a request and a run: a module cannot otherwise see a reload that a signal triggered, and the metrics [ADR-020](020-reload-and-partial-config-reload.md#observability) names need one. Its context reaches the `OnChange` callbacks.
 

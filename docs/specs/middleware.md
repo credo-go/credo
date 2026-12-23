@@ -349,7 +349,7 @@ app.GET("/export", export).Middleware(limit) // spends the /search budget
 
 ### Tracing and Metrics
 
-Neither is a middleware. The [observability module](observability.md) installs a request tracer; metrics are planned.
+Neither is a middleware. The [observability module](observability.md) installs a request tracer for the first and an observer for the second.
 
 ## Design Decisions
 

@@ -318,7 +318,7 @@ app.Provide(billing.New) // func New(log *slog.Logger, repo Repo) *Billing
 
 Such a logger is correlated too when it is called with a context, `log.InfoContext(ctx, "charged")`, since every logger derived from the App's passes through the App's handler. It writes no `component` unless the service adds one (`app.Logger().With("component", "billing")`).
 
-A service that records a metric or a span takes OpenTelemetry's `trace.TracerProvider` or `metric.MeterProvider` as a constructor dependency, like any other, bound by the [observability module](observability.md) the application installs (it binds the tracer provider today; metrics are planned); its unit test passes OpenTelemetry's no-op providers.
+A service that records a metric or a span takes OpenTelemetry's `trace.TracerProvider` or `metric.MeterProvider` as a constructor dependency, like any other, bound by the [observability module](observability.md) the application installs; its unit test passes OpenTelemetry's no-op providers.
 
 ---
 
