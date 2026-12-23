@@ -42,7 +42,7 @@ These hold for an App built with `credo.New()` and no option that changes them.
 
 ### WebSocket
 
-A WebSocket server accepts the same origin only, negotiates no compression and reads at most 32 KiB per message unless its config says otherwise. The origin check is not authentication: an upgrade route takes the application's auth middleware like any other ([ADR-019](adr/019-websocket-integration-and-drain.md#own-origin-and-subprotocol-policy)).
+A WebSocket server accepts the same origin only, negotiates no compression and reads at most 32 KiB per message unless its config says otherwise. A connection ends within 5 seconds of its handler's return, whatever its peer leaves undone. The origin check is not authentication: an upgrade route takes the application's auth middleware like any other ([ADR-019](adr/019-websocket-integration-and-drain.md#own-origin-and-subprotocol-policy)).
 
 ## What the application turns on
 

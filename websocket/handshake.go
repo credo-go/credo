@@ -69,7 +69,7 @@ func (s *Server) handle(ctx *credo.Context, handler Handler) error {
 	logConnectionOpen(record)
 
 	handlerErr, panicInfo := invokeHandler(handler, ctx, record.conn)
-	code, reason, cause, classification := classifyTerminal(handlerErr, panicInfo)
+	code, reason, cause, classification := classifyTerminal(record.conn, handlerErr, panicInfo)
 	s.startTerminal(record, code, reason, cause, false, classification)
 	s.finish(record)
 	logConnectionTerminal(record, handlerErr, panicInfo)
@@ -169,7 +169,7 @@ func (s *Server) acceptConn(ctx *credo.Context, selectedProtocol string) (*conne
 	connectionCtx, cancel := context.WithCancelCause(logCtx)
 	conn := newConn(raw, connectionCtx, s.config.readLimit)
 	return &connectionRecord{
-		conn: conn, close: conn.Close, closeNow: raw.CloseNow,
+		conn: conn, close: conn.finish, closeNow: capture.conn.Close,
 		cancel: cancel, logger: logger, logCtx: logCtx,
 		connectionID: connectionID, requestID: ctx.RequestID(), route: route,
 		subprotocol: conn.Subprotocol(), startedAt: time.Now(), closeDone: make(chan struct{}),
@@ -178,14 +178,21 @@ func (s *Server) acceptConn(ctx *credo.Context, selectedProtocol string) (*conne
 
 // classifyTerminal maps the handler outcome to the close code, reason,
 // terminal cause, and log classification passed to startTerminal.
-func classifyTerminal(handlerErr error, panicInfo *handlerPanic) (StatusCode, string, error, string) {
+func classifyTerminal(conn *Conn, handlerErr error, panicInfo *handlerPanic) (StatusCode, string, error, string) {
+	closeErr, isClose := errors.AsType[CloseError](handlerErr)
 	switch {
 	case panicInfo != nil:
 		return StatusInternalError, "internal error", context.Canceled, "panic"
 	case handlerErr == nil:
 		return StatusNormalClosure, "", context.Canceled, "normal"
-	case CloseStatus(handlerErr) >= 0:
-		return -1, "", handlerErr, classifyPeerClose(CloseStatus(handlerErr))
+	case isClose:
+		if ended := conn.ended.Load(); ended != nil && ended.Code == closeErr.Code {
+			return closeErr.Code, closeErr.Reason, handlerErr, classifyPeerClose(closeErr.Code)
+		}
+		if _, err := statusCodeToUpstream(closeErr.Code); err != nil {
+			return StatusInternalError, "internal error", handlerErr, "application_error"
+		}
+		return closeErr.Code, closeErr.Reason, handlerErr, "handler_close"
 	case isOperationError(handlerErr):
 		return StatusInternalError, "internal error", handlerErr, "transport_error"
 	default:
@@ -262,6 +269,7 @@ func headerContainsToken(header http.Header, name, token string) bool {
 
 type handshakeWriter struct {
 	response *credo.Response
+	conn     net.Conn // the hijacked connection
 	header   http.Header
 	status   int
 	body     bytes.Buffer
@@ -289,7 +297,9 @@ func (w *handshakeWriter) Write(data []byte) (int, error) {
 func (w *handshakeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	w.publishSuccessHeaders()
 	w.response.WriteHeader(http.StatusSwitchingProtocols)
-	return w.response.Hijack()
+	conn, rw, err := w.response.Hijack()
+	w.conn = conn
+	return conn, rw, err
 }
 
 func (w *handshakeWriter) publishSuccessHeaders() {

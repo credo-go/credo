@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"unicode/utf8"
 
 	coderwebsocket "github.com/coder/websocket"
@@ -19,6 +20,9 @@ const maxCloseReasonBytes = 123
 type Conn struct {
 	conn *coderwebsocket.Conn
 	ctx  context.Context
+	// ended is the close an operation of the connection reported: the peer's,
+	// or the read limit's. It tells such a close from one the handler states.
+	ended atomic.Pointer[CloseError]
 }
 
 func newConn(conn *coderwebsocket.Conn, ctx context.Context, readLimit int64) *Conn {
@@ -38,7 +42,7 @@ func (c *Conn) Context() context.Context {
 func (c *Conn) Read(ctx context.Context) (MessageType, []byte, error) {
 	typ, data, err := c.conn.Read(ctx)
 	if err != nil {
-		return 0, nil, normalizeOperationError("read", err)
+		return 0, nil, c.operationError("read", err)
 	}
 	mapped, err := messageTypeFromUpstream(typ)
 	if err != nil {
@@ -54,12 +58,32 @@ func (c *Conn) Write(ctx context.Context, typ MessageType, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return normalizeOperationError("write", c.conn.Write(ctx, mapped, data))
+	return c.operationError("write", c.conn.Write(ctx, mapped, data))
 }
 
 // Ping sends a ping and waits for its pong response within ctx.
 func (c *Conn) Ping(ctx context.Context) error {
-	return normalizeOperationError("ping", c.conn.Ping(ctx))
+	return c.operationError("ping", c.conn.Ping(ctx))
+}
+
+// operationError normalizes err and keeps the close it carries.
+func (c *Conn) operationError(operation string, err error) error {
+	err = normalizeOperationError(operation, err)
+	if closeErr, ok := errors.AsType[CloseError](err); ok {
+		c.ended.CompareAndSwap(nil, &closeErr)
+	}
+	return err
+}
+
+// finish closes the connection for the adapter with a code the engine can
+// send. Once a close frame was sent, by the handler or in answer to the peer's,
+// the engine sends no second one. A reason too long for a frame is cut.
+func (c *Conn) finish(code StatusCode, reason string) error {
+	err := c.conn.Close(coderwebsocket.StatusCode(code), reason)
+	if errors.Is(err, coderwebsocket.ErrCloseReasonTruncated) {
+		return nil
+	}
+	return normalizeError(err)
 }
 
 // CloseRead starts processing control frames when the application does not

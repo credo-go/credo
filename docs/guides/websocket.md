@@ -100,6 +100,12 @@ Do not enable `InsecureSkipOriginCheck` merely to make a failed deployment work.
 
 Use `conn.Context()` for connection work. It is independent of request cancellation but retains request values such as the authenticated user and the log enrichment: `credo.Logger(conn.Context())` writes the upgrade request's `request_id` and attributes.
 
+The connection ends when the handler returns. Return nil for a normal close (1000), or a `websocket.CloseError` to tell the peer why; any other error of the application is sent as 1011 without its text:
+
+```go
+return websocket.CloseError{Code: 4001, Reason: "session replaced"}
+```
+
 Do not use `*credo.Context` or `*websocket.Conn` after the handler returns: the response cannot be written then, and adapter cleanup owns the connection. Snapshot small immutable values at handler entry:
 
 ```go

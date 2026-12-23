@@ -34,6 +34,8 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - A directory listing's links begin with `./`, so a file name that reads as a URL stays a link to the file.
 - **BREAKING (behavior): requests have three quarters of the shutdown budget**, 22.5 of the default 30 seconds, and one still running then is cancelled with `ErrShutdownDeadline`. One slow client could keep every stop hook and internal component from being stopped.
 - The `WithHTTPRedirect` listener closes each connection after its response, bounds reading and writing at 10 seconds, and holds the drain for one second at most.
+- A WebSocket connection ends within 5 seconds of its handler's return, or half of a drain's remaining budget, whatever its peer leaves undone; a peer that announced a message and stopped could hold the socket and the shutdown.
+- **BREAKING (behavior): a `websocket.CloseError` a handler returns of its own is sent to the peer** with its code and reason; the connection stayed open.
 
 ## [0.28.0] - 2026-12-23
 
