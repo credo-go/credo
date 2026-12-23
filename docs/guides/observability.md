@@ -1,8 +1,8 @@
 # Observability Guide
 
-Credo's logs need no setup: every record carries what the request or the run added to its context ([middleware guide](middleware.md)). This guide adds tracing: where a slow request spent its time, and which log records belong to it. The module `observability` connects the App to OpenTelemetry. For the exact contracts see the [observability spec](../specs/observability.md), and for the reasoning [ADR-014](../adr/014-observability.md#the-modules-shape).
+Credo's logs need no setup: every record carries what the request or the run added to its context ([middleware guide](middleware.md)). This guide adds tracing, which shows where a slow request spent its time and which log records belong to it, and metrics, which show how a route, a worker or a pool does over time. The module `observability` connects the App to OpenTelemetry. For the exact contracts see the [observability spec](../specs/observability.md), and for the reasoning [ADR-014](../adr/014-observability.md#the-modules-shape).
 
-The module is experimental: its API may change in any release. Metrics and the spans of outbound calls and SQL statements are not written yet ([TODO.md](../../TODO.md#35-observability-observability)).
+The module is experimental: its API may change in any release. The spans of outbound calls and SQL statements are not written yet ([TODO.md](../../TODO.md#35-observability-observability)).
 
 ---
 
@@ -99,16 +99,110 @@ Each request then begins its own trace, with a link to the one the client named.
 
 A service that records nothing but sits between two that do sets `PropagateOnly: true` in place of a processor. The caller's trace is then in the request's context and on its records.
 
+## Metrics
+
+```go
+observability.New(observability.Config{
+    ServiceName: "orders",
+    Traces:      observability.TracesConfig{Processor: processor},
+    Metrics:     observability.MetricsConfig{Enabled: true},
+})
+```
+
+`GET /metrics` now answers a Prometheus scrape. Tracing and metrics need each other for nothing; with both, a bucket of the request histogram names a trace that fell into it, when the scraper asks for OpenMetrics.
+
+| Metric | What it answers |
+| --- | --- |
+| `http_server_request_duration_seconds` | the rate, errors and latency of each route |
+| `credo_worker_run_duration_seconds` | how long a scheduled worker's runs take, and how many fail (`error_type`) |
+| `credo_worker_status`, `credo_worker_restarts_total`, `credo_worker_consecutive_failures` | which worker is failing now |
+| `credo_config_reload_duration_seconds`, `credo_config_restart_required` | whether a reload was applied, and whether a change waits for a restart |
+| `go_*`, `process_*` | the runtime and the process |
+
+```promql
+# The share of a route's requests that fail
+sum by (http_route) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
+  / sum by (http_route) (rate(http_server_request_duration_seconds_count[5m]))
+
+# A scheduled worker that keeps failing
+credo_worker_consecutive_failures > 3
+```
+
+The probes and the scrapes are measured like any request; leave them out of a query by `http_route`.
+
+### Keep the Endpoint Private
+
+The response names every route, worker and pool. If the proxy in front of the service forwards everything, put the endpoint behind a group's middleware:
+
+```go
+internal := app.Group("/internal")
+internal.Middleware(requireInternal)
+// …
+Metrics: observability.MetricsConfig{Enabled: true, Group: internal},
+```
+
+Or set `DisableEndpoint` and serve the `*prometheus.Registry` the module binds from a listener of your own.
+
+### A Metric of Your Own
+
+Take the provider in the constructor and create the instrument once:
+
+```go
+func NewOrderService(mp metric.MeterProvider, repo OrderRepo) (*OrderService, error) {
+    placed, err := mp.Meter("orders").Int64Counter("orders.placed")
+    if err != nil {
+        return nil, err
+    }
+    return &OrderService{placed: placed, repo: repo}, nil
+}
+```
+
+Give an attribute only values you can count: a status, a plan, a warehouse. A user ID or a path makes a series for each value. An instrument keeps 2000 of them and counts the rest in one series, which this query finds:
+
+```promql
+{otel_metric_overflow="true"}
+```
+
+If your own routes need more, raise `Metrics.CardinalityLimit`. A series of the request histogram costs about 4 KB of memory and as much of every scrape.
+
+### Pools and Caches
+
+Each is reported by a component you add, under a name you choose:
+
+```go
+app.Manage(func(mp metric.MeterProvider, db *sqldb.DB) (*observability.PoolMetrics, error) {
+    return observability.NewPoolMetrics(mp, "orders", db.Stats)
+})
+app.Manage(func(mp metric.MeterProvider, c *PriceCache) (*observability.CacheMetrics, error) {
+    return observability.NewCacheMetrics(mp, "prices", c.Stats)
+})
+```
+
+A second pool or cache needs `credo.ComponentName("reports pool")`. A pool that is too small shows in `credo_db_pool_wait_time_seconds_total`: its rate is the time callers wait per second.
+
+### Pushing Instead
+
+`Metrics.Readers` takes OpenTelemetry's readers. The application builds the exporter, as for spans:
+
+```go
+Metrics: observability.MetricsConfig{
+    Enabled:         true,
+    DisableEndpoint: true,
+    Readers:         []sdkmetric.Reader{sdkmetric.NewPeriodicReader(exporter)},
+},
+```
+
 ## Environment Variables
 
 OpenTelemetry's SDK and exporters read `OTEL_*` variables themselves. `config.WithoutProcessEnv()` does not reach them.
 
 | Variable | Read by | Overridden by |
 | --- | --- | --- |
-| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | the provider | `ServiceName`, `ServiceVersion` |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | both providers | `ServiceName`, `ServiceVersion` |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | the provider | `Traces.Sampler` |
 | `OTEL_BSP_*` | the batch processor | its options |
-| `OTEL_EXPORTER_OTLP_*` | the OTLP exporter | its options |
+| `OTEL_METRIC_EXPORT_*` | a periodic reader | its options |
+| `OTEL_EXPORTER_OTLP_*` | the OTLP exporters | their options |
 
 ## Libraries That Read the Globals
 

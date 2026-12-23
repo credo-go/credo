@@ -24,6 +24,9 @@ type reloadState struct {
 	// snapshot is at least as new as when it was called.
 	slot     chan struct{}
 	slotOnce sync.Once
+
+	// tracer is the tracer UseReloadTracer installed, nil when none.
+	tracer ReloadTracer
 }
 
 // token returns the slot channel, allocating it on first use so a zero-value
@@ -143,9 +146,13 @@ func (app *App) Reload(ctx context.Context) (config.ReloadResult, error) {
 		return config.ReloadResult{}, fmt.Errorf("credo: Reload: %w", err)
 	}
 
+	ctx, end := app.startReloadTrace(ctx)
 	start := time.Now()
 	res, err := cfg.Reload(ctx)
 	app.logReload(ctx, res, err, time.Since(start))
+	if end != nil {
+		app.endReloadTrace(ctx, end, res, err)
+	}
 	return res, err
 }
 

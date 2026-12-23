@@ -33,11 +33,17 @@ type requestTracer struct {
 	propagator propagation.TextMapPropagator
 	public     bool
 	recordPath bool
+
+	// untraced is the metrics endpoint, set while the routes are registered.
+	untraced endpoint
 }
 
 // trace is the credo.RequestTracer. What a sampler may read is set when the
 // span starts; what the App derives, the route among it, when it ends.
 func (t *requestTracer) trace(r *http.Request) (context.Context, func(*credo.Exchange)) {
+	if t.untraced.serves(r) {
+		return nil, nil
+	}
 	ctx := r.Context()
 	opts := make([]trace.SpanStartOption, 0, 4)
 	if trace.SpanContextFromContext(ctx).IsValid() {

@@ -125,25 +125,26 @@ Branch `feat/observability-tracing`. When it lands, the pub/sub spike can start.
 
 Branch `feat/observability-metrics`.
 
-- [ ] **C1. The provider and the registry.** `Metrics.Enabled` builds a meter provider over a Prometheus registry of its own, binds both, with `metric.MeterProvider` as the alias, and serves the registry as decision 5 says. Off, the no-op meter provider is bound. The Go runtime's and the process's collectors are registered. `Metrics.Readers` adds OpenTelemetry readers, so an OTLP push runs beside the scrape from one provider and nothing is counted twice; the application builds that exporter, as in decision 3.
+- [x] **C1. The provider and the registry.** `Metrics.Enabled` builds a meter provider over a Prometheus registry of its own, binds both, with `metric.MeterProvider` as the alias, and serves the registry as decision 5 says. Off, the no-op meter provider is bound. The Go runtime's and the process's collectors are registered. `Metrics.Readers` adds OpenTelemetry readers, so an OTLP push runs beside the scrape from one provider and nothing is counted twice; the application builds that exporter, as in decision 3.
   - **Decided:** the endpoint's own requests get no span and no access record.
-  - **Check first:** what the exporter needs to show exemplars (the OpenMetrics format is negotiated by the scraper); that a second App in the process does not share the registry.
+  - **Added:** `Metrics.DisableEndpoint`, without which an application that serves the registry elsewhere would still serve it here.
+  - **Result:** exemplars need only the OpenMetrics format, which the handler offers and the scraper asks for. Each App has its own registry.
 
-- [ ] **C2. The request histogram.** `http.server.request.duration` in seconds with the conventions' boundaries, recorded by an observer through `Exchange.Context()`, so tracing is not needed for it and a sampled span becomes its exemplar. Attributes: method, status, route, scheme, `error.type`.
-  - **Open:** the cardinality limit. The SDK's 2000 is per instrument, and a large application passes it with real routes. Either the module derives the limit from the route table or it documents a field; C2 measures the memory of both. An overflow must be visible, and the guide gives the query.
-  - **Check first:** the cost per request with the attribute sets precomputed per route and without.
+- [x] **C2. The request histogram.** `http.server.request.duration` in seconds with the conventions' boundaries, recorded by an observer through `Exchange.Context()`, so tracing is not needed for it and a sampled span becomes its exemplar. Attributes: method, status, route, scheme, `error.type`.
+  - **Decided:** the cardinality limit is a field, `Metrics.CardinalityLimit`, and the SDK's 2000 stays the default. The provider is built before the routes exist, and the Prometheus exporter has no limit per instrument. The guide gives the query that finds an overflow.
+  - **Result:** a set costs 2.4 to 3.7 KB of memory and about 4 KB of a scrape. A measurement costs 0.7 µs and 5 allocations when its attributes are built, 0.2 µs and none when they are kept.
 
-- [ ] **C3. Workers.** The duration of each scheduled run by worker and outcome, from the run tracer of B3; status, restarts and consecutive failures as observable instruments that read `Workers().Snapshot()`.
+- [x] **C3. Workers.** The duration of each scheduled run by worker and outcome, from the run tracer of B3; status, restarts and consecutive failures as observable instruments that read `Workers().Snapshot()`.
 
-- [ ] **C4. Pools and caches.** A component that reports a pool, built from a name and a `func() sql.DBStats`, and one that reports a cache, from a name and a `func() cache.Stats`. Each is handed to `app.Manage`, and its `Shutdown` unregisters the callback. Neither imports `sqldb`.
-  - **Check first:** the pool instruments' names in the conventions of that day. They were not stable when this plan was written, and a name that may change is documented as such.
+- [x] **C4. Pools and caches.** A component that reports a pool, built from a name and a `func() sql.DBStats`, and one that reports a cache, from a name and a `func() cache.Stats`. Each is handed to `app.Manage`, and its `Shutdown` unregisters the callback. Neither imports `sqldb`.
+  - **Result:** the conventions (v1.45.0) have `db.client.connection.count` and `.limit` for what `sql.DBStats` knows, both not stable. Waits and closed connections are under `credo.db.pool`.
 
-- [ ] **C5. The reload seam.** Decision 7, in the root package: called by `App.Reload` around the reload, for a signal's too, with a context that reaches the callbacks and an end function that takes the `ReloadResult` and the error. The module records `credo.config.reload` by result (published, aborted, callback failed) and its duration, and opens a span when tracing is on.
-  - **Decided:** the metric's name in Prometheus comes from the exporter's translation; ADR-020's `credo_reload_total` is corrected to it.
+- [x] **C5. The reload seam.** Decision 7, in the root package: called by `App.Reload` around the reload, for a signal's too, with a context that reaches the callbacks and an end function that takes the `ReloadResult` and the error. The module records `credo.config.reload` by result (published, aborted, callback failed) and its duration, and opens a span when tracing is on.
+  - **Decided:** one histogram, `credo.config.reload.duration` by result, whose count is the counter; and `credo.config.restart_required`, the gauge ADR-020 left to this module.
   - **Tests first:** the seam's own, as `UseRunTracer` has them: nil, twice, after preparation, a tracer that panics, no cost when absent, `TestImportBoundary_RootPackageGraph` unchanged.
   - **Docs:** ADR-020, lifecycle spec.
 
-- [ ] **C6. Records.** The guide's metrics chapter with the list of instruments, CHANGELOG, `TODO.md`.
+- [x] **C6. Records.** The guide's metrics chapter with the list of instruments, CHANGELOG, `TODO.md`.
 
 ## Part D — What a request waits for
 
