@@ -16,6 +16,7 @@ Each row is one change since v0.28.0: the old call or behavior, then what the ne
 | Behind a trusted proxy that writes `Forwarded`, `X-Real-IP`, `X-Forwarded-Ssl` or `Front-End-Https`, `RealIP` and `Scheme` found the header by themselves | Name the header the proxy writes: `server.client_ip_header: X-Real-IP` / `credo.WithClientIPHeader("X-Real-IP")`, `server.scheme_header: Forwarded` / `credo.WithSchemeHeader("Forwarded")`. Without it the client's address is the proxy's and the scheme is `http`, so HSTS is not sent and every client shares one rate limit. Nothing changes for `X-Forwarded-For` with `X-Forwarded-Proto`. A typed view of the `server` section needs the two keys. Compiles unchanged. |
 | `ratelimit.Middleware` behind a Unix-socket proxy counted all clients under one key | 500 until the proxy is trusted: `server.trusted_proxies: [unix]`, or a `KeyFunc`. Compiles unchanged. |
 | `ratelimit.Middleware` counted every IPv6 address on its own | Clients of one /64 share a budget. Return `c.Request().RealIP()` from a `KeyFunc` for the old key. Compiles unchanged. |
+| `credo.WrapStdMiddleware(m)` called `m` inside every request | `m` is called once, when `WrapStdMiddleware` is. State in its closure is shared by all requests and by every route the value is attached to, so per-request state belongs in the handler `m` returns. A middleware that passes on both an unrelated context and a writer without `Unwrap` answers 500. Compiles unchanged. |
 
 ## v0.28.0 at a glance
 

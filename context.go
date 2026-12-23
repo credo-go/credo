@@ -36,8 +36,11 @@ type Context struct {
 	response Response
 	route    *Route
 	// adapter names the App on a request whose own context does not, one
-	// served through App.ServeHTTP directly; see initHead.
+	// served through App.ServeHTTP directly (see initHead), and the Context
+	// for the handlers behind a stdlib middleware (see ownHead).
 	adapter appContext
+	// std is the innermost stdlib middleware running; see WrapStdMiddleware.
+	std *stdInvocation
 	// mountRouteCtx is the pooled RouteContext a mount's handler is given,
 	// set by dispatch for the mount's chain only (see dispatch).
 	mountRouteCtx *radix.RouteContext

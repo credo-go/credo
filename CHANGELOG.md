@@ -27,6 +27,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - `server.trusted_proxies` accepts `unix`, which trusts a proxy connected through a Unix socket. **BREAKING (behavior):** the rate limiter's default key refuses a client without an IP address with a 500, where all such clients shared one budget.
 - The rate limiter's default store holds at most `ratelimit.Config.MaxKeys` keys (100,000 by default) and a long key as its hash; its memory grew with every key a client sent. A new key in a full store displaces one that has spent little of its budget.
 - **BREAKING (behavior): the rate limiter's default key is an IPv6 client's /64 network**, not its full address, which a client could change with every request.
+- **BREAKING (behavior): `WrapStdMiddleware` builds the stdlib middleware once, when it is called.** It was built inside every request, so a limiter or cache in its closure started empty each time and limited nothing. A nil middleware panics.
 
 ## [0.28.0] - 2026-12-23
 

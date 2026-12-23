@@ -3,13 +3,118 @@ package credo
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
 	"net/http"
+	"reflect"
+	"runtime"
 
 	"github.com/credo-go/credo/internal/httpwriter"
 )
+
+// stdAdapter runs one stdlib middleware for every request that passes it. The
+// middleware is built once, around next, so next belongs to no request: it
+// finds the request it runs for through its arguments.
+type stdAdapter struct {
+	middleware StdMiddleware
+	handler    http.Handler // middleware(next)
+}
+
+// stdInvocation is one pass of one request through a stdAdapter. The open
+// invocations of a request form a stack, Context.std.
+type stdInvocation struct {
+	writer  stdMiddlewareWriter
+	adapter *stdAdapter
+	c       *Context
+	next    Handler
+	request *http.Request // the request the middleware was given
+	err     error         // what next returned
+	inNext  bool
+	outer   *stdInvocation
+}
+
+// run passes c through the middleware, with next as the rest of the chain.
+func (a *stdAdapter) run(c *Context, next Handler) error {
+	c.ownHead()
+	origWriter := c.response.ResponseWriter
+	inv := &stdInvocation{adapter: a, c: c, next: next, request: c.request.Std(), outer: c.std}
+	// The middleware writes to a recording writer over the underlying
+	// ResponseWriter, not to the Response wrapper: if it wraps its writer,
+	// c.response.ResponseWriter = w in next would otherwise make the Response
+	// delegate to itself.
+	inv.writer.ResponseWriter, inv.writer.inv = origWriter, inv
+	c.std = inv
+	// The stdlib middleware's writer substitution is only valid while its
+	// ServeHTTP runs. Restore the original afterwards (also on panic) so that
+	// later writes — the error pipeline, recovery — never hit a writer the
+	// middleware already finalized.
+	defer func() {
+		c.std = inv.outer
+		c.response.ResponseWriter = origWriter
+		// A response the middleware wrote by itself is the request's
+		// response, and a connection it hijacked is gone.
+		c.response.adopt(&inv.writer)
+	}()
+	a.handler.ServeHTTP(&inv.writer, inv.request)
+	return inv.err
+}
+
+// next is the handler the middleware wraps. It runs the rest of the chain of
+// the request the middleware passed on.
+func (a *stdAdapter) next(w http.ResponseWriter, r *http.Request) {
+	inv := a.invocation(w, r)
+	if inv == nil {
+		panic(fmt.Sprintf("credo: WrapStdMiddleware: %s passed on a request whose context does not derive from the one it was given, "+
+			"and a ResponseWriter whose Unwrap method does not lead to the one it was given, so the handlers after it cannot be found; "+
+			"derive the context from r.Context(), or give the writer an Unwrap method", funcName(a.middleware)))
+	}
+	c := inv.c
+	c.response.ResponseWriter = w // stdlib MW may wrap writer
+	inv.inNext = true
+	defer func() { inv.inNext = false }()
+	if r == inv.request {
+		// The request the middleware was given: the head stays.
+		inv.err = inv.next(c)
+		return
+	}
+	// The context of the request the middleware passes on is the head of the
+	// inner chain until the middleware returns.
+	inv.err = c.within(r.Context(), r, inv.next)
+}
+
+// invocation returns the invocation of a that w and r belong to, or nil. The
+// middleware runs now, so it is the innermost one of its request.
+func (a *stdAdapter) invocation(w http.ResponseWriter, r *http.Request) *stdInvocation {
+	if c := contextOf(r.Context()); c != nil && a.runs(c.std) {
+		return c.std
+	}
+	for w != nil {
+		if rec, ok := w.(*stdMiddlewareWriter); ok && a.runs(rec.inv) && rec.inv.c.std == rec.inv {
+			return rec.inv
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return nil
+		}
+		w = u.Unwrap()
+	}
+	return nil
+}
+
+// runs reports whether inv is an open invocation of a whose middleware, not the
+// chain after it, is running.
+func (a *stdAdapter) runs(inv *stdInvocation) bool {
+	return inv != nil && inv.adapter == a && !inv.inNext
+}
+
+func funcName(f StdMiddleware) string {
+	if fn := runtime.FuncForPC(reflect.ValueOf(f).Pointer()); fn != nil {
+		return fn.Name()
+	}
+	return "the middleware"
+}
 
 // stdMiddlewareWriter is the http.ResponseWriter [WrapStdMiddleware] hands to
 // a stdlib middleware. It forwards to the writer the response had when the
@@ -24,6 +129,7 @@ import (
 // middleware hijacked the connection nothing more is forwarded or recorded.
 type stdMiddlewareWriter struct {
 	http.ResponseWriter
+	inv *stdInvocation
 
 	status    int
 	size      int64
