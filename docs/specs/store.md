@@ -420,7 +420,7 @@ func (db *DB) Query(ctx context.Context, dest any, query string, args ...any) er
 
 7. **Escape hatches make the total the caller's** — `Count` and `Page` fail before I/O with `ErrUnsupportedCountQuery` for a query built with `Apply`, `Unwrap` or a `Relation` callback, whose changes the wrapper cannot see; the caller pages it with `PageWithCount` ([pagination spec](pagination.md#logical-total-and-supported-count-shapes)). Executing a terminal through `Unwrap` bypasses every proxy guarantee.
 
-**Planned observability:** automatic tracing via a DB-level `bun.QueryHook` belongs to the observability release ([ADR-014](../adr/014-observability.md)) and is not installed by `Open()` today. Attaching it at the Bun DB boundary will cover proxy queries, native `Client()`/`Conn()` builders, raw SQL, and migrations without duplicating instrumentation in terminal wrappers.
+**Planned observability:** `Open` will take a query tracer, a function type in `store` that the observability module implements ([ADR-014](../adr/014-observability.md#the-modules-shape)); none is installed today. `sqldb` calls it from a query hook on the Bun DB, which will cover proxy queries, native `Client()`/`Conn()` builders, raw SQL, and migrations without duplicating instrumentation in terminal wrappers.
 
 ### TX Management
 

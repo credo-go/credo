@@ -25,7 +25,7 @@ Log enrichment travels in the `context.Context` and `credo.Infra` is removed: th
 - [x] Part B: context accessors — `Key[T].From`, `Key[T].With` and `credo.RequestID(ctx)` (2026-12-16)
 - [x] Part C: the join in the App's handler with `ContextWithLogAttrs`; `credo.Logger(ctx)` and `ContextWithLogger`; the framework's own records; lifecycle calls, workers, reload callbacks and health checks; `Infra`, `NewInfra`, `InfraFrom` and `HasRequestLogger` removed; `sqldb` and `websocket`; guides and records (2026-12-18)
 - [ ] An attribute or a logger that a scope's context carries stays on the request's records after the scope when `c.AddLogAttrs` or `c.SetLogger` was called inside it, since the node pushed links to the scope's; decide whether the request's own nodes skip a scope's — [Context spec](docs/specs/context.md#log-enrichment)
-- [ ] A logger a component keeps from `credo.Logger(ctx)` in its `Start` stays bound to that call's context, which a record it later writes without a context is written with; settle it with the root-span seam of the observability module — [ADR-014](docs/adr/014-observability.md#the-telemetry-seams-v1-freezes)
+- [x] A logger a component keeps from `credo.Logger(ctx)` in its `Start` stays bound to that call's context: no framework call to a component opens a span, so the logger is bound to none — [ADR-014](docs/adr/014-observability.md#the-modules-shape) (2026-12-23)
 - [ ] A mounted child App that installs `UseRequestID` issues its own ID and writes it over its parent's on the shared response header, so the client's ID and the parent's access record differ; decide whether the child adopts the ID its context carries — [HTTP features spec](docs/specs/http-features.md)
 
 ## Pre-v1 Fixes
@@ -468,7 +468,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 **Phase 3.3c** (deferred):
 
 - [ ] Redis store contracts (depends on `pubsub/` design; also feeds the cache / rate-limit store / pubsub-backend stories)
-- [ ] Observability QueryHook for automatic trace spans (depends on Phase 3.5)
+- [ ] A query tracer for `sqldb`, a function type in `store` (Part D of [3.5](#35-observability-observability))
 - [ ] General resource-identity/lifecycle registry across store/pubsub/gRPC/worker only after a second concrete subsystem needs it; raw DI duplication remains outside the store ledger and unsupported
 - [ ] Fail-loud driver capability validation for requested `sql.TxOptions` isolation/read-only semantics; pinned modernc SQLite currently ignores isolation and does not enforce read-only, so SQLite snapshot guidance uses plain `InTx`
 - [ ] A test module of its own for `store/sqldb`: its `go.mod` requires `pgx`, `go-sql-driver/mysql` and `modernc.org/sqlite` for its tests alone (no non-test file imports them), so a consumer's module graph carries all three, raising the minimum version of a driver the consumer uses and showing them to tools that read the graph; moving the driver tests to a separate module removes them
@@ -517,27 +517,14 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 
 ### 3.5 Observability (`observability/`)
 
-**Source**: GoFr (Apache-2.0) + slog-multi (MIT, study only)
+**Source**: Original (wraps OpenTelemetry and the Prometheus client)
 
-> ⚠️ **v0.1.0 reframe.** Logging (slog) is real and featured; tracing (OTel) ships as _experimental_; a stable Prometheus metrics adapter is optional. Do **not** rush the full OTel wrapper before v1. **2026-06-11:** the speculative root-package `MeterProvider`/`TracerProvider` interfaces and `Infra.Metrics`/`Infra.Tracer` fields were removed (see §2.2 note). This phase starts from a clean slate: design the metrics/tracing carriers from real OTel/Prometheus adapters, aligned with the v1 / Go 1.27 window.
->
-> **Design inputs from the GoFr v1.56–v1.59 review (2026-08-24):** (1) when tracing is _not configured_, install a `NeverSample()` TracerProvider so the unconfigured hot path costs ~nothing — GoFr retrofitted this for a 528 B → 144 B/req win; design it in from the start. (2) Offer OTLP _push_ metrics export alongside the Prometheus pull endpoint (serverless/scale-to-zero misses scrape intervals; one MeterProvider with two readers, no double counting, pull stays the default). (3) Choose histogram bucket boundaries per metric's native unit — GoFr's µs-scale datasource latencies all landed in `+Inf` under default buckets. (4) One span per request, named `<METHOD> <route-template>` per OTel HTTP semconv.
->
-> **Design inputs recorded 2026-12-03**, each an input to this release's design and not a decision: (1) a span records an error's type and its classified code, never its message — a message can quote client input, and a trace is exported where a log record is not; the log record keeps the whole error. (2) The statement text of a database span carries no literal value; each is written as a placeholder. (3) A test plants marker values in every traced path — a route parameter, a query value, a bound body, a statement argument, an outbound URL's query — and fails when an exported span contains one; it is the first user of the planned `NewTraceExporter`. (4) No span for a health probe; a scheduled worker gets a span per run, and a continuous worker gets none for its lifetime, since a span that ends at shutdown is exported once, too late to be read. (5) The exporter is a component: an unreachable collector is logged and never delays a request, and the last flush is bounded by the shutdown deadline.
->
-> **Design inputs recorded 2026-12-06**, each an input to this release's design and not a decision: (1) The spans: one per request, per command, per job attempt, per run of background work, per outbound HTTP attempt, per SQL statement (its literal values written as `?`, as input (2) of 2026-12-03 says), per cache call and per mail sent. (2) A log record emitted inside a span is also recorded on it as a span event, so a trace shows its request's records without a log search. (3) A JSON log record written inside a span carries `trace_id` and `span_id`, so a log line leads to its trace. (4) A job's options — its retries, backoff and timeout — are read from the code that runs it when it runs, never stored with the queued job: a job attempt's span reports the options it ran under, and a deploy that changes them applies to the jobs already queued. This joins the pubsub input (2) of 2026-12-03: a queued job carries its explicit name and its data, nothing else.
+A module of its own on the seams the root package has had since v0.28.0. The decisions are in [ADR-014](docs/adr/014-observability.md#the-modules-shape), the delivery in the [plan](docs/plans/observability.md); it blocks no tag. The pub/sub spike (4.1) can start after Part B.
 
-- [ ] Structured logging setup (slog handlers)
-- [ ] OpenTelemetry trace provider wiring
-- [ ] Prometheus metrics registry
-- [ ] `middleware/metrics.go` — request latency histograms
-- [ ] `middleware/tracer.go` — trace ID injection/propagation
-- [x] **`Exchange` against OpenTelemetry's HTTP server conventions** (design question) — decided: the record gains read-only methods for what the conventions read ([ADR-014](docs/adr/014-observability.md#the-telemetry-seams-v1-freezes)); implemented under the [v1 Gate](#v1-gate) (2026-12-08)
-- [ ] Auto-wired on `app.New()` with zero-config defaults
-- [ ] No-op defaults, sampling config, and cost guardrails from day one
-- [ ] The module's features on the seams ADR-014 froze (`UseRequestTracer`, `Workers.UseRunTracer`, `UseLogHandler`, the bound providers): OTLP push beside the Prometheus pull endpoint, SQL statement spans with literal values written as placeholders, spans for outbound HTTP attempts (its transport passed with `httpclient.WithBaseTransport`), cache calls and mail, reload metrics ([ADR-020](docs/adr/020-reload-and-partial-config-reload.md)), and a test exporter that fails a test when a planted marker value reaches an exported span; may ship after v1.0.0
-- [ ] Tests
-- [ ] Update NOTICES
+- [x] Part A: probes and the decision record — no span lost at shutdown, exchanges that stay open, the place of `trace_id` on a record, contexts without a request (2026-12-23)
+- [ ] Part B: the module, the tracer provider and propagation, a span per request and per scheduled run, `trace_id` on log records, the test package
+- [ ] Part C: metrics — the Prometheus registry and `/metrics`, the request histogram, workers, pools and caches, reloads
+- [ ] Part D: spans for outbound HTTP, SQL statements and a networked cache
 
 ### 3.6 Pagination (`pagination/`)
 
@@ -580,7 +567,6 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [x] `WithConfig(key, val)` — dotted-key config injection through the real loader (nested map → JSON → `config.LoadBytes`)
 - [x] `LogBuffer` — injectable slog capture: `Handler()`, `Entries()`, `Reset()`, `AssertHas(tb, LogEntry)` (string levels, subset attribute matching, JSON-normalized numbers)
 - [x] Tests + testable examples (`app_test.go`, `internal_test.go`, `example_test.go`; 95.5% coverage)
-- [ ] `NewTraceExporter` — trace span capture and assertion (depends on Phase 3.5)
 - [ ] A request client for handler tests — a thin wrapper over `testutil.NewApp` and `app.ServeHTTP` that sends a JSON request and asserts the status, the error envelope's code and a violation's field and code, with a way to send a request as a given user (the value `c.SetUser` would set); the pipeline it runs stays the real one
 - [x] **A test database**: `sqldbtest.Begin(t, db)` — one connection inside a transaction rolled back at the test's end; the application's transactions become savepoints, so requests served in the test's process see the test's rows and nothing outlives the test
 
@@ -596,7 +582,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 >
 > **Design inputs from the GoFr v1.56–v1.59 review (2026-08-24):** (1) a panicking subscriber handler must leave the message _uncommitted_ so it is redelivered — GoFr's recovery path swallowed the panic and acked, silently losing messages (v1.56.6). (2) A failing handler must engage backoff, not tight-loop on consecutive failures (v1.58.0). (3) Consumer spans must be _children_ of the producer's trace (context propagated through message headers), with a span link kept for fan-out semantics (v1.56.2). (4) Backend adapters need explicit answers for: buffer-full backoff (no busy-spin), cancellable subscription goroutines that `Close` actually waits for, and reconnect/resubscribe that preserves consumer identity (GoFr's Redis Streams shipped all three bugs, v1.56.1).
 >
-> **Design inputs recorded 2026-12-03**, each an input to this release's design and not a decision: (1) the message envelope carries the trace context and the request values the application declares, so a consumer's records and spans join the producer's. (2) A message's type name is given explicitly and never derived from a Go type's package path, where moving the type would leave the queued messages unreadable. (3) A publish held in memory until the transaction commits is lost when the process exits between the commit and the publish; where such a helper is offered it is named as not durable, and the outbox stays the durable form. (4) A message of an unknown type, or one whose payload does not decode, fails for good and is not redelivered.
+> **Design inputs recorded 2026-12-03**, each an input to this release's design and not a decision: (1) the message envelope carries the trace context and the request values the application declares, so a consumer's records and spans join the producer's. (2) A message's type name is given explicitly and never derived from a Go type's package path, where moving the type would leave the queued messages unreadable. (3) A publish held in memory until the transaction commits is lost when the process exits between the commit and the publish; where such a helper is offered it is named as not durable, and the outbox stays the durable form. (4) A message of an unknown type, or one whose payload does not decode, fails for good and is not redelivered. (5) A job's options — its retries, backoff and timeout — are read from the code that runs it when it runs, never stored with the queued job, so a deploy that changes them applies to the jobs already queued; a job attempt's span reports the options it ran under.
 
 - [ ] Copy Publisher/Subscriber interfaces, Message type
 - [ ] Go channel in-process implementation
@@ -620,7 +606,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 - [x] Tests
 - [x] Update NOTICES
 - [x] Worker contract (v0.20.0, [ADR-023](docs/adr/023-worker-system.md)): DI-provided workers through `RegisterProvided[T]` resolved at pool start (all-or-nothing, Shutdown during resolution wins); `Info` with the effective `Config`, typed `Kind`, `Restarts`/`ConsecutiveFailures` and a snake_case JSON shape; ordered run-outcome classification separate from the loop exit; permanent continuous workers (an early nil return restarts); cooperative `WithRunTimeout` with `ErrRunTimeout` as cause; panic stack kept out of `LastError`; `WithMaxRestarts(N)` = first run + N restarts; pre-run cancellation check in one admission step; `@every` rejects zero, negative and sub-second input; one start and one stop line per worker, `run_id`/`duration` on run lines, collapsed skip line (the API names were superseded by `app.Workers()` in v0.25.0)
-- [ ] Observability hooks (metrics/tracing) — reuse the `run_id` and `duration` log attributes
+- [x] The run tracer (`Workers.UseRunTracer`, v0.28.0); run spans and metrics are parts B and C of [3.5](#35-observability-observability)
 
 ### 4.3 gRPC (`grpc/`)
 

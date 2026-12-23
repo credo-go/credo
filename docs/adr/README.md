@@ -17,7 +17,7 @@ An Architecture Decision Record (ADR) records one decision: what was decided, th
 | [ADR-011](011-validation-strategy.md) | Validation Strategy | Accepted | [Validation spec](../specs/validation.md) |
 | [ADR-012](012-authentication-and-authorization.md) | Authentication & Authorization | Accepted | [Auth spec](../specs/auth.md) |
 | [ADR-013](013-internationalization.md) | Internationalization | Accepted | [i18n spec](../specs/i18n.md) |
-| [ADR-014](014-observability.md) | Observability | Accepted; tracing and metrics deferred | [HTTP features](../specs/http-features.md#observability-contract), [HTTP client](../specs/httpclient.md#trace-propagation-semantics), [DI container](../specs/container.md) |
+| [ADR-014](014-observability.md) | Observability | Accepted; seams implemented, module planned | [HTTP features](../specs/http-features.md#observability-contract), [HTTP client](../specs/httpclient.md#trace-propagation), [DI container](../specs/container.md) |
 | [ADR-015](015-data-access.md) | Data Access | Accepted; cursor/keyset pagination deferred | [Store spec](../specs/store.md), [Pagination spec](../specs/pagination.md) |
 | [ADR-016](016-health-checks.md) | Health Checks | Accepted; a component that reports `degraded` itself deferred | [Health spec](../specs/health.md) |
 | [ADR-017](017-static-file-serving.md) | Static File Serving | Accepted | [Static file serving spec](../specs/static.md) |
