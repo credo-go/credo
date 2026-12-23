@@ -35,8 +35,13 @@
 // [NewPoolMetrics] and [NewCacheMetrics] report a database's pool and a
 // cache.
 //
-// A span the module opens carries no error text, query, body, header, route
-// parameter value or panic value. See [TracesConfig.RecordPath] for the path.
+// What a request waits for is traced where the application builds it: the
+// module binds a [*Transport] for an HTTP client, [NewQueryTracer] is for
+// sqldb.WithQueryTracer, and [NewCacheStore] wraps a cache store that is
+// reached over the network.
+//
+// A span the module opens carries no error text, query string, body, header,
+// route parameter value, statement argument, cache key or panic value. See [TracesConfig.RecordPath] for the path.
 //
 // Maturity: experimental
 package observability

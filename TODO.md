@@ -468,7 +468,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 **Phase 3.3c** (deferred):
 
 - [ ] Redis store contracts (depends on `pubsub/` design; also feeds the cache / rate-limit store / pubsub-backend stories)
-- [ ] A query tracer for `sqldb`, a function type in `store` (Part D of [3.5](#35-observability-observability))
+- [x] A query tracer for `sqldb`, a function type in `store` (Part D of [3.5](#35-observability-observability))
 - [ ] General resource-identity/lifecycle registry across store/pubsub/gRPC/worker only after a second concrete subsystem needs it; raw DI duplication remains outside the store ledger and unsupported
 - [ ] Fail-loud driver capability validation for requested `sql.TxOptions` isolation/read-only semantics; pinned modernc SQLite currently ignores isolation and does not enforce read-only, so SQLite snapshot guidance uses plain `InTx`
 - [ ] A test module of its own for `store/sqldb`: its `go.mod` requires `pgx`, `go-sql-driver/mysql` and `modernc.org/sqlite` for its tests alone (no non-test file imports them), so a consumer's module graph carries all three, raising the minimum version of a driver the consumer uses and showing them to tools that read the graph; moving the driver tests to a separate module removes them
@@ -519,12 +519,13 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 
 **Source**: Original (wraps OpenTelemetry and the Prometheus client)
 
-A module of its own on the seams the root package has had since v0.28.0. The decisions are in [ADR-014](docs/adr/014-observability.md#the-modules-shape), the delivery in the [plan](docs/plans/observability.md); it blocks no tag. The pub/sub spike (4.1) can start.
+A module of its own on the seams the root package has had since v0.28.0. The decisions are in [ADR-014](docs/adr/014-observability.md#the-modules-shape), the behavior in the [spec](docs/specs/observability.md); it blocks no tag. The pub/sub spike (4.1) can start.
 
 - [x] Part A: probes and the decision record — no span lost at shutdown, exchanges that stay open, the place of `trace_id` on a record, contexts without a request (2026-12-23)
 - [x] Part B: the module, the tracer provider and propagation, a span per request and per scheduled run, `trace_id` on log records, the test package (2026-12-23)
 - [x] Part C: metrics — the Prometheus registry and `/metrics`, the request histogram, workers, pools and caches, reloads (2026-12-24)
-- [ ] Part D: spans for outbound HTTP, SQL statements and a networked cache
+- [x] Part D: spans for outbound HTTP, SQL statements and a networked cache, `examples/saas` traced and measured (2026-12-24)
+- [ ] Deferred, each additive and on demand: a counter of requests in flight; request headers recorded by name; spans for a lookup's loads and the notification listener; log records exported over OTLP, once OpenTelemetry's `slog` bridge is stable
 
 ### 3.6 Pagination (`pagination/`)
 
@@ -685,7 +686,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 - [x] `WithTimeout`, `WithRetry(cfg ...RetryConfig)` — full-jitter backoff; `DefaultRetryIf` never retries POST/429/context cancellation; GetBody-only body replay; exhaustion returns the last response unchanged
 - [x] RFC 10008 QUERY outbound semantics — default retry recognizes QUERY; `New` preserves replayable QUERY across 301/302, returns non-replayable 3xx unchanged, and leaves 303/307/308 to stdlib behavior
 - [x] Structured request/response logging via `WithLogging(*slog.Logger)` — package is stdlib-only; one line per attempt, query string + userinfo stripped, 5xx→Error / 4xx→Warn / else Info
-- [ ] Request/response metrics — duration histogram, status counter (depends on Phase 3.5)
+- [x] Request metrics — a duration histogram by server and status, recorded by the observability module's `Transport` ([3.5](#35-observability-observability))
 - [ ] Circuit breaker — deferred (keep the core lean; revisit on demand)
 - [x] Tests _(33 tests + 32 subtests across 4 files: retry/backoff/replay, level mapping + redaction, W3C parse/derive table, chain-order integration)_
 - [ ] **A test transport** (design question): a transport that answers the requests a test declares and fails any other, so a test cannot reach a real host by accident.
@@ -700,7 +701,7 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
 
 - [ ] `credo.WithAdminServer(addr)` option — starts/stops with app lifecycle
 - [ ] Health endpoint relocation when admin is active (`/health`, `/ready` move; behavior unchanged when absent)
-- [ ] `/metrics` — Prometheus (depends on Phase 3.5)
+- [ ] `/metrics` — the observability module's endpoint, moved here when the admin server is active
 - [ ] `/debug/pprof/*` — Go pprof
 - [ ] `/debug/routes` — registered route list (JSON)
 - [ ] `/debug/config` — resolved config dump (sensitive-key masking)

@@ -188,9 +188,12 @@ func splitHostPort(s string) (host string, port int) {
 
 // clientValue bounds a value the client chose and makes it valid UTF-8,
 // which OTLP's strings are.
-func clientValue(s string) string {
-	if len(s) > maxClientValue {
-		s = s[:maxClientValue]
+func clientValue(s string) string { return bounded(s, maxClientValue) }
+
+// bounded cuts s at limit bytes and makes it valid UTF-8.
+func bounded(s string, limit int) string {
+	if len(s) > limit {
+		s = s[:limit]
 	}
 	return strings.ToValidUTF8(s, "\uFFFD")
 }

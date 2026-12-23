@@ -10,9 +10,9 @@
 //  3. Feature mounts and the HTTP setup every module shares: request
 //     features, i18n, health, pre-routing middleware, the 404 answer and
 //     the authenticated API group
-//  4. Modules: one UseModules call runs every module's Services (the
-//     constructors, a scheduled worker and the WebSocket
-//     server), then every module's Handlers (Resolve and routes)
+//  4. Modules: one UseModules call, the observability module first, runs
+//     every module's Services (the constructors, a scheduled worker and the
+//     WebSocket server), then every module's Handlers (Resolve and routes)
 //  5. Hooks built from a resolved value
 //  6. Run: signal-aware serving with a graceful drain
 //
@@ -45,6 +45,8 @@
 //   - A WebSocket echo endpoint served by a component whose type declares
 //     the ingress tier
 //   - Health probes (/health, /ready) for container orchestration
+//   - OpenTelemetry traces and Prometheus metrics, off until the "telemetry"
+//     section turns them on, with a span and a counter of the service's own
 //   - Lifecycle components and graceful shutdown with OnStop hooks
 package main
 
@@ -62,6 +64,11 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/metric"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/credo-go/credo"
 	"github.com/credo-go/credo/auth"
@@ -69,6 +76,7 @@ import (
 	"github.com/credo-go/credo/config"
 	"github.com/credo-go/credo/fault"
 	"github.com/credo-go/credo/middleware"
+	"github.com/credo-go/credo/observability"
 	"github.com/credo-go/credo/validation"
 	"github.com/credo-go/credo/websocket"
 )
@@ -139,6 +147,38 @@ func (c *AccountConfig) Validate() error {
 
 // AccountSection names the sign-in section, which the composition root reads.
 var AccountSection = config.NewSection[AccountConfig]("account")
+
+// TelemetryConfig says where traces go and whether metrics are served. The
+// zero value turns both off.
+type TelemetryConfig struct {
+	// CollectorURL is the base URL of an OTLP/HTTP collector, such as
+	// http://localhost:4318.
+	CollectorURL string
+	// Metrics serves /metrics.
+	Metrics bool
+}
+
+// TelemetrySection names the telemetry section, which the composition root
+// reads.
+var TelemetrySection = config.NewSection[TelemetryConfig]("telemetry")
+
+// newObservability builds the observability module. The application builds the
+// exporter; the module ends it, with the spans it still holds, after
+// everything that opens one.
+func newObservability(ctx context.Context, name string, cfg TelemetryConfig) (credo.Module, error) {
+	obs := observability.Config{
+		ServiceName: name,
+		Metrics:     observability.MetricsConfig{Enabled: cfg.Metrics},
+	}
+	if cfg.CollectorURL != "" {
+		exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(strings.TrimSuffix(cfg.CollectorURL, "/")+"/v1/traces"))
+		if err != nil {
+			return nil, fmt.Errorf("trace exporter: %w", err)
+		}
+		obs.Traces.Processor = sdktrace.NewBatchSpanProcessor(exporter)
+	}
+	return observability.New(obs), nil
+}
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -285,17 +325,32 @@ func (s *TenantStore) All() []Tenant {
 
 // TenantService handles tenant business logic.
 type TenantService struct {
-	store *TenantStore
+	store   *TenantStore
+	tracer  trace.Tracer
+	created metric.Int64Counter
 }
 
-// NewTenantService is a DI constructor: it lists the service's dependencies
-// alone, and the methods log through credo.Logger(ctx).
-func NewTenantService(store *TenantStore) *TenantService {
-	return &TenantService{store: store}
+// NewTenantService is a DI constructor: it lists the service's dependencies,
+// and the methods log through credo.Logger(ctx). The providers are
+// OpenTelemetry's own interfaces, which the observability module binds; with
+// telemetry off they do nothing.
+func NewTenantService(store *TenantStore, tp trace.TracerProvider, mp metric.MeterProvider) (*TenantService, error) {
+	created, err := mp.Meter("tenants").Int64Counter("tenants.created")
+	if err != nil {
+		return nil, err
+	}
+	return &TenantService{store: store, tracer: tp.Tracer("tenants"), created: created}, nil
 }
 
-// Create creates a new tenant.
-func (s *TenantService) Create(ctx context.Context, req *CreateTenantRequest) (*Tenant, error) {
+// Create creates a new tenant, in a span that is a child of the request's.
+func (s *TenantService) Create(ctx context.Context, req *CreateTenantRequest) (_ *Tenant, err error) {
+	ctx, span := s.tracer.Start(ctx, "create tenant")
+	defer func() {
+		if err != nil {
+			span.SetStatus(codes.Error, "") // the error's text belongs on a log record
+		}
+		span.End()
+	}()
 	domain := strings.ToLower(req.Domain) // a domain name ignores case
 	tenant := Tenant{
 		ID:        "tnnt_" + domain,
@@ -308,7 +363,8 @@ func (s *TenantService) Create(ctx context.Context, req *CreateTenantRequest) (*
 	if err := s.store.Insert(tenant); err != nil {
 		return nil, fmt.Errorf("create tenant: %w", err)
 	}
-	// The record carries the request's request_id.
+	s.created.Add(ctx, 1)
+	// The record carries the request's request_id, and the span's trace_id.
 	credo.Logger(ctx).InfoContext(ctx, "tenant created", "tenant_id", tenant.ID)
 	return &tenant, nil
 }
@@ -709,11 +765,24 @@ func run() error {
 	api := app.Group("/api/v1")
 	api.Middleware(auth.Middleware[User](newJWTAuthenticator(key)))
 
+	// The observability module, built from the "telemetry" section. Its
+	// exporter connects to nothing until there is a span to send.
+	telemetryCfg, err := app.GetConfig(TelemetrySection)
+	if err != nil {
+		return fmt.Errorf("telemetry config: %w", err)
+	}
+	telemetry, err := newObservability(context.Background(), "saas", telemetryCfg)
+	if err != nil {
+		return err
+	}
+
 	// 4. The features, as modules. One UseModules call runs every module's
 	// Services, in order, then every module's Handlers, so the first Resolve
 	// comes after every registration and the Finalize it triggers sees the
-	// whole graph. UseModules is called once: every module goes to this call.
+	// whole graph. UseModules is called once: every module goes to this call,
+	// and observability is the first, so that it stops last.
 	app.UseModules(
+		telemetry,
 		accountModule{api: api, cfg: accountCfg, key: key},
 		tenantsModule{api: api},
 		&realtimeModule{},

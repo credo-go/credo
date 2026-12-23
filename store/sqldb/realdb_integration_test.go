@@ -92,6 +92,16 @@ func TestRealDB_Contracts(t *testing.T) {
 	t.Run("count conformance", func(t *testing.T) {
 		runCountConformance(t, ctx, db)
 	})
+	t.Run("trace conformance", func(t *testing.T) {
+		runTraceConformance(t, ctx, func(opts ...sqldb.Option) *sqldb.DB {
+			traced, err := sqldb.Open(cfg, opts...)
+			if err != nil {
+				t.Fatalf("Open() = %v", err)
+			}
+			t.Cleanup(func() { _ = traced.Shutdown(context.WithoutCancel(ctx)) })
+			return traced
+		}, map[string]string{"pgx": "postgresql", "mysql": "mysql"}[cfg.Driver])
+	})
 	t.Run("count runs on the query's own connection", func(t *testing.T) {
 		testRealDBCountConnection(t, ctx, db)
 	})
