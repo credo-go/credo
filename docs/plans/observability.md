@@ -70,7 +70,7 @@ Local branch `spike/observability-module`, never merged. It starts from the adap
   - **Stops the plan:** a case that loses its span whatever the order, since that needs a rule in the lifecycle and not in this module.
   - **Result** (2026-12-23): no span is lost when the module is listed first. Listed after a scheduled worker of the internal tier, the provider is shut down before the loop, and the span of the run that ends there is dropped with no error. The module panics when a scheduled worker is already registered as it is installed; `Workers().Snapshot()` shows it. A handler that ignores its ended context past the drain's deadline loses its span in either order, as expected.
 
-- [x] **A2. Exchanges that stay open.** A WebSocket handler is synchronous, so its request ends when the connection does, and a streamed response ends when the stream does. Read what `Exchange` reports for both (status, duration), and what a span of eight hours looks like to a batch processor.
+- [x] **A2. Exchanges that stay open.** A WebSocket handler is synchronous, so its request ends when the connection does, and a streamed response ends when the stream does. Read what `Exchange` reports for both (status, duration).
   - **Decided:** the span covers the connection, as the access record does, and is exported when it closes; the duration histogram of C2 leaves out a request that switched protocols. Rejected: ending the span at the upgrade (the records the handler writes would belong to a span that has ended).
   - **Result** (2026-12-23): as decided. `Exchange` reports 101 and the connection's whole duration; the records of the WebSocket server and of the handler carry the trace.
 
@@ -112,11 +112,11 @@ Branch `feat/observability-tracing`. When it lands, the pub/sub spike can start.
 
 - [ ] **B4. The log handler.** `UseLogHandler` with the wrapper A3 settles: `trace_id` and `span_id` from the record's context, on every record the App's logger writes, the access record included. A record that already carries `trace_id` keeps its own. A logger given to a feature (`AccessLogConfig.Logger`) is not the App's and is not wrapped; the guide says so.
   - **Tests first:** a request's record, one from a service's child span, the access record, a recovered panic, `worker run failed`, a reload that changes level and format, a logger derived before the module was installed.
-  - **Docs:** the coding agents guide, which today says a record is an event on its span, and the configuration guide.
+  - **Docs:** the configuration guide.
 
 - [ ] **B5. The test package.** `observability/observabilitytest`, beside `cachetest` and `sqldbtest`.
   - **Goal:** a recorder that is handed to `Traces.Processor` and returns the ended spans, with a check that fails the test when a planted value occurs anywhere in one: name, attributes, events, links, status, resource. It reads no `OTEL_*` variable.
-  - **Tests first, and its first user:** marker values in a route parameter, a query value, a bound body, a header, a service's error text and a panic's value, through an App with every feature of Part B. Each later item that adds a span adds its marker to the same test.
+  - **Tests first, and its first user:** marker values in a route parameter, a query value, a bound body, a header other than the user agent and the host, a service's error text and a panic's value, through an App with every feature of Part B. Each later item that adds a span adds its marker to the same test.
   - **Docs:** the testing guide and its compiled block.
 
 - [ ] **B6. Records.** A guide, `docs/guides/observability.md`: installing the module, the exporter in `main`, a service's own span, what a span does not carry and why, sampling, a public endpoint, the `OTEL_*` variables. CHANGELOG, `TODO.md`, and ADR-014's status line.
