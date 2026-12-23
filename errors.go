@@ -5,6 +5,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -667,8 +668,8 @@ func writeRenderedError(ctx *Context, status int, body any) error {
 	if ctx.Response().Header().Get("Content-Type") == "" {
 		ctx.Response().Header().Set("Content-Type", "application/json; charset=utf-8")
 	}
-	return ctx.Response().encode(status, func() error {
-		return jsonv2.MarshalWrite(ctx.Response(), body, ctx.app.jsonOptions())
+	return ctx.Response().encode(status, func(w io.Writer) error {
+		return jsonv2.MarshalWrite(w, body, ctx.app.jsonOptions())
 	})
 }
 
@@ -813,8 +814,8 @@ func defaultRenderError(ctx *Context, info *ErrorInfo) {
 
 func writeDefaultError(ctx *Context, info *ErrorInfo) error {
 	ctx.Response().Header().Set("Content-Type", "application/json; charset=utf-8")
-	return ctx.Response().encode(info.Status, func() error {
-		return jsonv2.MarshalWrite(ctx.Response(), ErrorResponse{
+	return ctx.Response().encode(info.Status, func(w io.Writer) error {
+		return jsonv2.MarshalWrite(w, ErrorResponse{
 			Success: false,
 			Error: ErrorBody{
 				Code:       info.Code,

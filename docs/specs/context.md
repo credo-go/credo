@@ -237,7 +237,7 @@ credo.WithJSONOptions(jsontext.EscapeForHTML(true))       // escape < > &
 credo.WithJSONOptions(jsonv1.DefaultOptionsV1())          // full legacy mode
 ```
 
-**A value that cannot be encoded** (NaN, invalid UTF-8, a failing `MarshalJSON`) is a server error. The status is sent with the first byte of the body, so `Response.JSON` and `Response.XML` leave the response uncommitted when encoding fails before it, and the returned error becomes a 500. The encoder writes in pieces of a few KiB: a fault after the first piece leaves a body cut short under the status already sent, and the error is logged.
+**A value that cannot be encoded** (NaN, invalid UTF-8, a failing `MarshalJSON`) is a server error. `Response.JSON` and `Response.XML` hold the first 32 KiB of the body until they are encoded, so a fault in them leaves the response uncommitted and the returned error becomes a 500. A fault later in a larger body leaves it cut short under the status already sent, and the error is logged.
 
 There is no per-call variant: one posture per application. Runnable as `ExampleWithJSONOptions`; the bodiless-status rule as `ExampleResponse_JSON`, and `Render` with a success renderer as `ExampleContext_Render`. `Context.Render` inherits the profile: with a `SuccessRenderer` installed, its returned body is encoded under the same profile, and only a renderer that commits the response itself writes other bytes. Framework-owned default error bodies always sort map keys, even when the application disables `Deterministic`; custom error-renderer bodies use the application profile.
 

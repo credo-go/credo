@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,5 +127,46 @@ func TestResponse_XMLNothingToEncodeKeepsTheStatus(t *testing.T) {
 	app.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 	if w.Code != http.StatusCreated || w.Body.Len() != 0 {
 		t.Errorf("answer = %d %q, want 201 without a body", w.Code, w.Body)
+	}
+}
+
+// The answer does not depend on where in the body the fault is, within the held
+// 32 KiB; past them the status is out and the body is cut.
+func TestResponse_JSONFaultPosition(t *testing.T) {
+	for _, tt := range []struct{ before, want int }{
+		{0, 500}, {40, 500}, {60, 500}, {1000, 500}, {20_000, 500}, {40_000, 200},
+	} {
+		app := mustNew(t)
+		app.GET("/", func(c *credo.Context) error {
+			body := make([]any, 0, tt.before/10+1)
+			for range tt.before / 10 {
+				body = append(body, "1234567") // ten bytes with the comma
+			}
+			return c.Response().JSON(http.StatusOK, append(body, math.NaN()))
+		})
+		// More than one request, so the encoder's buffers come from its pool.
+		for range 20 {
+			w := httptest.NewRecorder()
+			app.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+			if w.Code != tt.want {
+				t.Fatalf("fault after %d bytes: status = %d, want %d", tt.before, w.Code, tt.want)
+			}
+		}
+	}
+}
+
+// A body larger than the held part arrives whole.
+func TestResponse_JSONLargeBody(t *testing.T) {
+	want := make([]int, 50_000)
+	for i := range want {
+		want[i] = i
+	}
+	app := mustNew(t)
+	app.GET("/", func(c *credo.Context) error { return c.Response().JSON(http.StatusAccepted, want) })
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	var got []int
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusAccepted || !slices.Equal(got, want) {
+		t.Errorf("status %d, %d numbers, error %v", w.Code, len(got), err)
 	}
 }

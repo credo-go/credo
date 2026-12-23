@@ -44,7 +44,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 ### Fixed
 
-- `Response.JSON` and `Response.XML` send the status with the body's first byte, so a value that cannot be encoded is a 500, not an empty 200. An error whose details cannot be encoded is sent without them.
+- `Response.JSON` and `Response.XML` hold the first 32 KiB of a body until they are encoded, so a value that cannot be encoded is a 500, not an empty 200. An error whose details cannot be encoded is sent without them.
 - A request target without a path (`GET http://host`) is matched as `/`; it was a 500.
 - A failing health check is logged once per run, and a client that disconnects from `/ready` or `/health` no longer logs every check as failed.
 

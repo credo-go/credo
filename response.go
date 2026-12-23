@@ -6,7 +6,6 @@ package credo
 
 import (
 	"bufio"
-	"cmp"
 	jsonv2 "encoding/json/v2"
 	"encoding/xml"
 	"errors"
@@ -72,10 +71,6 @@ type Response struct {
 	// (Context.Render, the error pipeline), so it does not count as an
 	// envelope bypass.
 	exemptJSON bool
-
-	// pendingStatus is the status the first body byte commits while encode
-	// runs, else 0.
-	pendingStatus int
 
 	// envelopeBypassed is true after a body-carrying JSON write outside
 	// Context.Render; read by the debug-mode envelope-bypass diagnostic.
@@ -176,7 +171,7 @@ func (r *Response) Write(b []byte) (int, error) {
 		return 0, http.ErrHijacked
 	}
 	if !r.committed {
-		r.WriteHeader(cmp.Or(r.pendingStatus, http.StatusOK))
+		r.WriteHeader(http.StatusOK)
 	}
 	n, err := r.ResponseWriter.Write(b)
 	r.size += int64(n)
@@ -348,11 +343,11 @@ func bodilessStatus(code int) bool {
 // the header is already committed, surfacing as a spurious error the pipeline
 // can no longer render.
 //
-// The status is sent with the first byte of the body. A value that cannot be
-// encoded (NaN, invalid UTF-8, a failing MarshalJSON) therefore leaves the
-// response uncommitted, and the returned error becomes an error response. The
-// encoder writes in pieces of a few KiB: a fault after the first piece leaves a
-// body cut short, and the error is logged.
+// The first 32 KiB of the body are held until they are encoded. A value that
+// cannot be encoded (NaN, invalid UTF-8, a failing MarshalJSON) therefore leaves
+// the response uncommitted, and the returned error becomes an error response. A
+// fault later in a larger body leaves the body cut short, and the error is
+// logged.
 func (r *Response) JSON(code int, v any) error {
 	if bodilessStatus(code) {
 		r.WriteHeader(code)
@@ -364,25 +359,70 @@ func (r *Response) JSON(code int, v any) error {
 		r.envelopeBypassed = true
 	}
 	r.Header().Set("Content-Type", "application/json; charset=utf-8")
-	return r.encode(code, func() error { return jsonv2.MarshalWrite(r, v, r.app.jsonOptions()) })
+	return r.encode(code, func(w io.Writer) error { return jsonv2.MarshalWrite(w, v, r.app.jsonOptions()) })
 }
 
-// encode runs marshal, which writes a body to r, and sends code with the
-// body's first byte. A value that cannot be encoded therefore leaves the
-// response uncommitted, unless the encoder had already written a part of it,
-// and the error still becomes an error response. A value that encodes to nothing
-// (a nil one in XML) still sends code.
-func (r *Response) encode(code int, marshal func() error) error {
+// encode sends code and the body marshal writes. The body's first
+// [heldBodySize] bytes are held until marshal returns or the body outgrows them,
+// so a value that cannot be encoded leaves the response uncommitted and the
+// error still becomes an error response. The encoder alone does not give that:
+// it writes in pieces whose size depends on the buffer it was handed.
+func (r *Response) encode(code int, marshal func(w io.Writer) error) error {
 	checkWriteHeaderCode(code)
-	r.pendingStatus = code
-	defer func() { r.pendingStatus = 0 }()
-	if err := marshal(); err != nil {
+	held := heldBodyPool.Get().(*heldBody)
+	held.r, held.code = r, code
+	defer func() {
+		held.r, held.buf, held.sent = nil, held.buf[:0], false
+		heldBodyPool.Put(held)
+	}()
+	if err := marshal(held); err != nil {
 		return err
 	}
-	if !r.committed && !r.hijacked {
-		r.WriteHeader(code)
+	return held.send()
+}
+
+// heldBodySize is how much of an encoded body is held back before the status is
+// sent.
+const heldBodySize = 32 << 10
+
+var heldBodyPool = sync.Pool{New: func() any { return new(heldBody) }}
+
+// heldBody is the writer an encoder writes a body to.
+type heldBody struct {
+	r    *Response
+	code int
+	buf  []byte // at most heldBodySize bytes
+	sent bool   // the status and buf went out; what follows goes straight on
+}
+
+func (h *heldBody) Write(p []byte) (int, error) {
+	if !h.sent {
+		if len(h.buf)+len(p) <= heldBodySize {
+			h.buf = append(h.buf, p...)
+			return len(p), nil
+		}
+		if err := h.send(); err != nil {
+			return 0, err
+		}
 	}
-	return nil
+	return h.r.Write(p)
+}
+
+// send commits the status and writes the held bytes, once. A body without a
+// byte (a nil value in XML) still sends the status.
+func (h *heldBody) send() error {
+	if h.sent {
+		return nil
+	}
+	h.sent = true
+	if !h.r.committed {
+		h.r.WriteHeader(h.code)
+	}
+	if len(h.buf) == 0 {
+		return nil
+	}
+	_, err := h.r.Write(h.buf)
+	return err
 }
 
 // RenderOption attaches an optional envelope side channel — a message key or
@@ -546,7 +586,7 @@ func (r *Response) XML(code int, v any) error {
 		return nil
 	}
 	r.Header().Set("Content-Type", "application/xml; charset=utf-8")
-	return r.encode(code, func() error { return xml.NewEncoder(r).Encode(v) })
+	return r.encode(code, func(w io.Writer) error { return xml.NewEncoder(w).Encode(v) })
 }
 
 // NoContent sends a response with no body.
