@@ -19,6 +19,9 @@ The `v0.1.0` section records the initial public development baseline; it was not
 
 - **BREAKING (behavior): a validation reports at most 100 violations**, then one entry of code `too_many_violations` with an empty field; a field path stops growing at 1 KiB. A small body could otherwise cost gigabytes of allocation or a response many times its size.
 - **BREAKING (behavior): `validation.Each` does not run on a field whose earlier rule failed**, so a list `SliceLength` refuses is not walked.
+- A mount at `/` hands its child the path as it was matched: an empty leading segment was dropped, so a guard in the parent judged another path than the one the child served.
+- With `app.UseDecompress`, a handler that hijacks the connection no longer has its request body closed under it, which could end the process.
+- A form, multipart or query bind into a type that embeds itself no longer overflows the stack, which ended the process; an embedded struct tagged `form:"-"` or `query:"-"` is skipped with its fields.
 
 ## [0.28.0] - 2026-12-23
 
