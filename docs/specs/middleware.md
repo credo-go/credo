@@ -2,7 +2,7 @@
 
 **Status:** Implemented (beta) **Package:** `middleware/`, `middleware/ratelimit/` **ADR:** [ADR-010](../adr/010-middleware-architecture.md), [ADR-018](../adr/018-host-routing-and-rewrite.md) **Guide:** [Middleware guide](../guides/middleware.md) **Sources:** Echo (MIT), Goyave (MIT), go-limiter (Apache-2.0)
 
-> **Contract.** Every section of this spec is normative — what a client sees on the wire or application code can observe — except [Current Behaviour](#current-behaviour), which describes the mechanisms behind that contract as they are now: not guaranteed, they may change in any release; [Planned](#planned-not-yet-implemented) lists what does not exist yet, and [Design Decisions](#design-decisions) link the reasons. The examples run as `Example*` tests in [`middleware/example_test.go`](../../middleware/example_test.go) and, for the tiers and the stdlib adapter, in [`example_lifecycle_test.go`](../../example_lifecycle_test.go), so a drift fails the build.
+> **Contract.** Every section of this spec is normative — what a client sees on the wire or application code can observe — except [Current Behaviour](#current-behaviour), which describes the mechanisms behind that contract as they are now: not guaranteed, they may change in any release; [Design Decisions](#design-decisions) link the reasons. The examples run as `Example*` tests in [`middleware/example_test.go`](../../middleware/example_test.go) and, for the tiers and the stdlib adapter, in [`example_lifecycle_test.go`](../../example_lifecycle_test.go), so a drift fails the build.
 
 ## Overview
 
@@ -347,14 +347,9 @@ app.GET("/export", export).Middleware(limit) // spends the /search budget
 
 **Lifecycle.** The rate limiter is not a component, so nothing is handed to `app.Manage` ([why](../adr/010-middleware-architecture.md#rate-limiting-one-constructor-in-its-own-package)). Without `Config.Store`, `Middleware` creates an in-memory store that the middleware owns for its lifetime, and nothing must be stopped at shutdown ([why](#the-in-memory-store)). The in-memory store keeps `Close`, which `limiter.Store` requires. A store passed in through `Config.Store` stays its owner's: the middleware never closes it, and a store that holds a connection or a goroutine is registered by the application as a component of its own.
 
-### Planned (Not Yet Implemented)
+### Tracing and Metrics
 
-| Middleware | Source | Description                     |
-| ---------- | ------ | ------------------------------- |
-| `Metrics`  | GoFr   | Prometheus request metrics      |
-| `Tracer`   | GoFr   | OpenTelemetry trace propagation |
-
-Both arrive with the observability release ([ADR-014](../adr/014-observability.md)).
+Neither is a middleware. The observability module installs a request tracer and an observer ([ADR-014](../adr/014-observability.md#the-modules-shape)).
 
 ## Design Decisions
 

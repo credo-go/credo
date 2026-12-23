@@ -86,7 +86,7 @@ A ConfigMap or Secret volume file changes in place and no signal reaches the pro
 
 ### Observability
 
-Reload is a lifecycle event, not a request: it writes framework records to the App logger — an Error for an aborted reload and for each failed callback, a Warn naming the keys that need a restart and one per key a later source keeps, and an Info summary per reload ([lifecycle spec](../specs/lifecycle.md#appreloadctx-contextcontext-configreloadresult-error)). A certificate rotation logs at Info and a failed one at Error. The observability release ([ADR-014](014-observability.md)) is to add a `credo_reload_total{result}` counter and a reload-duration histogram through the module's meter provider; nothing in this decision depends on them.
+Reload is a lifecycle event, not a request: it writes framework records to the App logger — an Error for an aborted reload and for each failed callback, a Warn naming the keys that need a restart and one per key a later source keeps, and an Info summary per reload ([lifecycle spec](../specs/lifecycle.md#appreloadctx-contextcontext-configreloadresult-error)). A certificate rotation logs at Info and a failed one at Error. The observability module is to add a counter of reloads by result and a histogram of their duration, through a reload tracer in the root package that has two ends, as the request tracer has ([ADR-014](014-observability.md#the-modules-shape)); nothing in this decision depends on them.
 
 ## Rejected Alternatives
 

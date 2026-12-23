@@ -91,7 +91,7 @@ Kept: `store.Health`, the type `sqldb`'s `Health` returns (`Ready` pings and bui
 The `sqldb.DB` wrapper applies three strategies to Bun's API:
 
 1. **Own** — lifecycle (`sqldb.Open`, `Ping`, `Health`, `Shutdown`). The wrapper manages the connection pool.
-2. **Enrich** — query builder proxies (`Select`, `Insert`, `Update`, `Delete`) that inject TX from context and map errors to semantic `store.Error` values. DB-level query-hook tracing is planned for the observability release ([ADR-014](014-observability.md)) and is not installed today.
+2. **Enrich** — query builder proxies (`Select`, `Insert`, `Update`, `Delete`) that inject TX from context and map errors to semantic `store.Error` values. A query tracer, a function type in `store` given to `sqldb.Open` that names no OpenTelemetry type, is decided and not implemented yet ([ADR-014](014-observability.md#the-modules-shape)).
 3. **Passthrough** — `Conn(ctx) bun.IDB` for transaction-aware native Bun work, which bypasses error mapping, and `Client() *bun.DB` for model registration, migration operations beyond `Migrate`, and work intentionally tied to the base pool, which bypasses both TX injection and error mapping.
 
 ### Bun Through Its Exported API
