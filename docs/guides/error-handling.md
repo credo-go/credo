@@ -123,7 +123,7 @@ Bind/decode errors use 400 and top-level code `bind_failed`. The nested entry's 
 
 Two neighbouring outcomes are not `bind_failed`. A body whose `Content-Encoding` is not `identity` and that `app.UseDecompress` has not unwrapped is a 415 with the code `unsupported_content_encoding` (`credo.CodeUnsupportedContentEncoding`) and the encoding in `details.encoding`, returned before any decoder runs. A bind target the binder cannot fill — nil, not a pointer, or with a field of a type it does not bind — is a developer error: a 500 with the code `invalid_bind_target` (`credo.CodeInvalidBindTarget`), whose reason is logged as the internal cause and never sent to the client.
 
-A handler still running when the drain deadline passes has its context cancelled with the cause `credo.ErrShutdownDeadline`. Returning that cancellation — `c.Context().Err()`, or an error wrapping it, such as a query's — before the response is written answers 503 with the code `shutting_down` (`credo.CodeShuttingDown`). The error pipeline writes no record for it, since the drain's error counts the requests the deadline cancelled; the access record shows the 503. An `HTTPError` or `fault.Error` the handler returns still decides its own status.
+A handler still running after three quarters of the drain's budget has its context cancelled with the cause `credo.ErrShutdownDeadline`. Returning that cancellation — `c.Context().Err()`, or an error wrapping it, such as a query's — before the response is written answers 503 with the code `shutting_down` (`credo.CodeShuttingDown`). The error pipeline writes no record for it, since the drain's error counts the requests the deadline cancelled; the access record shows the 503. An `HTTPError` or `fault.Error` the handler returns still decides its own status.
 
 A client that goes away cancels the request's context. A handler that returns that cancellation — `c.Context().Err()`, or a query's error wrapping it — answers 499 with the code `client_closed_request` (`credo.CodeClientClosedRequest`): no body is written and the `ErrorRenderer` does not run, the error pipeline writes no record, and the access record shows the 499 at Info, so a disconnect raises no alarm and an observer can count disconnects through `Exchange.Status` and `Exchange.ErrorCode`. Only the request's own context counts: the cancellation of a context the handler made itself, while the request's is live, is still a 500.
 
@@ -208,6 +208,8 @@ app.UseErrorRenderer(func(c *credo.Context, info *credo.ErrorInfo) any {
 ```
 
 Change the outgoing status by mutating `info.Status` before return. An invalid status fails closed to a generic 500. For a non-JSON body, write and commit through `c.Response()`; after commit the framework ignores the return value.
+
+A `Content-Type` the handler set before it returned the error is removed, with the other headers of the abandoned body such as `Content-Length`, `Content-Disposition` and `ETag`. For a body that is not `application/json`, set the type in the renderer.
 
 ## RFC 9457 Problem Details
 

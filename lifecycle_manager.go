@@ -737,6 +737,30 @@ func (lm *lifecycleManager) clearSession() {
 	}
 }
 
+// The redirect listener answers a request without reading its body, so fixed
+// bounds serve every application: how long a connection may take to send its
+// request and to take the answer, and how long the drain waits for the
+// connections open when it begins.
+const (
+	redirectTimeout = 10 * time.Second
+	redirectDrain   = time.Second
+)
+
+func newRedirectServer(httpsPort string, headerTimeout time.Duration) *http.Server {
+	if headerTimeout <= 0 || headerTimeout > redirectTimeout {
+		headerTimeout = redirectTimeout
+	}
+	srv := &http.Server{
+		Handler:           httpRedirectHandler(httpsPort),
+		ReadHeaderTimeout: headerTimeout,
+		ReadTimeout:       redirectTimeout,
+		WriteTimeout:      redirectTimeout,
+	}
+	// One redirect per connection: its client goes on to the HTTPS server.
+	srv.SetKeepAlivesEnabled(false)
+	return srv
+}
+
 // startRedirectListener binds and serves the optional HTTP→HTTPS redirect
 // listener (WithHTTPRedirect). Bind fails fast like the main listener — the
 // caller rolls back to building. The redirect target reuses the main
@@ -758,11 +782,8 @@ func (lm *lifecycleManager) startRedirectListener(label, redirectAddr string, ma
 		return nil, fmt.Errorf("credo: %s: HTTP redirect listen on %q: %w", label, redirectAddr, err)
 	}
 	_, httpsPort, _ := net.SplitHostPort(mainAddr.String())
-	rsrv := &http.Server{
-		Handler:           httpRedirectHandler(httpsPort),
-		ReadHeaderTimeout: lm.deps.server.serverCfg.ReadHeaderTimeout,
-		ErrorLog:          newServerErrorLog(lm.deps.logger),
-	}
+	rsrv := newRedirectServer(httpsPort, lm.deps.server.serverCfg.ReadHeaderTimeout)
+	rsrv.ErrorLog = newServerErrorLog(lm.deps.logger)
 	lm.serverMu.Lock()
 	serveUnder(rsrv, lm.requests)
 	lm.redirectServer = rsrv
@@ -886,7 +907,8 @@ func (lm *lifecycleManager) initiateBootstrapShutdown(ctx context.Context) (bool
 //     order;
 //  5. release the session and store stopped.
 //
-// One deadline, ctx's, is spent in order across the steps. The caller must
+// One deadline, ctx's, is spent in order across the steps; the HTTP drain ends
+// after three quarters of it (see requestShare). The caller must
 // have moved the state to stopping, so drain runs exactly once.
 func (lm *lifecycleManager) drain(ctx context.Context) error {
 	lm.draining.Store(true)
@@ -951,54 +973,79 @@ func (lm *lifecycleManager) stopTiers(
 	return httpErr, reloadErr
 }
 
-// shutdownGrace is how long the drain waits, once it has cancelled the
-// requests still running at its deadline, for their handlers to return before
-// it closes their connections. A constant: an option would be a second
-// deadline inside the first.
+// shutdownGrace is how long the drain waits at most, once it has cancelled the
+// requests still running when their share of the deadline ends, for their
+// handlers to return before it closes their connections. A constant: an option
+// would be a second deadline inside the first.
 const shutdownGrace = time.Second
+
+// requestShare returns when the HTTP drain ends the requests still running:
+// once three quarters of the time left until deadline are spent. How long a
+// request runs is its client's choice, so without a share one slow client
+// decides that no internal component is stopped.
+func requestShare(deadline time.Time) time.Time {
+	left := time.Until(deadline)
+	return deadline.Add(-left / 4)
+}
 
 // drainHTTPServers shuts the redirect server down before the main server, so
 // clients are not redirected to a main listener that has already stopped
-// accepting connections. When ctx ends with requests still running, it ends
-// them (see endRequests).
+// accepting connections. When the requests' share of ctx's deadline ends with
+// requests still running, it ends them (see endRequests); a ctx without a
+// deadline has no share, and its cancellation ends them.
 func (lm *lifecycleManager) drainHTTPServers(
 	ctx context.Context, redirectSrv, srv *http.Server, cancelRequests context.CancelCauseFunc,
 ) error {
-	var errs []error
+	grace := shutdownGrace
+	if deadline, ok := ctx.Deadline(); ok {
+		share := requestShare(deadline)
+		// The grace is spent from what the share leaves, half of it at most.
+		if rest := deadline.Sub(share) / 2; rest > 0 {
+			grace = min(grace, rest)
+		}
+		var stop context.CancelFunc
+		ctx, stop = context.WithDeadline(ctx, share)
+		defer stop()
+	}
+
 	if redirectSrv != nil {
-		if err := redirectSrv.Shutdown(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("credo: HTTP redirect drain: %w", err))
+		// A client that stalls here holds nothing worth waiting for: closing
+		// its connection is no failure of the drain.
+		redirectCtx, stop := context.WithTimeout(ctx, redirectDrain)
+		if err := redirectSrv.Shutdown(redirectCtx); err != nil {
+			_ = redirectSrv.Close()
 		}
+		stop()
 	}
-	if srv != nil {
-		if err := srv.Shutdown(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("credo: server drain: %w", err))
-		}
+	if srv == nil {
+		return nil
 	}
-	if len(errs) != 0 && cancelRequests != nil {
-		errs = append(errs, lm.endRequests(cancelRequests, redirectSrv, srv))
+	err := srv.Shutdown(ctx)
+	if err == nil {
+		return nil
 	}
-	return errors.Join(errs...)
+	err = fmt.Errorf("credo: server drain: %w", err)
+	if cancelRequests == nil {
+		return err
+	}
+	return errors.Join(err, lm.endRequests(cancelRequests, srv, grace))
 }
 
-// endRequests ends the requests that outlived the drain's deadline: it
+// endRequests ends the requests that outlived their share of the drain: it
 // cancels their contexts with ErrShutdownDeadline, so a handler can roll back
-// and return, waits one grace period for the handlers, then closes the
-// connections still active. The servers are already shut down, so a second
-// Shutdown only waits for their connections to go idle.
-func (lm *lifecycleManager) endRequests(cancelRequests context.CancelCauseFunc, servers ...*http.Server) error {
+// and return, waits grace for the handlers, then closes the connections still
+// active. The server is already shut down, so a second Shutdown only waits for
+// its connections to go idle.
+func (lm *lifecycleManager) endRequests(
+	cancelRequests context.CancelCauseFunc, srv *http.Server, grace time.Duration,
+) error {
 	cancelRequests(ErrShutdownDeadline)
-	graceCtx, stop := context.WithTimeout(context.Background(), shutdownGrace)
+	graceCtx, stop := context.WithTimeout(context.Background(), grace)
 	defer stop()
 	closed := false
-	for _, s := range servers {
-		if s == nil {
-			continue
-		}
-		if err := s.Shutdown(graceCtx); errors.Is(err, context.DeadlineExceeded) {
-			_ = s.Close()
-			closed = true
-		}
+	if err := srv.Shutdown(graceCtx); errors.Is(err, context.DeadlineExceeded) {
+		_ = srv.Close()
+		closed = true
 	}
 
 	var what []string
@@ -1010,12 +1057,12 @@ func (lm *lifecycleManager) endRequests(cancelRequests context.CancelCauseFunc, 
 		what = append(what, fmt.Sprintf("%d requests cancelled", n))
 	}
 	if closed {
-		what = append(what, fmt.Sprintf("connections still active were closed after the %v grace", shutdownGrace))
+		what = append(what, fmt.Sprintf("connections still active were closed after the %v grace", grace.Round(time.Millisecond)))
 	}
 	if len(what) == 0 {
 		what = append(what, "every request returned within the grace")
 	}
-	return fmt.Errorf("%w: %s; give the drain a longer WithShutdownTimeout, "+
+	return fmt.Errorf("%w: %s; give the drain a longer WithShutdownTimeout, three quarters of which requests have, "+
 		"or return from a handler once its context ends", ErrShutdownDeadline, strings.Join(what, "; "))
 }
 

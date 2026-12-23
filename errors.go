@@ -54,8 +54,8 @@ const (
 )
 
 // codeContentTypeRequired is the code for a request that must carry a
-// Content-Type and does not: a QUERY request (400), or a body under
-// ContractGuard's MetaContentType contract (415).
+// Content-Type and does not: a QUERY request (400), or a body handed to
+// BindBody or under ContractGuard's MetaContentType contract (415).
 const codeContentTypeRequired = "content_type_required"
 
 // codeInvalidPathEncoding is the 400 code for a request path whose parameter
@@ -604,7 +604,20 @@ func statusCarrier(err error) (*HTTPError, *fault.Error) {
 	return nil, nil
 }
 
+// abandonedBodyHeaders describe the body a handler was about to write when it
+// returned an error. The error body is another one: left in place, a
+// Content-Type of text/html would have a browser run client input that an
+// error's details carry. A header that states a policy or a challenge
+// (Cache-Control, WWW-Authenticate, Retry-After) stays.
+var abandonedBodyHeaders = [...]string{
+	"Content-Type", "Content-Length", "Content-Encoding", "Content-Disposition",
+	"Content-Language", "Content-Location", "Content-Range", "Etag", "Last-Modified",
+}
+
 func (app *App) renderError(ctx *Context, info *ErrorInfo) {
+	for _, name := range abandonedBodyHeaders {
+		delete(ctx.Response().Header(), name)
+	}
 	var body any
 	if app.errorRenderer != nil {
 		body = app.errorRenderer(ctx, info)

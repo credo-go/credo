@@ -1074,6 +1074,10 @@ func TestStatic_Browse_URLEncodesSpecialChars(t *testing.T) {
 		"docs/test#1.txt":   {Data: []byte("hash")},
 		"docs/data?v=1.csv": {Data: []byte("question")},
 		"docs/100%.txt":     {Data: []byte("percent")},
+
+		"docs/javascript:alert(1)": {Data: []byte("scheme")},
+		"docs/https:x.txt":         {Data: []byte("host")},
+		"docs/a\"'b.txt":           {Data: []byte("quotes")},
 	}
 	app := mustNew(t)
 	app.Static("/files", fsys, credo.StaticConfig{Browse: true})
@@ -1091,10 +1095,14 @@ func TestStatic_Browse_URLEncodesSpecialChars(t *testing.T) {
 		wantInHref string // percent-encoded form expected in href
 		wantInText string // raw display name expected in link text
 	}{
-		{"my file.txt", "my%20file.txt", "my file.txt"},
-		{"test#1.txt", "test%231.txt", "test#1.txt"},
-		{"data?v=1.csv", "data%3Fv=1.csv", "data?v=1.csv"},
-		{"100%.txt", "100%25.txt", "100%.txt"},
+		{"my file.txt", "./my%20file.txt", "my file.txt"},
+		{"test#1.txt", "./test%231.txt", "test#1.txt"},
+		{"data?v=1.csv", "./data%3Fv=1.csv", "data?v=1.csv"},
+		{"100%.txt", "./100%25.txt", "100%.txt"},
+		// A name that reads as a URL with a scheme stays a link to the file.
+		{"javascript:alert(1)", "./javascript:alert%281%29", "javascript:alert(1)"},
+		{"https:x.txt", "./https:x.txt", "https:x.txt"},
+		{`a"'b.txt`, "./a%22%27b.txt", "a&#34;&#39;b.txt"},
 	}
 
 	for _, tt := range tests {
@@ -1105,7 +1113,11 @@ func TestStatic_Browse_URLEncodesSpecialChars(t *testing.T) {
 			t.Errorf("display name for %q: want %q in body", tt.rawName, tt.wantInText)
 		}
 		// Following the link reaches the listed file.
-		link := serve(t, app, http.MethodGet, "/files/docs/"+tt.wantInHref)
+		ref, err := (&url.URL{Path: "/files/docs/"}).Parse(tt.wantInHref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := serve(t, app, http.MethodGet, ref.String())
 		if want := string(fsys["docs/"+tt.rawName].Data); link.Code != http.StatusOK || link.Body.String() != want {
 			t.Errorf("link %q: status = %d, body = %q, want 200 %q", tt.wantInHref, link.Code, link.Body.String(), want)
 		}

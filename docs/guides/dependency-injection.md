@@ -902,7 +902,9 @@ app := testutil.NewApp(t,
 testutil.Start(t, app)
 
 rec := httptest.NewRecorder()
-app.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/invoices", body))
+req := httptest.NewRequest(http.MethodPost, "/invoices", body)
+req.Header.Set("Content-Type", "application/json")
+app.ServeHTTP(rec, req)
 // the invoice handler charged FakeGateway
 ```
 

@@ -53,7 +53,8 @@ func serveDirListing(ex exchange, fsys fs.FS, cleanPath, urlPath string, cfg Con
 		// "/" for directories. html.EscapeString is applied on top
 		// so that the already-percent-encoded value is safe inside
 		// an HTML attribute.
-		hrefName := url.PathEscape(name)
+		// "./" keeps a name such as "a:b" from being read as a URL scheme.
+		hrefName := "./" + url.PathEscape(name)
 		if entry.IsDir() {
 			displayName += "/"
 			hrefName += "/"

@@ -150,11 +150,14 @@ Every connection must have an active `Read` or `CloseRead`, otherwise pong and c
 | Handler outcome | Adapter action |
 | --- | --- |
 | `nil` | Send 1000 Normal Closure. |
-| Peer `CloseError` | Preserve it as the connection terminal cause; do not replace the peer close. |
+| Peer `CloseError`, or the read limit's (1009) | Preserve it as the connection terminal cause; the close frame already sent is not replaced. |
+| A `CloseError` of the handler's own | Send its code and reason; a reason over 123 bytes is cut. A code a server cannot send becomes 1011 with generic `internal error`, and the record names it as `unsendable_close_code`. |
 | Non-close Read/Write/Ping transport error | Send 1011 with generic `internal error`; preserve cause through private wrapping. |
 | Application error | Send 1011 with generic `internal error`. |
 | Panic | Recover inside the adapter and send 1011 with generic `internal error`. |
 | App drain | Send 1001 Going Away, cancel the connection, and wait for cleanup. |
+
+**Every outcome ends the connection.** The close — the frame, the peer's answer, and whatever the peer had announced before it — takes 5 seconds at most, and during a drain no more than half of the budget left when the drain began. The adapter then closes the network connection. That is no error: neither the record nor `Shutdown` reports a peer that did not finish the close.
 
 `Conn.Close` validates sendable codes, UTF-8, and the RFC control-frame reason limit of 123 bytes before I/O. After a successful 101, application errors do not flow into the HTTP renderer.
 
@@ -170,7 +173,7 @@ Every connection must have an active `Read` or `CloseRead`, otherwise pong and c
 
 WebSocket shutdown closes admission before new Accepts, sends 1001 to active peers, and waits for admission tokens, connection records, synchronous handlers, and tracked close tasks. The first caller owns the budget. Concurrent callers cannot replace it: they receive the owner's result when it finishes, or their own context error if their wait ends first. Calls made after the owner finishes receive its stable result.
 
-If the owner context is cancelled or its deadline expires before cleanup finishes, `Server.Shutdown` returns an error that unwraps that context error and reports remaining handler/connection/close-task counts. It applies best-effort force close and remains draining until late work finishes; it does not report `closed` early. The App reports the incomplete drain in its `*credo.LifecycleError` and moves on to the internal tier under the same deadline; once it has passed, no internal stop hook or teardown starts and each one left is reported abandoned ([drain in tiers](lifecycle.md#shutdown-in-tiers)).
+If the owner context is cancelled or its deadline expires before cleanup finishes, `Server.Shutdown` returns an error that unwraps that context error and reports remaining handler/connection/close-task counts. It closes the network connections and remains draining until late work finishes; it does not report `closed` early. The App reports the incomplete drain in its `*credo.LifecycleError` and moves on to the internal tier under the same deadline; once it has passed, no internal stop hook or teardown starts and each one left is reported abandoned ([drain in tiers](lifecycle.md#shutdown-in-tiers)).
 
 A non-nil result does not always mean incomplete. All tracked work may finish, the server may become `closed`, and a failed close task may still be returned as a complete-with-error result. Only a nil result means error-free graceful completion.
 
@@ -180,7 +183,7 @@ A non-nil result does not always mean incomplete. All tracked work may finish, t
 
 ## Observability
 
-The HTTP access log records one request-completed event for the upgraded request: status 101, zero response bytes, and full handler lifetime. Normal connection open/close events are Debug so they do not duplicate the access-log Info record. Policy/read-limit outcomes are Warn; application, transport, panic, close-failure, handshake-transport, and incomplete-shutdown outcomes are Error.
+The HTTP access log records one request-completed event for the upgraded request: status 101, zero response bytes, and full handler lifetime. Normal connection open/close events, a close the handler states (`classification=handler_close`) among them, are Debug so they do not duplicate the access-log Info record. Policy/read-limit outcomes are Warn; application, transport, panic, close-failure, handshake-transport, and incomplete-shutdown outcomes are Error.
 
 Every record the server writes carries `module=websocket`, added with `Logger.With`, whichever logger it goes to, so a routing `slog.Handler` that keeps the attributes it receives through `WithAttrs` can send the server's records to a sink of their own. The server's logger is `Config.Logger`, unscoped, when set; otherwise `credo.Logger` of the `Start` context, the App's logger with `component=<name>`.
 

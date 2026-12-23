@@ -188,7 +188,7 @@ The order a resource stops in follows from the graph rather than from which hook
 
 **Costs.**
 
-- **One drain deadline, spent in order.** Both tiers share the deadline, and a correct order spends it sequentially, so a long HTTP drain leaves less for the internal tier. The cost is documented, not hidden.
+- **One drain deadline, spent in order.** Both tiers share the deadline, and a correct order spends it sequentially, so a long HTTP drain leaves less for the internal tier, a quarter of the budget at the least ([ADR-006](006-application-lifecycle.md)); an ingress component may spend it all. The cost is documented, not hidden.
 - **The ingress tier is one more concept**, and choosing it wrongly has asymmetric effects ([ADR-023](023-worker-system.md#each-worker-is-a-component-the-registry-has-no-lifecycle)).
 - **The documented double start.** Where a binding's type shows `Start` and its value has `Shutdown`, an `OnStart` hook that also starts such a value makes it start twice.
 

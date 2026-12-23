@@ -84,7 +84,7 @@ func getAsync(url string) <-chan drainResponse {
 // and a handler that returns the cancellation before committing answers 503
 // shutting_down. The drain's error counts it and matches ErrShutdownDeadline.
 func TestDrainDeadline_CancelsRunningRequests(t *testing.T) {
-	app := mustNew(t, credo.WithShutdownTimeout(300*time.Millisecond))
+	app := mustNew(t, credo.WithShutdownTimeout(1200*time.Millisecond))
 	entered := make(chan struct{})
 	cause := make(chan error, 1)
 	app.GET("/wait", func(c *credo.Context) error {
@@ -128,10 +128,10 @@ func TestDrainDeadline_CancelsRunningRequests(t *testing.T) {
 }
 
 // TestDrainDeadline_ClosesWhatIgnoresItsContext: a handler that ignores its
-// context has its connection closed one grace period after the deadline, and
-// the drain says so; the drain does not wait for the handler.
+// context has its connection closed one grace period after the requests' share
+// of the deadline ends, and the drain says so; it does not wait for the handler.
 func TestDrainDeadline_ClosesWhatIgnoresItsContext(t *testing.T) {
-	app := mustNew(t, credo.WithShutdownTimeout(200*time.Millisecond))
+	app := mustNew(t, credo.WithShutdownTimeout(800*time.Millisecond))
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
@@ -148,10 +148,10 @@ func TestDrainDeadline_ClosesWhatIgnoresItsContext(t *testing.T) {
 	drain()
 
 	err := drainResult(t, done, 5*time.Second)
-	if took := time.Since(began); took > 3*time.Second {
-		t.Errorf("the drain took %v, want the deadline plus the one-second grace", took)
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("the drain took %v, want it within the deadline", took)
 	}
-	if !errors.Is(err, credo.ErrShutdownDeadline) || !strings.Contains(err.Error(), "closed after the 1s grace") {
+	if !errors.Is(err, credo.ErrShutdownDeadline) || !strings.Contains(err.Error(), "closed after the 100ms grace; give the drain a longer WithShutdownTimeout, three quarters of which requests have, ") {
 		t.Errorf("ServeContext = %v, want it to report the connections closed after the grace", err)
 	}
 	if r := within(t, "the response to GET /stuck", resp, 5*time.Second); r.err == nil {
@@ -166,7 +166,7 @@ type baseKey struct{}
 // still cancels it.
 func TestDrainDeadline_KeepsTheCallbacksBaseContext(t *testing.T) {
 	app := mustNew(t,
-		credo.WithShutdownTimeout(200*time.Millisecond),
+		credo.WithShutdownTimeout(800*time.Millisecond),
 		credo.WithHTTPServer(func(s *http.Server) {
 			s.BaseContext = func(net.Listener) context.Context {
 				return context.WithValue(context.Background(), baseKey{}, "from the callback")
@@ -194,6 +194,76 @@ func TestDrainDeadline_KeepsTheCallbacksBaseContext(t *testing.T) {
 	}
 	if got, _ := within(t, "the handler's context cause", seen, time.Second).(error); !errors.Is(got, credo.ErrShutdownDeadline) {
 		t.Errorf("context.Cause = %v, want ErrShutdownDeadline", got)
+	}
+}
+
+// internalProbe is an internal component that records its Shutdown.
+type internalProbe struct{ stopped chan struct{} }
+
+func (p *internalProbe) Shutdown(context.Context) error {
+	close(p.stopped)
+	return nil
+}
+
+// TestDrainDeadline_LeavesTimeForTheInternalTier: a request that never ends
+// does not decide whether the internal tier is stopped.
+func TestDrainDeadline_LeavesTimeForTheInternalTier(t *testing.T) {
+	app := mustNew(t, credo.WithShutdownTimeout(1200*time.Millisecond))
+	probe := &internalProbe{stopped: make(chan struct{})}
+	app.ProvideValue(probe)
+	hook := make(chan struct{})
+	app.OnStop(func(context.Context) error { close(hook); return nil })
+	entered, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	app.GET("/stuck", func(*credo.Context) error {
+		close(entered)
+		<-release
+		return nil
+	})
+	addr, drain, done := serveDraining(t, app)
+	getAsync("http://" + addr + "/stuck")
+	<-entered
+	drain()
+
+	err := drainResult(t, done, 5*time.Second)
+	for name, ch := range map[string]chan struct{}{"component": probe.stopped, "stop hook": hook} {
+		select {
+		case <-ch:
+		default:
+			t.Errorf("the internal %s did not run", name)
+		}
+	}
+	if !errors.Is(err, credo.ErrShutdownDeadline) {
+		t.Errorf("ServeContext = %v, want ErrShutdownDeadline", err)
+	}
+	if le, ok := errors.AsType[*credo.LifecycleError](err); ok {
+		t.Errorf("the drain reports a component: %v", le)
+	}
+}
+
+// TestDrainDeadline_CancelledContextWithoutDeadline: a Shutdown context that
+// carries no deadline has no share; its cancellation ends the requests, which
+// get the whole grace.
+func TestDrainDeadline_CancelledContextWithoutDeadline(t *testing.T) {
+	app := mustNew(t)
+	entered := make(chan struct{})
+	app.GET("/slow-return", func(c *credo.Context) error {
+		close(entered)
+		<-c.Context().Done()
+		time.Sleep(300 * time.Millisecond)
+		return c.Context().Err()
+	})
+	addr, _, _ := serveDraining(t, app)
+	resp := getAsync("http://" + addr + "/slow-return")
+	<-entered
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	err := app.Shutdown(ctx)
+	if !errors.Is(err, credo.ErrShutdownDeadline) || !strings.Contains(err.Error(), "1 request cancelled;") {
+		t.Errorf("Shutdown = %v, want one cancelled request and no closed connection", err)
+	}
+	if r := within(t, "the response", resp, 5*time.Second); r.status != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, %v, want 503", r.status, r.err)
 	}
 }
 

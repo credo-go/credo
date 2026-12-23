@@ -436,7 +436,7 @@ In debug mode (`WithDebug()` or `server.debug: true`), a warning is logged when 
 
 Reads request body. Content-Type determines decoder:
 
-For ordinary methods, a missing `Content-Type` retains the JSON convenience default. A matched RFC 10008 QUERY route is stricter: routing requires a non-blank `Content-Type` before the handler, even for an empty body. Once present, `BindBody` uses the same decoder, validation, strict-body, and error contracts shown below; unsupported media types return 415.
+A body whose `Content-Type` is missing or blank is refused with 415 and the code `content_type_required`, its `details.content_type` empty; a request without a body fails with `empty_body`, with the header or without it. An unsupported media type is a 415 too. A matched RFC 10008 QUERY route is stricter: routing requires a non-blank `Content-Type` before the handler, even for an empty body, and answers 400.
 
 `BindBody` never decompresses implicitly. A request whose `Content-Encoding` is anything other than `identity` is rejected with 415 and the code `unsupported_content_encoding` before any decoder runs, so a compressed body is reported as what it is instead of as a JSON syntax error. Applications that accept compressed bodies opt in with `app.UseDecompress`, which unwraps gzip/deflate under its own decompressed-size bound and removes the header before `PreRouting` middleware runs (see the [HTTP features spec](http-features.md#locale-and-transport-features)).
 
@@ -447,7 +447,7 @@ A nil or non-pointer bind target (and a non-struct target for query/form binding
 | Content-Type                        | Decoder            |
 | ----------------------------------- | ------------------ |
 | `application/json`                  | `encoding/json/v2` |
-| `application/xml`, `text/xml`       | `encoding/xml`     |
+| `application/xml`, `text/xml`       | `encoding/xml`, for a target that [declares XML names](#xml-bodies) |
 | `application/x-www-form-urlencoded` | Form decoder       |
 | `multipart/form-data`               | Multipart decoder  |
 
@@ -493,8 +493,9 @@ Together these close the parser-discrepancy class of payloads (`{"a":1}{"a":2}`,
 
 #### XML bodies
 
-An `application/xml` or `text/xml` body is decoded with `encoding/xml` into the target's `xml` struct tags. The binder decides three things the decoder leaves open:
+An `application/xml` or `text/xml` body is decoded with `encoding/xml` into the target's `xml` struct tags. The binder decides four things the decoder leaves open:
 
+- **The target opts in** — it is a struct with an `XMLName` field or an `xml` tag that names a field, embedded structs included; a slice of one; or a type with its own `UnmarshalXML`. An `xml:"-"` alone names nothing, and neither does a tag inside the type of a named field. Any other target answers 415 with `details.content_type`, before the body is read. In a target that opts in, an exported field at any depth tagged `json:"-"` without an `xml` tag is a developer error, 500 `invalid_bind_target`, whose logged reason names the field: `encoding/xml` does not read `json` tags and would let the client set it. Tag it `xml:"-"`, or give it an XML name.
 - **Exactly one document per request** — after the root element only white space (space, tab, carriage return, line feed), comments and processing instructions may remain, which is what XML's grammar allows there. Anything else fails the bind with reason `trailing_data`: a second element, text, a directive such as `<!DOCTYPE …>`, or markup that does not parse. This is the XML form of the one-value rule above, and it closes the same class of payload (`<order>…</order><order>…</order>`).
 - **A repeated element keeps `encoding/xml`'s meaning** — repetition is how XML spells a list, so it is never a `duplicate_field` failure. Every occurrence is appended to a slice field, and for a field of another kind the last occurrence sets the value.
 - **Unknown input is ignored in both modes** — an element or attribute the target has no field for is skipped, under `WithStrictBodies` too. Strict bodies decide JSON members only.

@@ -105,12 +105,14 @@ On `SIGTERM` (or a cancelled `RunContext` context, or `app.Shutdown`), the App d
 3. A reload that overlapped the stop finishes.
 4. The **internal tier** — everything else: continuous workers, which consume what the handlers enqueue, and the database pools and clients the handlers and workers use — stops: its `OnStop` hooks in reverse registration order, then its components one at a time, each consumer before the components it depends on.
 
-The steps share one deadline: `WithShutdownTimeout` (`server.shutdown_timeout`, 30 seconds by default) counted from the signal, or the deadline of the context passed to `app.Shutdown`. They spend it in order, so a slow HTTP or WebSocket drain leaves less for the internal tier. Size it as:
+The steps share one deadline: `WithShutdownTimeout` (`server.shutdown_timeout`, 30 seconds by default) counted from the signal, or the deadline of the context passed to `app.Shutdown`. They spend it in order, so a slow HTTP or WebSocket drain leaves less for the internal tier. Requests have three quarters of it, 22.5 of the default 30 seconds; one that still runs then is cancelled, so a slow client cannot keep the internal tier from stopping. Size it as the larger of:
 
 ```text
 max(slowest in-flight request, WebSocket drain, slowest ingress component)
 + internal stop hooks and components
 + safety margin
+
+slowest in-flight request * 4/3
 ```
 
 A component or hook that has not returned at the deadline is abandoned: the components it depends on are not stopped — nothing closes a database under a consumer that may still use it — and `Run` returns a `*credo.LifecycleError` naming it and every component it kept open. Raise the timeout or fix the component; the supervisor's `SIGKILL` (`TimeoutStopSec`, `terminationGracePeriodSeconds`, `docker stop --time`) must come after it.

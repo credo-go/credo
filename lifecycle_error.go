@@ -12,7 +12,7 @@ import (
 )
 
 // ErrShutdownDeadline is the cause with which the drain cancels the requests
-// still running when its deadline passes (see [App.Shutdown]): the context of
+// still running when their share of its deadline is spent (see [App.Shutdown]): the context of
 // each such request reports it through context.Cause, a handler that returns
 // the cancellation before committing its response answers 503 with the code
 // [CodeShuttingDown], and the drain's error matches it with errors.Is.

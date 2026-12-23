@@ -865,7 +865,10 @@ func TestServerHandlerDetachesCredoRequestTimeout(t *testing.T) {
 	}
 }
 
-func TestServerShutdownForceUnblocksTrackedCloseTask(t *testing.T) {
+// A close task whose engine call never returns ends with the close limit, half
+// of the drain's budget here; a handler that never returns makes the drain
+// incomplete, which it reports and logs.
+func TestServerShutdownForceEndsTrackedCloseTask(t *testing.T) {
 	capture := &conformanceLogCapture{}
 	server := &Server{
 		connections: make(map[*connectionRecord]struct{}),
@@ -874,8 +877,8 @@ func TestServerShutdownForceUnblocksTrackedCloseTask(t *testing.T) {
 		logger:      slog.New(&conformanceLogHandler{capture: capture}),
 	}
 	closeRelease := make(chan struct{})
-	closeNowCalled := make(chan struct{})
-	var releaseOnce sync.Once
+	defer close(closeRelease)
+	var forced atomic.Bool
 	connectionCtx, cancelConnection := context.WithCancelCause(t.Context())
 	record := &connectionRecord{
 		cancel: cancelConnection,
@@ -883,26 +886,24 @@ func TestServerShutdownForceUnblocksTrackedCloseTask(t *testing.T) {
 			<-closeRelease
 			return nil
 		},
-		closeNow: func() error {
-			close(closeNowCalled)
-			releaseOnce.Do(func() { close(closeRelease) })
-			return nil
-		},
+		closeNow:     func() error { forced.Store(true); return nil },
 		connectionID: "blocked-close",
 		closeDone:    make(chan struct{}),
 	}
 	server.connections[record] = struct{}{}
 	server.activeTokens = 1
-	go server.finish(record)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	err := server.Shutdown(ctx)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Shutdown() error = %v, want deadline", err)
 	}
-	if !strings.Contains(err.Error(), "close_tasks=1") {
-		t.Errorf("incomplete error lacks close-task count: %v", err)
+	if !strings.Contains(err.Error(), "handlers=1 connections=1 close_tasks=0") {
+		t.Errorf("incomplete error = %v, want the handler alone remaining", err)
+	}
+	if !forced.Load() {
+		t.Error("the network connection was not closed")
 	}
 	incompleteLog := waitCapturedLog(t, capture, "websocket: shutdown incomplete")
 	if incompleteLog.level != slog.LevelError {
@@ -911,32 +912,17 @@ func TestServerShutdownForceUnblocksTrackedCloseTask(t *testing.T) {
 	assertLogString(t, incompleteLog, "classification", "shutdown_incomplete")
 	assertLogInt64(t, incompleteLog, "remaining_handlers", 1)
 	assertLogInt64(t, incompleteLog, "remaining_connections", 1)
-	assertLogInt64(t, incompleteLog, "remaining_close_tasks", 1)
-	select {
-	case <-closeNowCalled:
-	case <-time.After(time.Second):
-		t.Fatal("force path did not invoke best-effort CloseNow")
-	}
-	select {
-	case <-connectionCtx.Done():
-		if !errors.Is(context.Cause(connectionCtx), context.DeadlineExceeded) {
-			t.Errorf("connection cause = %v, want deadline", context.Cause(connectionCtx))
-		}
-	case <-time.After(time.Second):
-		t.Fatal("force path did not cancel connection context")
+	assertLogInt64(t, incompleteLog, "remaining_close_tasks", 0)
+	if connectionCtx.Err() == nil {
+		t.Error("the connection context was not cancelled")
 	}
 
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		server.mu.Lock()
-		closed := server.state == serverClosed
-		server.mu.Unlock()
-		if closed {
-			return
-		}
-		time.Sleep(time.Millisecond)
+	server.finish(record) // the handler returns late
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if server.state != serverClosed {
+		t.Errorf("state = %d after the handler returned, want closed", server.state)
 	}
-	t.Fatal("forced close task did not reach eventual closed state")
 }
 
 func TestServerAttachRechecksDrainAfterAccept(t *testing.T) {

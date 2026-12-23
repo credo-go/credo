@@ -101,6 +101,7 @@ func TestApp_BindBody_Validation(t *testing.T) {
 	// Valid request
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/users", strings.NewReader(`{"name":"Bob"}`))
+	r.Header.Set("Content-Type", "application/json")
 	app.ServeHTTP(w, r)
 
 	if w.Code != 200 {
@@ -110,6 +111,7 @@ func TestApp_BindBody_Validation(t *testing.T) {
 	// Invalid JSON
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest("POST", "/users", strings.NewReader(`{invalid`))
+	r.Header.Set("Content-Type", "application/json")
 	app.ServeHTTP(w, r)
 
 	if w.Code != 400 {

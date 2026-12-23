@@ -35,9 +35,6 @@ func logConnectionTerminal(record *connectionRecord, handlerErr error, panicInfo
 	}
 	classification := record.classification
 	code := record.closeCode
-	if code < 0 {
-		code = CloseStatus(record.terminalCause)
-	}
 	level := slog.LevelDebug
 	message := "websocket: connection closed"
 	if panicInfo != nil {
@@ -62,6 +59,9 @@ func logConnectionTerminal(record *connectionRecord, handlerErr error, panicInfo
 		)
 	} else if handlerErr != nil && (classification == "application_error" || classification == "transport_error") {
 		attrs = append(attrs, slog.String("error_type", safeErrorType(handlerErr)))
+		if refused := CloseStatus(handlerErr); refused >= 0 {
+			attrs = append(attrs, slog.Int("unsendable_close_code", int(refused)))
+		}
 	}
 	record.logger.LogAttrs(record.context(), level, message, attrs...)
 }

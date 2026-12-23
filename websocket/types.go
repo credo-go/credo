@@ -75,7 +75,9 @@ const (
 )
 
 // CloseError reports a WebSocket close status received from the peer. Reason is
-// untrusted peer input and must not be logged or displayed without sanitizing.
+// then untrusted peer input and must not be logged or displayed without
+// sanitizing. A [Handler] may return one of its own: the peer receives its Code
+// and Reason, or 1011 when a server cannot send the code.
 // CloseError deliberately does not unwrap an upstream implementation error.
 type CloseError struct {
 	Code   StatusCode

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
@@ -27,10 +28,20 @@ const (
 var errNotStarted = errors.New("credo/websocket: the server was never started; hand it to the App with " +
 	"app.Manage(server), or bind it")
 
+// closeLimit is how long an end of a connection may take: the close frame, the
+// peer's answer and what the peer had announced before it. The engine's own
+// limits leave the last one out, so the adapter then closes the network
+// connection itself.
+const closeLimit = 5 * time.Second
+
 type connectionRecord struct {
-	conn             *Conn
-	close            func(StatusCode, string) error
-	closeNow         func() error
+	conn     *Conn
+	close    func(StatusCode, string) error
+	closeNow func() error // closes the network connection
+	// forceAt is when force runs closeNow; both are set with terminal.
+	forceAt          time.Time
+	force            *time.Timer
+	forceOnce        sync.Once // Reset may run force a second time
 	cancel           context.CancelCauseFunc
 	logger           *slog.Logger
 	logCtx           context.Context // the upgrade request's values, without its cancellation
@@ -67,6 +78,7 @@ type Server struct {
 	changed      chan struct{}
 	drainStarted bool
 	drainDone    chan struct{}
+	closeBy      time.Time // the drain's limit for closing connections, or zero
 	drainResult  error
 	drainErrors  []error
 }
@@ -149,6 +161,10 @@ func moduleLogger(own, app *slog.Logger) *slog.Logger {
 // result unless its own context ends first; it never changes the owner's budget.
 // Calls made after the owner finishes return its stable result.
 //
+// A peer that does not finish the close is not waited for: its network
+// connection is closed after 5 seconds, or after half of the time left until
+// ctx's deadline when that is sooner, and that is no error.
+//
 // If the owner context is cancelled or reaches its deadline before cleanup
 // finishes, Shutdown reports an incomplete drain and the server remains
 // draining until late handlers return. If cleanup finishes but a tracked close
@@ -182,8 +198,17 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	s.drainStarted = true
 	s.state = serverDraining
+	if deadline, ok := ctx.Deadline(); ok {
+		now := time.Now()
+		s.closeBy = now.Add(deadline.Sub(now) / 2)
+	}
 	for record := range s.connections {
 		s.startTerminalLocked(record, StatusGoingAway, "", context.Canceled, true, "shutdown")
+		// One that was already closing keeps the sooner limit.
+		if !s.closeBy.IsZero() && s.closeBy.Before(record.forceAt) {
+			record.forceAt = s.closeBy
+			record.force.Reset(time.Until(s.closeBy))
+		}
 	}
 	s.notifyLocked()
 	s.mu.Unlock()
@@ -345,12 +370,31 @@ func (s *Server) startTerminalLocked(
 	record.shutdownTerminal = shutdown
 	record.classification = classification
 	record.closeCode = code
+	record.forceAt = time.Now().Add(closeLimit)
+	if !s.closeBy.IsZero() && s.closeBy.Before(record.forceAt) {
+		record.forceAt = s.closeBy
+	}
+	forced := make(chan struct{})
+	record.force = time.AfterFunc(time.Until(record.forceAt), func() {
+		_ = record.closeNow()
+		record.forceOnce.Do(func() { close(forced) })
+	})
 	s.closeTasks++
 	s.notifyLocked()
 	go func() {
+		closed := make(chan error, 1)
+		go func() { closed <- record.close(code, reason) }()
 		var err error
-		if code >= 0 {
-			err = record.close(code, reason)
+		select {
+		case err = <-closed:
+			record.force.Stop()
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, net.ErrClosed) {
+				err = nil // the peer did not finish the close
+			}
+		case <-forced:
+			// The network connection is closed, so nothing is left to do for
+			// it. The engine may wait on a guard of its own (15 seconds after
+			// a CloseRead that met data), which holds no one else up.
 		}
 		terminalCause := cause
 		if shutdown && err != nil {
