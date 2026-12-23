@@ -261,8 +261,8 @@ func (r *Request) query() url.Values {
 
 // BindBody decodes the request body into target based on the Content-Type header.
 // Supported content types:
-//   - application/json (default when Content-Type is absent)
-//   - application/xml, text/xml
+//   - application/json
+//   - application/xml, text/xml (a target that declares XML names)
 //   - application/x-www-form-urlencoded (uses "form" struct tags)
 //   - multipart/form-data (uses "form" struct tags, including file fields)
 //
@@ -273,6 +273,14 @@ func (r *Request) query() url.Values {
 // members must be unique: a repeated member (including a case-variant
 // repeat) fails with [BindReasonDuplicateField]. Member names keep v1's
 // case-insensitive matching against struct fields.
+//
+// The client's Content-Type selects the decoder, so a target takes part in
+// XML only when it was written for it: a struct with an XMLName field or an
+// xml tag that names a field, its embedded structs included, a slice of one,
+// or a type with its own UnmarshalXML. Any other target answers 415 to an XML
+// body. encoding/xml does not read json tags: in a target that takes part, a
+// field tagged json:"-" with no xml tag is a developer error, 500
+// [CodeInvalidBindTarget]; tag it xml:"-", or give it an XML name.
 //
 // XML bodies are decoded with encoding/xml, and exactly one document is
 // accepted: after the root element only white space, comments and
@@ -291,8 +299,8 @@ func (r *Request) query() url.Values {
 //
 // Decode failures return a [*BindError] carrying a typed reason (400 Bad
 // Request via the error pipeline). Exceeding the body-size limit returns
-// 413 Request Entity Too Large; an unrecognized content type returns
-// 415 Unsupported Media Type.
+// 413 Request Entity Too Large; a body without a Content-Type, or with one
+// that is not listed above, returns 415 Unsupported Media Type.
 func (r *Request) BindBody(target any) error {
 	// Developer-error guard, checked before any decoding so it cannot be
 	// misreported as a client payload problem.
@@ -314,9 +322,6 @@ func (r *Request) BindBody(target any) error {
 	}
 
 	ct := r.Header.Get("Content-Type")
-	if ct == "" {
-		ct = "application/json"
-	}
 	// source is the struct tag that names a violation's field: the tag the
 	// decoder read. XML keeps the json names, as before.
 	source := "json"
@@ -331,6 +336,9 @@ func (r *Request) BindBody(target any) error {
 	}
 
 	switch mediaType {
+	case "":
+		return r.missingContentType()
+
 	case "application/json":
 		dec := jsontext.NewDecoder(r.Body)
 		// FormatDurationAsNano: json/v2 has no default time.Duration
@@ -358,6 +366,9 @@ func (r *Request) BindBody(target any) error {
 		}
 
 	case "application/xml", "text/xml":
+		if err := checkXMLTarget(reflect.TypeOf(target).Elem(), mediaType); err != nil {
+			return err
+		}
 		dec := xml.NewDecoder(r.Body)
 		if err := dec.Decode(target); err != nil {
 			return xmlBindError(err)
@@ -399,6 +410,25 @@ func (r *Request) BindBody(target any) error {
 	}
 
 	return r.validateBoundTarget("BindBody", target, source)
+}
+
+// missingContentType answers a body whose Content-Type is missing or blank.
+// The type is not guessed: a page on another site can send such a body without
+// a CORS preflight, which the header a JSON client sends would cause. A request
+// that has no body at all is an empty body, as it is with the header.
+func (r *Request) missingContentType() error {
+	if r.ContentLength < 0 { // chunked: only a read tells
+		if _, err := io.ReadFull(r.Body, make([]byte, 1)); err != nil {
+			if he, ok := maxBytesHTTPError(err); ok {
+				return he
+			}
+			return &BindError{Reason: BindReasonEmptyBody, Internal: err}
+		}
+	} else if r.ContentLength == 0 || r.Body == http.NoBody {
+		return &BindError{Reason: BindReasonEmptyBody}
+	}
+	return NewHTTPError(http.StatusUnsupportedMediaType, codeContentTypeRequired).
+		WithDetails(map[string]any{"content_type": ""})
 }
 
 // invalidBindTarget reports a developer error (nil or non-pointer bind

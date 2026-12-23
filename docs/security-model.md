@@ -24,6 +24,7 @@ These hold for an App built with `credo.New()` and no option that changes them.
 ### Binding
 
 - A JSON body is one value: trailing data, a repeated member and a repeated member that differs only in case are refused. A bind failure is a 400 `bind_failed` that names its reason; it never reaches a handler as a half-decoded value ([context spec](specs/context.md#bindbody)).
+- The client's `Content-Type` chooses the decoder, so the target limits the choice: a form body sets only fields with a `form` tag, and an XML body binds only into a type that declares XML names. A body without a `Content-Type` is refused, which keeps the CORS preflight in front of a JSON endpoint ([context spec](specs/context.md#xml-bodies)).
 - `BindBody` and `BindQuery` run the target's `Validate` before returning, so a handler sees a value that passed validation or an error ([ADR-008](adr/008-context-design.md#parse-dont-validate)).
 
 ### Error responses

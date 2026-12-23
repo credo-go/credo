@@ -209,6 +209,8 @@ app.UseErrorRenderer(func(c *credo.Context, info *credo.ErrorInfo) any {
 
 Change the outgoing status by mutating `info.Status` before return. An invalid status fails closed to a generic 500. For a non-JSON body, write and commit through `c.Response()`; after commit the framework ignores the return value.
 
+A `Content-Type` the handler set before it returned the error is removed, with the other headers of the abandoned body such as `Content-Length`, `Content-Disposition` and `ETag`. For a body that is not `application/json`, set the type in the renderer.
+
 ## RFC 9457 Problem Details
 
 Problem Details is a first-party opt-in:

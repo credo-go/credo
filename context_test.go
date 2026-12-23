@@ -213,6 +213,7 @@ func TestContext_BindBody_InvalidJSON(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/test", strings.NewReader("not json"))
+	r.Header.Set("Content-Type", "application/json")
 	app.ServeHTTP(w, r)
 
 	if w.Code != 400 {
@@ -430,6 +431,7 @@ func TestContext_BindBody_WithValidation(t *testing.T) {
 	// Valid input
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/test", strings.NewReader(`{"name":"Alice"}`))
+	r.Header.Set("Content-Type", "application/json")
 	app.ServeHTTP(w, r)
 
 	if w.Code != 200 {
@@ -439,6 +441,7 @@ func TestContext_BindBody_WithValidation(t *testing.T) {
 	// Invalid input (empty name)
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest("POST", "/test", strings.NewReader(`{"name":""}`))
+	r.Header.Set("Content-Type", "application/json")
 	app.ServeHTTP(w, r)
 
 	if w.Code != 422 {
@@ -537,31 +540,6 @@ func TestBindBody_JSON_ExplicitContentType(t *testing.T) {
 	}
 	if w.Body.String() != "Alice" {
 		t.Errorf("body = %q, want %q", w.Body.String(), "Alice")
-	}
-}
-
-func TestBindBody_JSON_NoContentType(t *testing.T) {
-	app := mustNew(t)
-	app.POST("/test", func(ctx *credo.Context) error {
-		var v struct {
-			Name string `json:"name"`
-		}
-		if err := ctx.Request().BindBody(&v); err != nil {
-			return err
-		}
-		return ctx.Response().Text(200, v.Name)
-	})
-
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest("POST", "/test", strings.NewReader(`{"name":"Bob"}`))
-	// No Content-Type header — should default to JSON
-	app.ServeHTTP(w, r)
-
-	if w.Code != 200 {
-		t.Errorf("status = %d, want 200", w.Code)
-	}
-	if w.Body.String() != "Bob" {
-		t.Errorf("body = %q, want %q", w.Body.String(), "Bob")
 	}
 }
 
@@ -1577,6 +1555,7 @@ func TestBindBody_NoValidatable_DebugWarning(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/test", strings.NewReader(`{"name":"Alice"}`))
+	r.Header.Set("Content-Type", "application/json")
 	app.ServeHTTP(w, r)
 
 	if w.Code != 200 {
@@ -1614,6 +1593,7 @@ func TestBindBody_NoValidatable_NoDebug_NoWarning(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/test", strings.NewReader(`{"name":"Alice"}`))
+	r.Header.Set("Content-Type", "application/json")
 	app.ServeHTTP(w, r)
 
 	if w.Code != 200 {
@@ -1685,6 +1665,7 @@ func TestBindBody_NoValidatable_ServerDebugConfig_Warning(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/test", strings.NewReader(`{"name":"Alice"}`))
+	r.Header.Set("Content-Type", "application/json")
 	app.ServeHTTP(w, r)
 
 	if w.Code != 200 {

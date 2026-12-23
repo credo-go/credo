@@ -28,6 +28,10 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - The rate limiter's default store holds at most `ratelimit.Config.MaxKeys` keys (100,000 by default) and a long key as its hash; its memory grew with every key a client sent. A new key in a full store displaces one that has spent little of its budget.
 - **BREAKING (behavior): the rate limiter's default key is an IPv6 client's /64 network**, not its full address, which a client could change with every request.
 - **BREAKING (behavior): `WrapStdMiddleware` builds the stdlib middleware once, when it is called.** It was built inside every request, so a limiter or cache in its closure started empty each time and limited nothing. A nil middleware panics.
+- **BREAKING (behavior): `BindBody` decodes XML only into a type that declares XML names**, with an `XMLName` field, an `xml` tag or its own `UnmarshalXML`; any other target answers 415. In such a type a field tagged `json:"-"` without an `xml` tag is a 500 `invalid_bind_target`, since an XML body could set it.
+- **BREAKING (behavior): `BindBody` answers 415 `content_type_required` to a body without a `Content-Type`**, which it read as JSON.
+- An error response no longer keeps the `Content-Type` and the other body headers a handler set before it returned the error.
+- A directory listing's links begin with `./`, so a file name that reads as a URL stays a link to the file.
 
 ## [0.28.0] - 2026-12-23
 

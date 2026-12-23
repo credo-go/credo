@@ -260,6 +260,7 @@ Both presets floor the duration to whole seconds when they are called. `StaticCa
 | Null byte injection | Rejected with 400 Bad Request |
 | MIME sniffing | `X-Content-Type-Options: nosniff` on every served file and listing |
 | Directory listing leak | `Browse` defaults to false |
+| A file name that reads as a URL (`javascript:…`) in a listing | Every link begins with `./`, so it leads to the listed file |
 | A second spelling of a guarded path (`//`, `/./`, `%2F`, a trailing slash) | Answered with 404, never cleaned into the guarded file ([Path Sanitization](#path-sanitization)) |
 | Double encoding (`%252e`) | Exactly one decode pass (the router's) runs before sanitization: `%252e%252e` is the literal name `%2e%2e`, never `..` |
 
