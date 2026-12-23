@@ -247,9 +247,9 @@ Wrapped in:
 ----------------------------------------------------------------------
 
 coder/websocket (https://github.com/coder/websocket)
-Version: v1.8.15 (commit 9c8faad)
+Version: v1.8.17 (commit a3ffca6)
 Copyright (c) 2025 Coder
-License: ISC (https://github.com/coder/websocket/blob/v1.8.15/LICENSE.txt)
+License: ISC (https://github.com/coder/websocket/blob/v1.8.17/LICENSE.txt)
 
 Wrapped in:
   - websocket/        — Server-side WebSocket protocol adapter. Credo owns

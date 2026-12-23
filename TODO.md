@@ -637,7 +637,7 @@ The delivery plan for this work was folded into [ADR-022](docs/adr/022-bootstrap
 
 ### 4.4 WebSocket (`websocket/`) and SSE
 
-**Source**: coder/websocket v1.8.15 (ISC), wrapped and exact-pinned
+**Source**: coder/websocket v1.8.17 (ISC), wrapped and exact-pinned
 
 WebSocket server support is implemented as an adapter rather than copied protocol code. The canonical API stays on the existing router: `ws := websocket.New(cfg)`, `app.Manage(ws)` (the server declares the ingress tier) and `app.GET(path, ws.Handler(handler))`. Hub/room, outbound client, reconnect, heartbeat scheduler, quota, distributed fan-out, and RFC 8441 remain demand-gated follow-ups rather than MVP promises.
 

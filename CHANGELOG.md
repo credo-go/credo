@@ -52,6 +52,7 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - Every call the App makes on a component, and every worker run, carries the component's logger (`component=<name>`), read with `credo.Logger(ctx)`. A service's records carry `component` only when the service keeps a logger with the key.
 - **BREAKING (logs): a WebSocket connection's records go to `Config.Logger`, else to a logger attached to the upgrade request with `c.SetLogger`, else to the server's own**, which names the server's component; they went to the request's logger.
 - **BREAKING (tests): on a test database (`sqldbtest.Begin`) a query outside a transaction waits for the open application transaction** and sees only what it committed; it ran beside it and read its uncommitted rows. A wait ends with its context, and after ten seconds it fails, naming the call that waits and the call that holds the connection. A query that passes the outer context inside `InTx` fails this way: pass the callback's context.
+- Dependency bumps: `github.com/coder/websocket` v1.8.17 and `golang.org/x/text` v0.45.0. The WebSocket engine answers a ping that arrives after the server's close frame, writes the close frame a read calls for once the read lock is released, and replaces invalid UTF-8 in a peer's close reason with U+FFFD.
 
 ### Removed
 
