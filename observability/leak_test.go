@@ -27,8 +27,8 @@ func (in *noteInput) Validate() error {
 }
 
 // TestNoClientInputOnSpans plants a value in every place a client or an error
-// reaches and checks that no span has one. An item that adds a span adds its
-// place here.
+// reaches and checks that no span and no metric has one. An item that adds a
+// span adds its place here.
 func TestNoClientInputOnSpans(t *testing.T) {
 	planted := []string{
 		"plant-param", "plant-query", "plant-body", "plant-invalid", "plant-header", "plant-state",
@@ -39,7 +39,7 @@ func TestNoClientInputOnSpans(t *testing.T) {
 		app := testutil.NewApp(t, testutil.WithModules(
 			observability.New(observability.Config{ServiceName: "notes", Traces: observability.TracesConfig{
 				Processor: rec, PublicEndpoint: true,
-			}}),
+			}, Metrics: observability.MetricsConfig{Enabled: true}}),
 			parts{
 				services: func(app *credo.App) {
 					app.Provide(newOrderService)
@@ -97,5 +97,15 @@ func TestNoClientInputOnSpans(t *testing.T) {
 			t.Errorf("%d spans, want 11", n)
 		}
 		rec.AssertNotHas(t, planted...)
+
+		body := scrape(t, app, "/metrics")
+		if !strings.Contains(body, `http_route="/notes/{id}"`) {
+			t.Error("the requests were not measured")
+		}
+		for _, p := range planted {
+			if strings.Contains(body, p) {
+				t.Errorf("%q occurs in the metrics", p)
+			}
+		}
 	})
 }

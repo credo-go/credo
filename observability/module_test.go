@@ -123,6 +123,8 @@ func TestNew_Refuses(t *testing.T) {
 			PropagateOnly: true, Processor: rec}}}, "Traces.Processor"},
 		"propagate only at a public endpoint": {[]observability.Config{{Traces: observability.TracesConfig{
 			PropagateOnly: true, PublicEndpoint: true}}}, "Traces.PublicEndpoint"},
+		"a negative cardinality limit": {[]observability.Config{{Metrics: observability.MetricsConfig{
+			CardinalityLimit: -1}}}, "Metrics.CardinalityLimit"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := mustPanic(t, func() { observability.New(tc.cfg...) }); !strings.Contains(got, tc.want) {
@@ -146,6 +148,7 @@ func TestInstall_Refuses(t *testing.T) {
 	}{
 		"twice":                    {[]credo.Module{traced(rec), traced(rec)}, "TracerProvider"},
 		"twice, unconfigured":      {[]credo.Module{observability.New(), observability.New()}, "TracerProvider"},
+		"metrics after a worker":   {[]credo.Module{job(credo.TierIngress), measured()}, `"sync" is already registered`},
 		"after an ingress worker":  {[]credo.Module{job(credo.TierIngress), traced(rec)}, `"sync" is already registered; list observability.New first`},
 		"after an internal worker": {[]credo.Module{job(credo.TierInternal), traced(rec)}, `"sync" is already registered; list observability.New first`},
 	} {
