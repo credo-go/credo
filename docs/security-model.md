@@ -54,7 +54,7 @@ Credo ships these, and each is off until the application registers it, because e
 | Cross-site request forgery | `middleware.CSRF` | The trusted origins; it rejects a request the browser marks cross-site or same-site, so a subdomain needs listing ([middleware spec](specs/middleware.md#csrf)) |
 | CORS | `middleware.CORS` on `app.PreRouting` | The allowed origins; credentials are allowed only for named origins, and `AllowCredentials` beside `*` panics at construction ([middleware spec](specs/middleware.md#middleware-catalog)) |
 | Security headers | `middleware.Secure` | Beyond `nosniff` and `SAMEORIGIN`: HSTS, CSP, referrer policy ([middleware spec](specs/middleware.md#secure)) |
-| Rate limiting | `middleware/ratelimit` | The limit and the key ([middleware spec](specs/middleware.md#rate-limiting-middlewareratelimit)) |
+| Rate limiting | `middleware/ratelimit` | The limit and the key; the default key is the client's IPv4 address or IPv6 /64, and the default store holds at most 100,000 keys ([middleware spec](specs/middleware.md#rate-limiting-middlewareratelimit)) |
 | Request contracts | `middleware.ContractGuard` on `app.Middleware` | Required content types, headers, query parameters, scopes and body size per route |
 | Unknown JSON members | `WithStrictBodies()` / `server.strict_bodies` | Whether a member that maps to no field fails the bind; by default it is ignored |
 | TLS | `WithTLSFiles`, `WithTLSConfig`, `server.tls.*`; `WithHTTPRedirect` | Certificates and, through `WithTLSConfig`, versions and ciphers; otherwise Go's defaults apply ([ADR-006](adr/006-application-lifecycle.md#tls)) |

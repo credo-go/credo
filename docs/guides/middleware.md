@@ -675,7 +675,9 @@ app.PreRouting(ratelimit.Middleware(ratelimit.Config{
 }))
 ```
 
-Behind a reverse proxy, configure trusted proxy CIDRs on the app. The default rate-limit key uses `c.Request().RealIP()`:
+The default key is the client's address, an IPv6 address as its /64 network. The default in-memory store holds at most `MaxKeys` keys (100,000); when it is full, a new key displaces one that has spent little of its budget.
+
+Behind a reverse proxy, name the proxy and the header it writes ([Proxy Trust](proxy-trust.md)); without it every request has the proxy's address and shares one budget:
 
 ```go
 app, err := credo.New(credo.WithTrustedProxies("10.0.0.0/8"))

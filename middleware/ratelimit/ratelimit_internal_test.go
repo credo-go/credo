@@ -92,7 +92,7 @@ func TestKeyFromContext(t *testing.T) {
 }
 
 func TestInMemoryRateLimitStore_TakeResetAndSweep(t *testing.T) {
-	store := newInMemoryRateLimitStore(1, 2*time.Millisecond).(*inMemoryRateLimitStore)
+	store := newInMemoryRateLimitStore(1, 2*time.Millisecond, defaultMaxKeys).(*inMemoryRateLimitStore)
 	ctx := t.Context()
 
 	limit, remaining, _, ok, err := store.Take(ctx, "old")
@@ -135,7 +135,7 @@ func TestInMemoryRateLimitStore_TakeResetAndSweep(t *testing.T) {
 }
 
 func TestInMemoryRateLimitStore_SetBurstGetCloseAndContext(t *testing.T) {
-	store := newInMemoryRateLimitStore(1, time.Second).(*inMemoryRateLimitStore)
+	store := newInMemoryRateLimitStore(1, time.Second, defaultMaxKeys).(*inMemoryRateLimitStore)
 	bg := t.Context()
 
 	if err := store.Set(bg, "k", 2, time.Second); err != nil {
