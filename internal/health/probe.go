@@ -63,7 +63,9 @@ func NewProbe(check func(context.Context) Result) *Probe {
 // invalidate a flight already shared by another readiness request.
 //
 // failed, which may be nil, is told the result of a failing flight this call
-// started, before any caller receives it, whether or not this call still waits.
+// started, whether or not this call still waits. It is called on the flight's
+// goroutine: before a caller receives the flight's result, and beside a caller
+// whose own wait ends at the deadline.
 // Callers that join a flight are not told, so each failing run is reported once.
 func (p *Probe) Run(ctx context.Context, timeout time.Duration, failed func(Result)) Result {
 	if ctx == nil {

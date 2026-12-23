@@ -244,6 +244,7 @@ func TestReadiness_EveryEntryCarriesLatency(t *testing.T) {
 				t.Errorf("%s: latency = %q, want %q (body %+v)", name, got, want, body)
 			}
 		}
+		synctest.Wait() // the timed-out run logs on its own goroutine, beside the answer
 		if !strings.Contains(logs.String(), `"check":"stuck"`) || !strings.Contains(logs.String(), `"latency":1000000000`) {
 			t.Errorf("the failure log should carry the latency: %s", logs)
 		}
