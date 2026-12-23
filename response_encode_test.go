@@ -117,3 +117,14 @@ func TestResponse_JSONInvalidStatusStillPanics(t *testing.T) {
 		t.Errorf("status = %d, want 500", rec.Code)
 	}
 }
+
+// A nil value encodes to no XML at all; the status asked for is still sent.
+func TestResponse_XMLNothingToEncodeKeepsTheStatus(t *testing.T) {
+	app := mustNew(t)
+	app.GET("/", func(c *credo.Context) error { return c.Response().XML(http.StatusCreated, nil) })
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusCreated || w.Body.Len() != 0 {
+		t.Errorf("answer = %d %q, want 201 without a body", w.Code, w.Body)
+	}
+}

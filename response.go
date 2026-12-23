@@ -6,6 +6,7 @@ package credo
 
 import (
 	"bufio"
+	"cmp"
 	jsonv2 "encoding/json/v2"
 	"encoding/xml"
 	"errors"
@@ -175,11 +176,7 @@ func (r *Response) Write(b []byte) (int, error) {
 		return 0, http.ErrHijacked
 	}
 	if !r.committed {
-		if r.pendingStatus != 0 {
-			r.WriteHeader(r.pendingStatus)
-		} else {
-			r.WriteHeader(http.StatusOK)
-		}
+		r.WriteHeader(cmp.Or(r.pendingStatus, http.StatusOK))
 	}
 	n, err := r.ResponseWriter.Write(b)
 	r.size += int64(n)
@@ -373,12 +370,19 @@ func (r *Response) JSON(code int, v any) error {
 // encode runs marshal, which writes a body to r, and sends code with the
 // body's first byte. A value that cannot be encoded therefore leaves the
 // response uncommitted, unless the encoder had already written a part of it,
-// and the error still becomes an error response.
+// and the error still becomes an error response. A value that encodes to nothing
+// (a nil one in XML) still sends code.
 func (r *Response) encode(code int, marshal func() error) error {
 	checkWriteHeaderCode(code)
 	r.pendingStatus = code
 	defer func() { r.pendingStatus = 0 }()
-	return marshal()
+	if err := marshal(); err != nil {
+		return err
+	}
+	if !r.committed && !r.hijacked {
+		r.WriteHeader(code)
+	}
+	return nil
 }
 
 // RenderOption attaches an optional envelope side channel — a message key or
