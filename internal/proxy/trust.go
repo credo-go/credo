@@ -380,18 +380,22 @@ func isToken(s string) bool {
 // interface of the machine that wrote it, and in a header it is free text.
 func parseAddr(value string) (netip.Addr, bool) {
 	value = strings.TrimSpace(value)
-	addr, err := netip.ParseAddr(value)
+	var addr netip.Addr
+	var err error
+	// The form is told first: a parse that fails allocates its error, and
+	// every request's RemoteAddr has a port.
+	switch inner, bracketed := strings.CutPrefix(value, "["); {
+	case bracketed && strings.HasSuffix(inner, "]"):
+		addr, err = netip.ParseAddr(strings.TrimSuffix(inner, "]"))
+	case bracketed || strings.Count(value, ":") == 1:
+		var withPort netip.AddrPort
+		withPort, err = netip.ParseAddrPort(value)
+		addr = withPort.Addr()
+	default:
+		addr, err = netip.ParseAddr(value)
+	}
 	if err != nil {
-		if inner, ok := strings.CutPrefix(value, "["); ok && strings.HasSuffix(inner, "]") {
-			addr, err = netip.ParseAddr(strings.TrimSuffix(inner, "]"))
-		} else {
-			var withPort netip.AddrPort
-			withPort, err = netip.ParseAddrPort(value)
-			addr = withPort.Addr()
-		}
-		if err != nil {
-			return netip.Addr{}, false
-		}
+		return netip.Addr{}, false
 	}
 	return addr.Unmap().WithZone(""), true
 }
