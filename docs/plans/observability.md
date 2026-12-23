@@ -91,7 +91,7 @@ Local branch `spike/observability-module`, never merged. It starts from the adap
 
 Branch `feat/observability-tracing`. When it lands, the pub/sub spike can start.
 
-- [ ] **B1. The module.** `github.com/credo-go/credo/observability`, a nested module released with the root, labeled `experimental`.
+- [x] **B1. The module.** `github.com/credo-go/credo/observability`, a nested module released with the root, labeled `experimental`.
   - **Goal:** `observability.New(cfg)` returns a `credo.Module`. Its `Services` binds `trace.TracerProvider` and `propagation.TextMapPropagator`. With a processor, the SDK provider is bound as itself, named as a component, with the interface as its `Alias`: its `Shutdown` flushes under the drain deadline. Without one, OpenTelemetry's no-op provider is bound and no request tracer, run tracer or log wrapper is installed, so an unconfigured module compiles, runs and costs nothing per request.
   - **Decided:** a configured module is listed first in `UseModules` and panics, naming the worker and the remedy, when a scheduled worker is already registered (A1).
   - **Decided:** `Traces.Processor` takes a `sdktrace.SpanProcessor` and not an exporter. One field then covers batching with the application's own limits, a synchronous processor and a test's recorder. `Traces.Sampler` is OpenTelemetry's type too; nil keeps the SDK's default, which follows the parent's decision and samples every new trace.
@@ -100,26 +100,26 @@ Branch `feat/observability-tracing`. When it lands, the pub/sub spike can start.
   - **Decided:** the module sets one process-wide value, OpenTelemetry's error handler, which has no other form; it writes export failures to the App's logger with `module=observability`. It does not set the global tracer provider or propagator: two Apps in one test process would overwrite each other's. The guide shows the line an application writes for a library that reads the globals.
   - **Decided:** `ServiceName` and `ServiceVersion` win over `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. The SDK and the exporters read other `OTEL_*` variables themselves; the guide says so, because `config.WithoutProcessEnv()` does not reach them.
   - **Tests first:** the unconfigured App (no hook, a service that takes the provider resolves, `ServeHTTP` allocates as before); the module twice in one `UseModules`; the module after a scheduled worker; a collector that cannot be reached delays no request and does not hold the shutdown past its deadline.
-  - **Docs:** the module lists of CONTRIBUTING's "Adding a module", `modulePolicies`, the README's maturity table, `NOTICES`, a new `docs/specs/observability.md`, ADR-002. The maintainer adds `Test (observability)` to the required checks.
+  - **Docs:** the module lists of CONTRIBUTING's "Adding a module", the README's maturity table, `NOTICES`, a new `docs/specs/observability.md`, ADR-002. The maintainer adds `Test (observability)` to the required checks.
 
-- [ ] **B2. The request span.** `UseRequestTracer` with the trace continued or linked as decision 6 says.
-  - **Goal:** a server span named `<METHOD> <route pattern>`, or the method alone when no route matched. At the start: method, scheme, server address, protocol version, client and peer address, user agent. At the end: `http.route`, the status, and `error.type` as ADR-014 defines it (the classified code, else the status of a 5xx). A 5xx sets the span's status to error, with no description. A method outside the known ones is `_OTHER`, and the span is then named `HTTP`. The query is never recorded.
+- [x] **B2. The request span.** `UseRequestTracer` with the trace continued or linked as decision 6 says.
+  - **Goal:** a server span named `<METHOD> <route pattern>`, or the method alone when no route matched. At the start: method, server address, protocol version, peer address, user agent. At the end: the scheme and the client address, which the App derives with its trusted proxies and the tracer cannot, `http.route`, the status, and `error.type` as ADR-014 defines it (the classified code, else the status of a 5xx). A 5xx sets the span's status to error, with no description. A method outside the known ones is `_OTHER`, and the span is then named `HTTP`. The query is never recorded.
   - **Tests first:** the eight cases of ADR-014's comparison; the 499 that is not an error; a route on a host group; a mounted App under a parent that is traced; a hook that panics.
   - **Docs:** the new spec, HTTP features spec, middleware guide.
 
-- [ ] **B3. The run span.** `Workers().UseRunTracer`: one root span per scheduled run, named after the worker, with the run's ID and its scheduled time. A run that failed has the error status and an `error.type`: `timeout` for `ErrWorkerRunTimeout`, the code of a `fault` error, else `_OTHER`; never the error's text. A continuous worker gets none.
+- [x] **B3. The run span.** `Workers().UseRunTracer`: one root span per scheduled run, named after the worker, with the run's ID and its scheduled time. A run that failed has the error status and an `error.type`: `timeout` for `ErrWorkerRunTimeout`, the code of a `fault` error, else `_OTHER`; never the error's text. A continuous worker gets none.
   - **Docs:** worker spec and guide.
 
-- [ ] **B4. The log handler.** `UseLogHandler` with the wrapper A3 settles: `trace_id` and `span_id` from the record's context, on every record the App's logger writes, the access record included. A record that already carries `trace_id` keeps its own. A logger given to a feature (`AccessLogConfig.Logger`) is not the App's and is not wrapped; the guide says so.
+- [x] **B4. The log handler.** `UseLogHandler` with the wrapper A3 settles: `trace_id` and `span_id` from the record's context, on every record the App's logger writes, the access record included. A record that already carries `trace_id` keeps its own. A logger given to a feature (`AccessLogConfig.Logger`) is not the App's and is not wrapped; the guide says so.
   - **Tests first:** a request's record, one from a service's child span, the access record, a recovered panic, `worker run failed`, a reload that changes level and format, a logger derived before the module was installed.
   - **Docs:** the configuration guide.
 
-- [ ] **B5. The test package.** `observability/observabilitytest`, beside `cachetest` and `sqldbtest`.
+- [x] **B5. The test package.** `observability/observabilitytest`, beside `cachetest` and `sqldbtest`.
   - **Goal:** a recorder that is handed to `Traces.Processor` and returns the ended spans, with a check that fails the test when a planted value occurs anywhere in one: name, attributes, events, links, status, resource. It reads no `OTEL_*` variable.
   - **Tests first, and its first user:** marker values in a route parameter, a query value, a bound body, a header other than the user agent and the host, a service's error text and a panic's value, through an App with every feature of Part B. Each later item that adds a span adds its marker to the same test.
   - **Docs:** the testing guide and its compiled block.
 
-- [ ] **B6. Records.** A guide, `docs/guides/observability.md`: installing the module, the exporter in `main`, a service's own span, what a span does not carry and why, sampling, a public endpoint, the `OTEL_*` variables. CHANGELOG, `TODO.md`, and ADR-014's status line.
+- [x] **B6. Records.** A guide, `docs/guides/observability.md`: installing the module, the exporter in `main`, a service's own span, what a span does not carry and why, sampling, a public endpoint, the `OTEL_*` variables. CHANGELOG, `TODO.md`, and ADR-014's status line.
 
 ## Part C — Metrics
 

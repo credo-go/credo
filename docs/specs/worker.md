@@ -42,7 +42,7 @@ The App's worker registry, `app.Workers()`, runs background tasks — queue cons
 - A worker kind that runs once at start, a policy by which a terminal worker failure stops the App, a lock hook for scheduled runs and a per-run logger — deferred (ADR-023).
 - Automatic readiness binding: participation is opt-in per condition.
 - A worker test package: a worker is tested by calling `w.Run(t.Context())`.
-- Metrics and tracing hooks (the observability release, [ADR-014](../adr/014-observability.md); they will reuse the `run_id` and `duration` log attributes).
+- Worker metrics (planned for the [observability module](observability.md); its run spans are implemented).
 
 ## Three-Layer Model
 

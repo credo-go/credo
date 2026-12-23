@@ -13,6 +13,7 @@ PKG := ./...
 # The nested modules released in lockstep with the root module, one per line
 # (CONTRIBUTING.md#adding-a-module).
 NESTED_MODULES :=
+NESTED_MODULES += observability
 NESTED_MODULES += store/pglisten
 NESTED_MODULES += store/sqldb
 

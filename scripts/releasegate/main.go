@@ -25,6 +25,7 @@ const (
 // workflows and the Makefile keep their own copy of this list;
 // TestModuleListsAgree holds every copy equal to the modules in the tree.
 var nestedModules = []string{
+	"observability",
 	"store/pglisten",
 	"store/sqldb",
 }
