@@ -3,9 +3,11 @@ package credo_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
@@ -159,7 +161,7 @@ func TestApp_WithHTTPRedirect_ClosesAfterTheResponse(t *testing.T) {
 			}
 			defer conn.Close()
 			_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-			if _, err := io.WriteString(conn, request); err != nil {
+			if _, err = io.WriteString(conn, request); err != nil {
 				t.Fatal(err)
 			}
 			r := bufio.NewReader(conn)
@@ -172,7 +174,7 @@ func TestApp_WithHTTPRedirect_ClosesAfterTheResponse(t *testing.T) {
 				t.Errorf("status = %d, want 301", resp.StatusCode)
 			}
 			if _, err := io.Copy(io.Discard, r); err != nil {
-				if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				if errors.Is(err, os.ErrDeadlineExceeded) {
 					t.Error("the connection stayed open after the response")
 				}
 			}
