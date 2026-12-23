@@ -27,7 +27,7 @@ Run `go run .` from this directory to use its bundled configuration. The example
 
 ## Pre-v1 migration
 
-**DI minor, HTTP minor (2026-09-05), v0.24.0 (2026-10-08), v0.25.0 and v0.26.0 (2026-11-09), v0.28.0 (2026-12-23) applied.** main.go uses the current APIs.
+**DI minor, HTTP minor (2026-09-05), v0.24.0 (2026-10-08), v0.25.0 and v0.26.0 (2026-11-09), v0.28.0 and v0.29.0 (2026-12-23) applied.** main.go uses the current APIs.
 
 1. DI minor (done): value/constructor registration finishes before an error-checked Finalize, then TenantService is resolved. Routes and DI-backed extension/hook registration stay before HTTP preparation. Building-state Shutdown is available to clean up registered resources after a later bootstrap failure. Hooks capture resolved dependencies instead of resolving during drain.
 2. HTTP minor (done): explicit `UseRequestID` and `UseAccessLog` preserve this example's request correlation and records, and compression is installed with `UseCompress` instead of global middleware. Secure and CORS remain pre-routing middleware; authentication/authorization keep their group scope.
