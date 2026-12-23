@@ -108,6 +108,9 @@ func (m *module) Services(app *credo.App) {
 	if m.cfg.Traces.Processor == nil {
 		app.ProvideValue[trace.TracerProvider](noop.NewTracerProvider())
 		app.ProvideValue[propagation.TextMapPropagator](propagator)
+		if m.cfg.Traces.PropagateOnly {
+			app.UseRequestTracer(propagateOnly(propagator))
+		}
 		return
 	}
 
@@ -118,9 +121,18 @@ func (m *module) Services(app *credo.App) {
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
 		logger.Error("credo: opentelemetry error", "error", err)
 	}))
-	app.ProvideValue(m.newProvider(), credo.ComponentName(providerComponent))
+	provider := m.newProvider()
+	app.ProvideValue(provider, credo.ComponentName(providerComponent))
 	app.Alias[trace.TracerProvider, *sdktrace.TracerProvider]()
 	app.ProvideValue[propagation.TextMapPropagator](propagator)
+
+	requests := &requestTracer{
+		tracer:     provider.Tracer(scopeName),
+		propagator: propagator,
+		public:     m.cfg.Traces.PublicEndpoint,
+		recordPath: m.cfg.Traces.RecordPath,
+	}
+	app.UseRequestTracer(requests.trace)
 }
 
 // Handlers registers nothing.
