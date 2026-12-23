@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/credo-go/credo/config"
 )
 
 // RequestTracer opens a request's telemetry scope: a span, for an
@@ -138,6 +140,74 @@ func (app *App) endTrace(c *Context, end func(*Exchange)) {
 		}()
 	}
 	end(&c.exec.exchange)
+}
+
+// ReloadTracer opens the telemetry scope of one configuration reload: a span,
+// for an OpenTelemetry adapter. [App.Reload] calls it, whoever triggered the
+// reload, once it holds the reload slot and before it reads a source. It
+// returns the context the [config.Live.OnChange] callbacks receive and the
+// reload's records are written with, which must derive from ctx; nil keeps
+// ctx. end, when not nil, is called with what Reload returns, after the
+// result was logged.
+//
+// A ReloadTracer is installed with [App.UseReloadTracer].
+type ReloadTracer func(ctx context.Context) (reloadCtx context.Context, end func(res config.ReloadResult, err error))
+
+// UseReloadTracer installs t, the App's one reload tracer. A call of
+// [App.Reload] that begins no reload is not passed to it: one refused because
+// the App is not running or its configuration cannot reload, and one whose
+// context ended while it waited.
+//
+// A panic in t or in its end function is logged as a framework Error
+// diagnostic, credo: reload tracer panicked, and the reload goes on untraced;
+// the reload and its result are not affected.
+//
+// UseReloadTracer panics for a nil tracer, when called twice, and after the
+// App was prepared or shut down.
+func (app *App) UseReloadTracer(t ReloadTracer) {
+	if t == nil {
+		panic("credo: App.UseReloadTracer: nil tracer")
+	}
+	app.installFeature("App.UseReloadTracer", func() {
+		if app.reload.tracer != nil {
+			panic("credo: App.UseReloadTracer called twice; install one tracer")
+		}
+		app.reload.tracer = t
+	})
+}
+
+// startReloadTrace calls the reload tracer and returns the reload's context
+// and the end function, nil when there is none or the tracer panicked.
+func (app *App) startReloadTrace(ctx context.Context) (reloadCtx context.Context, end func(config.ReloadResult, error)) {
+	t := app.reload.tracer
+	if t == nil {
+		return ctx, nil
+	}
+	defer func() {
+		if rvr := recover(); rvr != nil {
+			reloadCtx, end = ctx, nil
+			app.reloadTracerPanicked(ctx, rvr)
+		}
+	}()
+	reloadCtx, end = t(ctx)
+	if reloadCtx == nil {
+		reloadCtx = ctx
+	}
+	return reloadCtx, end
+}
+
+// endReloadTrace calls the reload tracer's end function.
+func (app *App) endReloadTrace(ctx context.Context, end func(config.ReloadResult, error), res config.ReloadResult, err error) {
+	defer func() {
+		if rvr := recover(); rvr != nil {
+			app.reloadTracerPanicked(ctx, rvr)
+		}
+	}()
+	end(res, err)
+}
+
+func (app *App) reloadTracerPanicked(ctx context.Context, rvr any) {
+	app.logger.LogAttrs(ctx, slog.LevelError, "credo: reload tracer panicked", slog.String("panic", fmt.Sprint(rvr)))
 }
 
 // tracerPanicked logs a panic recovered from the request tracer as a
