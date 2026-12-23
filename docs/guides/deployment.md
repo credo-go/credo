@@ -136,7 +136,7 @@ The listener is bound before the start phase — each component's `Start` in dep
 }
 ```
 
-An entry is `up` or `down`, and carries `error`, its cause text, only with `HealthConfig.ExposeErrors`; the cause always goes to the log, as `credo: health check failed` with `kind`, `check`, `error` and `latency`, whenever a `/ready` request finds the entry failing. A check that outlives `CheckTimeout` reports the time until the deadline. The top-level status is `up` (200) when every entry is up, `down` (503) when an entry that gates readiness is down, and `degraded` (200) when every gating entry is up and an optional one is not; during the drain `/ready` answers 503 `shutting_down`, whatever its entries show.
+An entry is `up` or `down`, and carries `error`, its cause text, only with `HealthConfig.ExposeErrors`; the cause always goes to the log, as `credo: health check failed` with `kind`, `check`, `error` and `latency`, once for each run that finds the entry failing. A check that outlives `CheckTimeout` reports the time until the deadline. The top-level status is `up` (200) when every entry is up, `down` (503) when an entry that gates readiness is down, and `degraded` (200) when every gating entry is up and an optional one is not; during the drain `/ready` answers 503 `shutting_down`, whatever its entries show.
 
 Every entry gates readiness unless its registration says otherwise. A dependency the instance can serve without — a cache, a search index, a third-party API — is reported with `credo.OptionalReadiness()`, on its binding or on the check:
 
@@ -259,6 +259,7 @@ Bind the admin group to a Unix socket or an internal host via `app.Host` / `Serv
 
 ## Checklist
 
+- An App reached without a proxy in front sets `server.read_timeout`, `server.write_timeout` and `server.idle_timeout`, which are off by default: `15s`, `30s` and `60s` suit an API; a route with long uploads or streams needs more, and the values hold for the whole server.
 - `TimeoutStopSec` / `terminationGracePeriodSeconds` / `docker stop --time` > `WithShutdownTimeout`.
 - `ExecReload` (or the container equivalent) sends `SIGHUP`; never use `SIGHUP` as the stop signal.
 - Runtime-changeable values live in the config file, not in `EnvironmentFile=`.

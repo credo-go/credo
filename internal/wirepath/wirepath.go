@@ -179,6 +179,16 @@ func SetPath(u *url.URL, wire string) error {
 	return nil
 }
 
+// Request returns the canonical form of a request's escaped path. An
+// absolute-form target may carry no path ("GET http://host"), which names the
+// root, as "http://host/" does (RFC 9110, section 4.2.3).
+func Request(path string) string {
+	if path == "" {
+		return "/"
+	}
+	return Canonical(path)
+}
+
 // MalformedEscape returns the index of the first percent sign in s that does
 // not start a "%XX" escape of two hexadecimal digits, or -1 when every
 // percent sign does.

@@ -182,6 +182,9 @@ func TestContractGuard_APIVersion(t *testing.T) {
 		{"header missing", "/g/data", "", http.StatusBadRequest},
 		{"path param allowed", "/g/v1/data", "", http.StatusOK},
 		{"path param not allowed", "/g/v9/data", "", http.StatusBadRequest},
+		{"header vouches for another path", "/g/v9/data", "1", http.StatusBadRequest},
+		{"header names another version", "/g/v1/data", "2", http.StatusBadRequest},
+		{"header and path agree", "/g/v1/data", "1", http.StatusOK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

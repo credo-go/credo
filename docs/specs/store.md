@@ -331,6 +331,8 @@ The curated `Limit(int)` and `Offset(int)` methods forward every value to Bun, w
 
 **Terminal methods** — `Scan`, `Count`, `Exists` and the generic `One[T]`/`All[T]`/`Page[T]`/`PageWithCount[T]` on `SelectQuery`, `Exec` on the write proxies — execute the query and return mapped errors. Driver errors become `store.Err*` sentinels as listed in [Error Mapping](#error-mapping), so callers branch with `errors.Is` without importing `database/sql` or driver-specific packages. `Update.Exec` and `Delete.Exec` do **not** convert "no rows affected" into `ErrNotFound` — callers must inspect `sql.Result` for that.
 
+`Exists` returns an error before any I/O for a model whose type implements `bun.BeforeSelectHook`: Bun does not run the hook for it, so a hook that hides rows would not apply. Name the table with `TableExpr` and state the conditions with `ApplyFilter`.
+
 `SelectQuery.Count` returns the number of rows the query returns without its `LIMIT` and `OFFSET`, the count `Page.Total` reports, through Bun's native `Count` on a query the wrapper can prove, and fails before I/O with `sqldb.ErrUnsupportedCountQuery` on any other; the [pagination spec](pagination.md#logical-total-and-supported-count-shapes) is its contract, including the rules that make a query unknown and `PageWithCount`, which pages it with the caller's count.
 
 **Typed terminals: `One[T]` / `All[T]`.** Two generic terminals (Go 1.27 concrete-type generic methods) return the queried type directly instead of scanning into a caller-provided destination. `T` drives both the table and the scan destination, so the query is built model-less and the terminal owns the destination:

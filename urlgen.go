@@ -48,7 +48,9 @@ func parsePathTemplate(pattern string) (*pathTemplate, error) {
 // check runs on the canonical form of the escaped value, exactly where
 // matching cuts: an escaped unreserved byte is the delimiter ("%2E" is "."),
 // an escaped reserved one is not (url.PathEscape spells ";" as "%3B", which
-// routes back), and a "%" delimiter is its "%25" unit.
+// routes back), and a "%" delimiter is its "%25" unit. A "." or ".." segment,
+// whatever it was joined from, is refused in the finished path: the router would
+// match it, but no client sends it.
 func (t *pathTemplate) build(values []string) (string, int, error) {
 	var b strings.Builder
 	consumed := 0
@@ -87,7 +89,14 @@ func (t *pathTemplate) build(values []string) (string, int, error) {
 		}
 		b.WriteString(wire)
 	}
-	return b.String(), consumed, nil
+	uri := b.String()
+	for seg := range strings.SplitSeq(uri, "/") {
+		if seg == "." || seg == ".." {
+			return "", consumed, fmt.Errorf("the path built, %q, has the segment %q, which a client removes before it sends "+
+				"the request (RFC 3986, section 5.2.4), so the URL would name another path", uri, seg)
+		}
+	}
+	return uri, consumed, nil
 }
 
 // escapeCatchAll percent-encodes a catch-all value segment by segment,

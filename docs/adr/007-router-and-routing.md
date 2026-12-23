@@ -91,6 +91,8 @@ Named routes generate URLs (`RouteInfo.BuildURI`, `RouteInfo.BuildURL`) instead 
 - _The host joined to the path_ (`acme.myapp.com/users/42`): it is not a URL, and a client resolves it as a relative path below the current one.
 - _`BuildURL(scheme string, params ...string)`_: it asks every caller for a scheme where a reference would do, and the route does not know whether TLS ends at the application or in front of it.
 
+**A path a client would change is an error.** The router matches `/wiki/../x` as received, but a browser resolves it to `/x` before it sends the request, so a link built from the value `../x` would name another route. `BuildURI` and `BuildURL` refuse a finished path with a `.` or `..` segment, as `StaticRoute.BuildURI` does.
+
 **A path that would read as a host is an error.** With `//host/path` as the form that carries a host, a result without a host must never begin with `//`: `/{path...}` given the value `/evil.example/x` would build `//evil.example/x`, which a client reads as the host `evil.example`, and a result that is documented as valid in a `Location` header would then be an open redirect built from a parameter value. `BuildURI`, and `BuildURL` of a route without a host, return an error when the path they built begins with `//` — the catch-all at the root with a value that begins with `/`, and a pattern that itself begins with `//`. Such a path cannot be written as a reference without a scheme and a host. `BuildURL` of a host-scoped route is unaffected: the host is written, so `//host//x` is the host and the path `//x`. Rejected:
 
 - _Returning the path as built_: the caller would have to know that one shape of value turns a path into a host, and check for it at every redirect.

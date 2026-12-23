@@ -50,6 +50,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -63,6 +67,7 @@ import (
 	"github.com/credo-go/credo/auth"
 	"github.com/credo-go/credo/auth/jwtauth"
 	"github.com/credo-go/credo/config"
+	"github.com/credo-go/credo/fault"
 	"github.com/credo-go/credo/middleware"
 	"github.com/credo-go/credo/validation"
 	"github.com/credo-go/credo/websocket"
@@ -115,6 +120,26 @@ func (c DatabaseConfig) DSN() string {
 // bound: the store is what the services take.
 var DatabaseSection = config.NewSection[DatabaseConfig]("databases.default")
 
+// AccountConfig holds the sign-in settings. Both values are secrets, so the
+// config file leaves them empty and the environment sets them.
+type AccountConfig struct {
+	// SigningKey signs the JWTs. Empty, the process makes a random key, and
+	// its tokens end with it.
+	SigningKey string
+	// DemoPassword is the demo user's password. Empty, nobody can sign in.
+	DemoPassword string
+}
+
+// Validate refuses a signing key short enough to guess.
+func (c *AccountConfig) Validate() error {
+	return validation.ValidateStruct(c,
+		validation.Field(&c.SigningKey, validation.When(c.SigningKey != "", validation.Length(32, 1024))),
+	)
+}
+
+// AccountSection names the sign-in section, which the composition root reads.
+var AccountSection = config.NewSection[AccountConfig]("account")
+
 // ---------------------------------------------------------------------------
 // Domain types
 // ---------------------------------------------------------------------------
@@ -124,6 +149,20 @@ type User struct {
 	ID    string `json:"id"`
 	Email string `json:"email"`
 	Role  string `json:"role"`
+}
+
+// LoginRequest is the request body for signing in.
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+// Validate implements validation.Validatable for auto-validation on BindBody.
+func (r *LoginRequest) Validate() error {
+	return validation.ValidateStruct(r,
+		validation.Field(&r.Email, validation.Required[string](), validation.Email()),
+		validation.Field(&r.Password, validation.Required[string]()),
+	)
 }
 
 // CreateTenantRequest is the request body for creating a tenant.
@@ -210,11 +249,23 @@ func (s *TenantStore) Shutdown(ctx context.Context) error {
 	return nil
 }
 
-// Save stores a tenant.
-func (s *TenantStore) Save(t Tenant) {
+// maxTenants bounds the in-memory store, which a client fills.
+const maxTenants = 1000
+
+// Insert stores a new tenant. Its errors say what is wrong without naming a
+// transport: the framework answers an already-exists fault with 409 and an
+// unavailable one with 503.
+func (s *TenantStore) Insert(t Tenant) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, taken := s.tenants[t.ID]; taken {
+		return fault.New(fault.KindAlreadyExists, "domain_taken")
+	}
+	if len(s.tenants) >= maxTenants {
+		return fault.New(fault.KindUnavailable, "tenant_limit_reached")
+	}
 	s.tenants[t.ID] = t
+	return nil
 }
 
 // All returns every stored tenant.
@@ -245,15 +296,18 @@ func NewTenantService(store *TenantStore) *TenantService {
 
 // Create creates a new tenant.
 func (s *TenantService) Create(ctx context.Context, req *CreateTenantRequest) (*Tenant, error) {
+	domain := strings.ToLower(req.Domain) // a domain name ignores case
 	tenant := Tenant{
-		ID:        "tnnt_" + req.Domain,
+		ID:        "tnnt_" + domain,
 		Name:      req.Name,
-		Domain:    req.Domain,
+		Domain:    domain,
 		PlanID:    req.PlanID,
 		OwnerID:   req.OwnerID,
 		CreatedAt: time.Now(),
 	}
-	s.store.Save(tenant)
+	if err := s.store.Insert(tenant); err != nil {
+		return nil, fmt.Errorf("create tenant: %w", err)
+	}
 	// The record carries the request's request_id.
 	credo.Logger(ctx).InfoContext(ctx, "tenant created", "tenant_id", tenant.ID)
 	return &tenant, nil
@@ -299,13 +353,19 @@ func (r *UsageReporter) Run(ctx context.Context) error {
 // JWT helpers
 // ---------------------------------------------------------------------------
 
-// jwtSigningKey is the HMAC key for this example (use RSA/ECDSA in production).
-var jwtSigningKey = []byte("super-secret-key-change-in-production")
+// signingKey returns the configured HMAC key, or a random one for this process
+// (an application with several services uses RSA or ECDSA).
+func signingKey(cfg AccountConfig) []byte {
+	if cfg.SigningKey != "" {
+		return []byte(cfg.SigningKey)
+	}
+	return []byte(rand.Text() + rand.Text())
+}
 
-func newJWTAuthenticator() *jwtauth.Authenticator[User] {
+func newJWTAuthenticator(key []byte) *jwtauth.Authenticator[User] {
 	a, err := jwtauth.NewAuthenticator(jwtauth.Config[User]{
 		SigningMethod: "HS256",
-		SigningKey:    jwtSigningKey,
+		SigningKey:    key,
 		ParseClaims: func(claims jwtauth.Claims) (User, error) {
 			return User{
 				ID:    claims.Subject(),
@@ -339,7 +399,10 @@ func i18nConfig() credo.I18nConfig {
 			"domain_reserved":      "{{.field}} must not use a reserved domain",
 			"role_required":        "Your role does not allow this action",
 			"token_signing_failed": "The token could not be issued",
-			"tenant_create_failed": "The tenant could not be created",
+			"invalid_credentials":  "The email or the password is wrong",
+			"login_disabled":       "Sign-in is disabled",
+			"domain_taken":         "A tenant with this domain exists",
+			"tenant_limit_reached": "No more tenants can be created",
 			"tenant_list_failed":   "The tenants could not be listed",
 		},
 		Fields: credo.I18nFields{
@@ -355,25 +418,47 @@ func i18nConfig() credo.I18nConfig {
 // Handlers
 // ---------------------------------------------------------------------------
 
-func loginHandler(c *credo.Context) error {
-	// In production, validate credentials against a database.
-	// This stub issues a JWT for demonstration purposes.
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"sub":   "usr_1234",
-		"email": "admin@example.com",
-		"role":  "admin",
-		"exp":   time.Now().Add(24 * time.Hour).Unix(),
-		"iat":   time.Now().Unix(),
-	})
-	signed, err := token.SignedString(jwtSigningKey)
-	if err != nil {
-		return credo.NewHTTPError(http.StatusInternalServerError, "token_signing_failed").
-			WithInternal(err)
+// demoEmail is the one user of this example.
+const demoEmail = "admin@example.com"
+
+// loginHandler signs the demo user in. An application looks the user up, checks
+// a password hash (argon2id, bcrypt), and limits the attempts, with
+// middleware/ratelimit for one.
+func loginHandler(cfg AccountConfig, key []byte) credo.Handler {
+	password := sha256.Sum256([]byte(cfg.DemoPassword))
+	return func(c *credo.Context) error {
+		if cfg.DemoPassword == "" {
+			return credo.NewHTTPError(http.StatusServiceUnavailable, "login_disabled").
+				WithInternal(errors.New("account.demo_password is empty; set CREDO_ACCOUNT__DEMO_PASSWORD"))
+		}
+		var req LoginRequest
+		if err := c.Request().BindBody(&req); err != nil {
+			return err
+		}
+		given := sha256.Sum256([]byte(req.Password))
+		// Both are compared, so the answer's time does not tell which was wrong.
+		match := subtle.ConstantTimeCompare(given[:], password[:]) & subtle.ConstantTimeCompare([]byte(req.Email), []byte(demoEmail))
+		if match != 1 {
+			return credo.NewHTTPError(http.StatusUnauthorized, "invalid_credentials")
+		}
+
+		token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+			"sub":   "usr_1234",
+			"email": demoEmail,
+			"role":  "admin",
+			"exp":   time.Now().Add(24 * time.Hour).Unix(),
+			"iat":   time.Now().Unix(),
+		})
+		signed, err := token.SignedString(key)
+		if err != nil {
+			return credo.NewHTTPError(http.StatusInternalServerError, "token_signing_failed").
+				WithInternal(err)
+		}
+		return c.Response().JSON(http.StatusOK, map[string]string{
+			"token": signed,
+			"type":  "Bearer",
+		})
 	}
-	return c.Response().JSON(http.StatusOK, map[string]string{
-		"token": signed,
-		"type":  "Bearer",
-	})
 }
 
 func meHandler(c *credo.Context) error {
@@ -393,8 +478,7 @@ func createTenantHandler(svc *TenantService) credo.Handler {
 
 		tenant, err := svc.Create(c.Context(), &req)
 		if err != nil {
-			return credo.NewHTTPError(http.StatusInternalServerError, "tenant_create_failed").
-				WithInternal(err)
+			return err // a fault carries its status and code; any other error is a 500
 		}
 
 		return c.Response().JSON(http.StatusCreated, tenant)
@@ -425,17 +509,30 @@ func adminDashboardHandler(c *credo.Context) error {
 	})
 }
 
-// echoHandler echoes every WebSocket message back until the client closes.
+// echoIdleLimit ends a connection whose client neither sends nor reads.
+const echoIdleLimit = time.Minute
+
+// echoHandler echoes every WebSocket message back until the client closes or
+// stays idle.
 func echoHandler(_ *credo.Context, conn *websocket.Conn) error {
 	for {
-		typ, payload, err := conn.Read(conn.Context())
-		if err != nil {
-			return err
-		}
-		if err := conn.Write(conn.Context(), typ, payload); err != nil {
+		if err := echoOnce(conn); err != nil {
 			return err
 		}
 	}
+}
+
+func echoOnce(conn *websocket.Conn) error {
+	ctx, cancel := context.WithTimeout(conn.Context(), echoIdleLimit)
+	defer cancel()
+	typ, payload, err := conn.Read(ctx)
+	if err == nil {
+		err = conn.Write(ctx, typ, payload)
+	}
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "idle"}
+	}
+	return err
 }
 
 // requireRole creates middleware that checks the user's role.
@@ -464,6 +561,8 @@ func requireRole(role string) credo.Middleware {
 // role. Its routes call no service.
 type accountModule struct {
 	api *credo.Group // the authenticated API group run() builds
+	cfg AccountConfig
+	key []byte // signs the tokens the group checks
 }
 
 // Services registers nothing, since the module provides no service. A module
@@ -473,7 +572,7 @@ func (accountModule) Services(*credo.App) {}
 // Handlers registers the module's routes.
 func (m accountModule) Handlers(app *credo.App) {
 	// Public route (no token required).
-	app.POST("/auth/login", loginHandler).Name("auth.login")
+	app.POST("/auth/login", loginHandler(m.cfg, m.key)).Name("auth.login")
 
 	// Authenticated route (the API group's JWT check).
 	m.api.GET("/me", meHandler).Name("user.me")
@@ -602,15 +701,20 @@ func run() error {
 
 	// The authenticated API group the account and tenants modules serve
 	// under: every route in it requires a JWT bearer token.
+	accountCfg, err := app.GetConfig(AccountSection)
+	if err != nil {
+		return fmt.Errorf("account config: %w", err)
+	}
+	key := signingKey(accountCfg)
 	api := app.Group("/api/v1")
-	api.Middleware(auth.Middleware[User](newJWTAuthenticator()))
+	api.Middleware(auth.Middleware[User](newJWTAuthenticator(key)))
 
 	// 4. The features, as modules. One UseModules call runs every module's
 	// Services, in order, then every module's Handlers, so the first Resolve
 	// comes after every registration and the Finalize it triggers sees the
 	// whole graph. UseModules is called once: every module goes to this call.
 	app.UseModules(
-		accountModule{api: api},
+		accountModule{api: api, cfg: accountCfg, key: key},
 		tenantsModule{api: api},
 		&realtimeModule{},
 	)

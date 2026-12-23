@@ -357,6 +357,30 @@ func TestSelectQuery_Count(t *testing.T) {
 	}
 }
 
+// Bun runs no BeforeSelect hook for Exists, so a model with one is refused and
+// its conditions are stated with ApplyFilter.
+func TestSelectQuery_ExistsRefusesASelectHook(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	if _, err := db.Conn(ctx).NewCreateTable().Model((*countHookItem)(nil)).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	row := countItem{ID: 1, Tenant: "b", Grp: "g", Name: "n"} // hidden by the hook
+	if _, err := db.Insert(&row).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := db.Select((*countHookItem)(nil)).Exists(ctx)
+	if ok || err == nil || !strings.Contains(err.Error(), "countHookItem implements BeforeSelectHook") || !strings.Contains(err.Error(), "ApplyFilter") {
+		t.Errorf("Exists = %v, %v; want an error naming the hook and the remedy", ok, err)
+	}
+	for tenant, want := range map[string]bool{"a": false, "b": true} {
+		ok, err = db.Select().TableExpr("credo_count_items AS ci").ApplyFilter(tenantScope(tenant)).Exists(ctx)
+		if err != nil || ok != want {
+			t.Errorf("tenant %s: Exists = %v, %v; want %v", tenant, ok, err, want)
+		}
+	}
+}
+
 func TestSelectQuery_Exists(t *testing.T) {
 	db := openTestDB(t)
 	createUsersTable(t, db)

@@ -36,6 +36,17 @@ The `v0.1.0` section records the initial public development baseline; it was not
 - The `WithHTTPRedirect` listener closes each connection after its response, bounds reading and writing at 10 seconds, and holds the drain for one second at most.
 - A WebSocket connection ends within 5 seconds of its handler's return, or half of a drain's remaining budget, whatever its peer leaves undone; a peer that announced a message and stopped could hold the socket and the shutdown.
 - **BREAKING (behavior): a `websocket.CloseError` a handler returns of its own is sent to the peer** with its code and reason; the connection stayed open.
+- `Min`, `Max` and `Between` fail for NaN, a form or query number must be finite, and `Required` fails for a zero `time.Time` that carries an offset.
+- An error in a config or `.env` file names the line and the kind of fault and quotes none of the file, which could put a secret in the log.
+- **BREAKING (behavior): on a route with a `version` parameter, `ContractGuard` judges that parameter**, and refuses a version header that differs from it; the header alone decided.
+- **BREAKING (behavior): `BuildURI` and `BuildURL` refuse a path with a `.` or `..` segment**, which a browser resolves to another route.
+- **BREAKING (behavior): `SelectQuery.Exists` returns an error for a model with a `BeforeSelect` hook**, which Bun does not run for it, so rows the hook hides were reported.
+
+### Fixed
+
+- `Response.JSON` and `Response.XML` send the status with the body's first byte, so a value that cannot be encoded is a 500, not an empty 200. An error whose details cannot be encoded is sent without them.
+- A request target without a path (`GET http://host`) is matched as `/`; it was a 500.
+- A failing health check is logged once per run, and a client that disconnects from `/ready` or `/health` no longer logs every check as failed.
 
 ## [0.28.0] - 2026-12-23
 

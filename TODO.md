@@ -896,4 +896,5 @@ SSE is a separate deferred transport; it is not folded into the WebSocket packag
   - [ ] `internal/wirepath`: `Canonical` is idempotent and never decodes a reserved character or `%`; `Escape(Canonical(p))` canonicalizes back to `Canonical(p)`; `CandidateEnd` never cuts inside an escape; `SetPath` leaves `Path` and `RawPath` consistent
   - [ ] `middleware.Rewrite` and the router agree on the canonical path a `From` pattern matches
   - [ ] Seed corpora from the regressions already pinned by tests (`%3B` against `;`, `%2F` inside a segment, `%252F`, invalid UTF-8 captures), run in CI for a bounded time per target
+- [ ] **Second security review**: the leads the review of 2026-12 noted and did not trace, in the packages it read least (`store/sqldb`, `cache`, `store/pglisten`, the worker engine)
 - [x] Benchmark suite for hot paths (router match, context allocation, DI resolve) — 34 benchmarks across 8 files: root `benchmark_test.go` (ServeHTTP static/param/JSON/middleware/parallel, exercising the router and the context pool), `internal/di` (Resolve variants), `internal/radix`, `middleware`, `validation`, i18n

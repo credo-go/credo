@@ -72,6 +72,10 @@ type Response struct {
 	// envelope bypass.
 	exemptJSON bool
 
+	// pendingStatus is the status the first body byte commits while encode
+	// runs, else 0.
+	pendingStatus int
+
 	// envelopeBypassed is true after a body-carrying JSON write outside
 	// Context.Render; read by the debug-mode envelope-bypass diagnostic.
 	envelopeBypassed bool
@@ -171,7 +175,11 @@ func (r *Response) Write(b []byte) (int, error) {
 		return 0, http.ErrHijacked
 	}
 	if !r.committed {
-		r.WriteHeader(http.StatusOK)
+		if r.pendingStatus != 0 {
+			r.WriteHeader(r.pendingStatus)
+		} else {
+			r.WriteHeader(http.StatusOK)
+		}
 	}
 	n, err := r.ResponseWriter.Write(b)
 	r.size += int64(n)
@@ -342,6 +350,12 @@ func bodilessStatus(code int) bool {
 // ("http: request method or response status code does not allow body") after
 // the header is already committed, surfacing as a spurious error the pipeline
 // can no longer render.
+//
+// The status is sent with the first byte of the body. A value that cannot be
+// encoded (NaN, invalid UTF-8, a failing MarshalJSON) therefore leaves the
+// response uncommitted, and the returned error becomes an error response. The
+// encoder writes in pieces of a few KiB: a fault after the first piece leaves a
+// body cut short, and the error is logged.
 func (r *Response) JSON(code int, v any) error {
 	if bodilessStatus(code) {
 		r.WriteHeader(code)
@@ -353,8 +367,18 @@ func (r *Response) JSON(code int, v any) error {
 		r.envelopeBypassed = true
 	}
 	r.Header().Set("Content-Type", "application/json; charset=utf-8")
-	r.WriteHeader(code)
-	return jsonv2.MarshalWrite(r, v, r.app.jsonOptions())
+	return r.encode(code, func() error { return jsonv2.MarshalWrite(r, v, r.app.jsonOptions()) })
+}
+
+// encode runs marshal, which writes a body to r, and sends code with the
+// body's first byte. A value that cannot be encoded therefore leaves the
+// response uncommitted, unless the encoder had already written a part of it,
+// and the error still becomes an error response.
+func (r *Response) encode(code int, marshal func() error) error {
+	checkWriteHeaderCode(code)
+	r.pendingStatus = code
+	defer func() { r.pendingStatus = 0 }()
+	return marshal()
 }
 
 // RenderOption attaches an optional envelope side channel — a message key or
@@ -518,8 +542,7 @@ func (r *Response) XML(code int, v any) error {
 		return nil
 	}
 	r.Header().Set("Content-Type", "application/xml; charset=utf-8")
-	r.WriteHeader(code)
-	return xml.NewEncoder(r).Encode(v)
+	return r.encode(code, func() error { return xml.NewEncoder(r).Encode(v) })
 }
 
 // NoContent sends a response with no body.

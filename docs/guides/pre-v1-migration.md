@@ -22,6 +22,9 @@ Each row is one change since v0.28.0: the old call or behavior, then what the ne
 | A `Content-Type` a handler or middleware set reached the error body a custom renderer returned | Set it in the renderer. Compiles unchanged. |
 | A request had the whole shutdown budget | It has three quarters of `WithShutdownTimeout` (or of the `Shutdown` context's deadline) and is cancelled then. Raise the timeout to 4/3 of the slowest request. Compiles unchanged. |
 | A handler returned a `websocket.CloseError` of its own to end without a close frame | The peer receives its code and reason. Return nil for 1000. Compiles unchanged. |
+| `Exists` on a model with a `BeforeSelect` hook | `db.Select().TableExpr("projects").ApplyFilter(forTenant(id)).Exists(ctx)`: name the table and state the hook's conditions. Compiles unchanged and returns an error. |
+| `BuildURI("../x")` built a path with a dot segment | It returns an error. Check the value before you build the link. Compiles unchanged. |
+| An `X-API-Version` header decided for `ContractGuard` on `/v{version}/…` | The path's version decides, and a header that differs is a 400. Compiles unchanged. |
 
 ## v0.28.0 at a glance
 

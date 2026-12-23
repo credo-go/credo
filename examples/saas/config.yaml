@@ -109,3 +109,12 @@ app:
   name: "My SaaS App"
   environment: "production"
   debug: false
+
+# ---------------------------------------------------------------------------
+# Account [user-read]
+# Sign-in. Both values are secrets: set them in the environment, not here.
+# ---------------------------------------------------------------------------
+account:
+  signing_key: ""                      # CREDO_ACCOUNT__SIGNING_KEY, 32 bytes or more; empty:
+                                       # a random key, so tokens end with the process
+  demo_password: ""                    # CREDO_ACCOUNT__DEMO_PASSWORD; empty: nobody can sign in

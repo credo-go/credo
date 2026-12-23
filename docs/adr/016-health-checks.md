@@ -100,7 +100,7 @@ The option changes readiness only. `Start` and `Shutdown` are unchanged, so an u
 **Negative:**
 
 - Gating by default can take a busy instance out of rotation when its bounded pool holds the readiness ping; the pool's size and `credo.OptionalReadiness()` answer it, and a ping outside the pool is deferred.
-- No result cache — a completed probe is run again by the next request. Overlapping requests share only the current in-flight execution.
+- No result cache — a completed probe is run again by the next request. Overlapping requests share only the current in-flight execution, which logs its own failure once.
 - No detailed liveness response body (only status). Keeps it minimal per K8s best practices.
 
 **Risks:**

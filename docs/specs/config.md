@@ -444,7 +444,7 @@ A config file, and a `LoadBytes` document, holds one value: JSON rejects trailin
 
 ## Error Handling Contract
 
-- **Config File Error**: I/O or syntax error in JSON/YAML (only if found), including a YAML file with more than one document (`yaml: a config file holds one document; found another after the first`).
+- **Config File Error**: I/O or syntax error in JSON/YAML (only if found). A syntax error names the file, the line and the kind of fault in the framework's words (`yaml: line 3: a tab in the indentation; indent with spaces`), and neither quotes the input nor wraps the parser's error, which does; the same holds for a line of a `.env` file. It includes a YAML file with more than one document (`yaml: a config file holds one document; found another after the first`).
 - **Missing Explicit Config Files**: `WithFiles` lists files of which none exists (`none of the specified config files were found: …`).
 - **Unsupported Format**: a config file whose extension, or a `LoadBytes` format, is neither JSON nor YAML (`unsupported format: …`).
 - **Conflicting Options**: `WithoutDotenv` + `WithDotenvPath`, rejected before any I/O.

@@ -44,7 +44,7 @@ func TestComponentLogger_DerivedOncePerUnit(t *testing.T) {
 	checks := app.lifecycle.readiness
 	for range 2 {
 		for _, c := range checks {
-			c.Probe.Run(t.Context(), time.Second)
+			c.Probe.Run(t.Context(), time.Second, nil)
 		}
 	}
 	if err := app.Shutdown(context.WithoutCancel(t.Context())); err != nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -361,6 +362,24 @@ func TestBindQuery_TypeMismatch_Reason(t *testing.T) {
 	app.ServeHTTP(w, r)
 
 	assertBindReason(t, w, "type_mismatch", "page")
+}
+
+func TestBindQuery_RefusesNonFiniteNumbers(t *testing.T) {
+	app := mustNew(t)
+	app.GET("/bind", func(ctx *credo.Context) error {
+		var q struct {
+			Amount float64 `query:"amount"`
+			Rate   float32 `query:"rate"`
+		}
+		return ctx.Request().BindQuery(&q)
+	})
+	for _, value := range []string{"NaN", "nan", "Inf", "-inf", "+Infinity"} {
+		for _, field := range []string{"amount", "rate"} {
+			w := httptest.NewRecorder()
+			app.ServeHTTP(w, httptest.NewRequest("GET", "/bind?"+field+"="+url.QueryEscape(value), nil))
+			assertBindReason(t, w, "type_mismatch", field)
+		}
+	}
 }
 
 func TestBindQuery_InvalidValue_Reason(t *testing.T) {

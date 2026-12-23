@@ -380,7 +380,18 @@ func (q *SelectQuery) Count(ctx context.Context) (int, error) {
 
 // Exists executes the query and returns true if at least one row matches.
 // Driver errors are mapped to store.Err* sentinels.
+//
+// Bun does not run a model's BeforeSelect hook for it, so a query whose model
+// type implements bun.BeforeSelectHook returns an error before any I/O: a hook
+// that hides rows, a tenant scope for one, would otherwise not apply. State the
+// hook's conditions with [SelectQuery.ApplyFilter] on a query without the model.
 func (q *SelectQuery) Exists(ctx context.Context) (bool, error) {
+	source := q.prepareTerminal(ctx)
+	if hookType := beforeSelectHookType(source); hookType != "" {
+		return false, fmt.Errorf("sqldb: Exists cannot answer for this query: its model type %s implements BeforeSelectHook, "+
+			"which Bun runs for a select and not for Exists; name the table with TableExpr and add the hook's conditions with ApplyFilter",
+			hookType)
+	}
 	ctx, release, err := q.state.takeTurn(ctx, "SelectQuery.Exists")
 	if err != nil {
 		return false, err

@@ -39,7 +39,7 @@ func TestProbeRun_NonCooperativeCheckTimesOut(t *testing.T) {
 		resultCh := make(chan Result, 1)
 		start := time.Now()
 		go func() {
-			resultCh <- probe.Run(t.Context(), probeTestTimeout)
+			resultCh <- probe.Run(t.Context(), probeTestTimeout, nil)
 		}()
 
 		<-started
@@ -125,7 +125,7 @@ func TestProbeRun_LateSuccessDoesNotReplaceTimeout(t *testing.T) {
 
 		firstCh := make(chan Result, 1)
 		go func() {
-			firstCh <- probe.Run(t.Context(), probeTestTimeout)
+			firstCh <- probe.Run(t.Context(), probeTestTimeout, nil)
 		}()
 		<-started
 		synctest.Sleep(probeTestTimeout)
@@ -139,7 +139,7 @@ func TestProbeRun_LateSuccessDoesNotReplaceTimeout(t *testing.T) {
 		synctest.Wait()
 		requireProbeFailure(t, first, context.DeadlineExceeded)
 
-		second := probe.Run(t.Context(), probeTestTimeout)
+		second := probe.Run(t.Context(), probeTestTimeout, nil)
 		requireProbeFailure(t, second, secondCause)
 		if got := calls.Load(); got != 2 {
 			t.Fatalf("check invocations = %d, want 2", got)
@@ -162,7 +162,7 @@ func TestProbeRun_ReleaseAllowsNewFlight(t *testing.T) {
 
 		firstCh := make(chan Result, 1)
 		go func() {
-			firstCh <- probe.Run(t.Context(), probeTestTimeout)
+			firstCh <- probe.Run(t.Context(), probeTestTimeout, nil)
 		}()
 		<-started
 		synctest.Sleep(probeTestTimeout)
@@ -171,7 +171,7 @@ func TestProbeRun_ReleaseAllowsNewFlight(t *testing.T) {
 		releaseCheck()
 		synctest.Wait()
 
-		second := probe.Run(t.Context(), probeTestTimeout)
+		second := probe.Run(t.Context(), probeTestTimeout, nil)
 		if second.Status != "up" {
 			t.Fatalf("second flight status = %q, want up (cause: %v)", second.Status, second.Cause)
 		}
@@ -194,7 +194,7 @@ func TestProbeRun_PanicIsolatedAndReleasesFlight(t *testing.T) {
 			return Result{Status: "up"}
 		})
 
-		first := probe.Run(t.Context(), probeTestTimeout)
+		first := probe.Run(t.Context(), probeTestTimeout, nil)
 		if first.Status != "down" {
 			t.Fatalf("panic result status = %q, want down", first.Status)
 		}
@@ -207,7 +207,7 @@ func TestProbeRun_PanicIsolatedAndReleasesFlight(t *testing.T) {
 
 		// A completed flight is not a cache: once Run returns, the next call
 		// must start a fresh execution without needing scheduler settlement.
-		second := probe.Run(t.Context(), probeTestTimeout)
+		second := probe.Run(t.Context(), probeTestTimeout, nil)
 		if second.Status != "up" {
 			t.Fatalf("second flight status = %q, want up (cause: %v)", second.Status, second.Cause)
 		}
@@ -234,7 +234,7 @@ func TestProbeRun_ParentCancellationBoundsWait(t *testing.T) {
 		resultCh := make(chan Result, 1)
 		start := time.Now()
 		go func() {
-			resultCh <- probe.Run(waiterCtx, time.Hour)
+			resultCh <- probe.Run(waiterCtx, time.Hour, nil)
 		}()
 
 		<-started
@@ -270,9 +270,9 @@ func TestProbeRun_CanceledWaiterDoesNotCancelSharedFlight(t *testing.T) {
 		canceledCtx, cancel := context.WithCancel(t.Context())
 		firstResult := make(chan Result, 1)
 		secondResult := make(chan Result, 1)
-		go func() { firstResult <- probe.Run(canceledCtx, probeTestTimeout) }()
+		go func() { firstResult <- probe.Run(canceledCtx, probeTestTimeout, nil) }()
 		<-started
-		go func() { secondResult <- probe.Run(t.Context(), probeTestTimeout) }()
+		go func() { secondResult <- probe.Run(t.Context(), probeTestTimeout, nil) }()
 		synctest.Wait()
 
 		cancel()
@@ -303,9 +303,9 @@ func TestProbeRun_JoiningWaiterUsesItsOwnShorterTimeout(t *testing.T) {
 
 		firstResult := make(chan Result, 1)
 		secondResult := make(chan Result, 1)
-		go func() { firstResult <- probe.Run(t.Context(), 10*time.Second) }()
+		go func() { firstResult <- probe.Run(t.Context(), 10*time.Second, nil) }()
 		<-started
-		go func() { secondResult <- probe.Run(t.Context(), 2*time.Second) }()
+		go func() { secondResult <- probe.Run(t.Context(), 2*time.Second, nil) }()
 
 		synctest.Sleep(2 * time.Second)
 		requireProbeFailure(t, requireProbeResult(t, secondResult), context.DeadlineExceeded)
@@ -324,7 +324,7 @@ func TestProbeRun_CauseTextPanicIsIsolated(t *testing.T) {
 		return Result{Status: "down", Cause: &panicTextError{}}
 	})
 
-	result := probe.Run(t.Context(), probeTestTimeout)
+	result := probe.Run(t.Context(), probeTestTimeout, nil)
 	if result.Status != "down" || !strings.Contains(result.Error, "error text exploded") {
 		t.Fatalf("result = %#v, want recovered Cause.Error panic", result)
 	}
@@ -340,11 +340,11 @@ func TestProbeRun_BlockingCauseTextIsBoundedAndShared(t *testing.T) {
 		})
 
 		firstResult := make(chan Result, 1)
-		go func() { firstResult <- probe.Run(t.Context(), probeTestTimeout) }()
+		go func() { firstResult <- probe.Run(t.Context(), probeTestTimeout, nil) }()
 		synctest.Sleep(probeTestTimeout)
 		requireProbeFailure(t, requireProbeResult(t, firstResult), context.DeadlineExceeded)
 
-		second := probe.Run(t.Context(), probeTestTimeout)
+		second := probe.Run(t.Context(), probeTestTimeout, nil)
 		requireProbeFailure(t, second, context.DeadlineExceeded)
 		if got := calls.Load(); got != 1 {
 			t.Fatalf("check invocations = %d, want one flight blocked in Cause.Error", got)
@@ -370,7 +370,7 @@ func runProbeWaiters(ctx context.Context, probe *Probe, count int, timeout time.
 	results := make(chan Result, count)
 	for range count {
 		go func() {
-			results <- probe.Run(ctx, timeout)
+			results <- probe.Run(ctx, timeout, nil)
 		}()
 	}
 	return results

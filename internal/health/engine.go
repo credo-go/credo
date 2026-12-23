@@ -53,12 +53,18 @@ type Engine struct {
 	liveness  []namedCheck
 	readiness []namedCheck
 	timeout   time.Duration
+	failed    func(kind string, result CheckResult)
 }
 
 // NewEngine creates an Engine with the given per-check timeout.
 func NewEngine(timeout time.Duration) *Engine {
 	return &Engine{timeout: timeout}
 }
+
+// OnFailure sets the function called once for each run of a check that fails,
+// with the kind "liveness" or "readiness". It is set before the first check
+// runs and is called from any goroutine.
+func (e *Engine) OnFailure(failed func(kind string, result CheckResult)) { e.failed = failed }
 
 // SetTimeout replaces the per-check timeout. The root sets it when the
 // endpoints are mounted, which may come after the first check is added.
@@ -130,7 +136,7 @@ func titleWord(value string) string {
 func (e *Engine) CheckLiveness(ctx context.Context) (string, []CheckResult) {
 	named, timeout := e.snapshotLiveness()
 	scheduled := scheduleNamedChecks(named)
-	results := checkResults(runChecks(ctx, scheduled, timeout))
+	results := checkResults(e.runChecks(ctx, "liveness", scheduled, timeout))
 	return aggregateStatus(results), results
 }
 
@@ -181,7 +187,12 @@ func (e *Engine) CheckReadiness(ctx context.Context, contributedFn ReadinessFunc
 		})
 	}
 
-	checks := checkResults(runChecks(ctx, scheduled, timeout))
+	if e.failed != nil {
+		for _, failure := range configFailures {
+			e.failed("readiness", failure)
+		}
+	}
+	checks := checkResults(e.runChecks(ctx, "readiness", scheduled, timeout))
 	checks = append(checks, configFailures...)
 	return readinessStatus(checks), checks
 }
@@ -241,8 +252,9 @@ func configurationFailureName(kind string, index int) string {
 // immutable Probe results; only these bounded collector goroutines write their
 // dedicated result indexes, so a late callback cannot race with or mutate a
 // response that already timed out.
-func runChecks(
+func (e *Engine) runChecks(
 	ctx context.Context,
+	kind string,
 	checks []scheduledCheck,
 	timeout time.Duration,
 ) []scheduledResult {
@@ -260,7 +272,11 @@ func runChecks(
 			results[index] = scheduledResult{
 				name:     check.name,
 				optional: check.optional,
-				result:   check.probe.Run(ctx, timeout),
+				result: check.probe.Run(ctx, timeout, func(result Result) {
+					if e.failed != nil {
+						e.failed(kind, checkResult(scheduledResult{check.name, check.optional, result}))
+					}
+				}),
 			}
 		})
 	}
@@ -271,20 +287,24 @@ func runChecks(
 func checkResults(runResults []scheduledResult) []CheckResult {
 	results := make([]CheckResult, 0, len(runResults))
 	for _, result := range runResults {
-		status := result.result.Status
-		if status != "up" {
-			status = "down"
-		}
-		results = append(results, CheckResult{
-			Name:     result.name,
-			Status:   status,
-			Error:    result.result.Error,
-			Cause:    result.result.Cause,
-			Latency:  max(result.result.Latency, 0),
-			Optional: result.optional,
-		})
+		results = append(results, checkResult(result))
 	}
 	return results
+}
+
+func checkResult(result scheduledResult) CheckResult {
+	status := result.result.Status
+	if status != "up" {
+		status = "down"
+	}
+	return CheckResult{
+		Name:     result.name,
+		Status:   status,
+		Error:    result.result.Error,
+		Cause:    result.result.Cause,
+		Latency:  max(result.result.Latency, 0),
+		Optional: result.optional,
+	}
 }
 
 func failedResult(name string, cause error) CheckResult {

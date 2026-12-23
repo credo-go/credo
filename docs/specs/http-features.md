@@ -126,6 +126,7 @@ Recovery configuration applies to the request-execution callbacks — the reques
 | --- | --- |
 | Feature/handler panic before commitment | Classified as 500 through request recovery; the failed callback is never retried |
 | Error renderer or error-rendering extension fails before commitment | The callback-free framework default 500 body/encoder is used, honoring HEAD/body rules; the failing extension is not invoked recursively |
+| The error body cannot be encoded (invalid UTF-8 or NaN in its details, for one) | Logged at Error; the default envelope is written with the same status and code, without details and violations when it cannot be encoded either |
 | Locale detector panics or re-enters | Default locale cached and the request takes the 500 path ([detector contract](i18n.md#detector-contract)) |
 | The request tracer panics, or its end function | Request served untraced, framework `Error` diagnostic (`credo: request tracer panicked`) emitted; the response is not affected |
 | An observer panics after finalization | Completed response kept, framework `Error` diagnostic (`credo: observer panicked`) emitted, that observer skipped for the exchange; the observers after it run |

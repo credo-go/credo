@@ -156,7 +156,7 @@ func compileRules(rules []RewriteRule) []compiledRule {
 // so Path and RawPath stay consistent and an escaped slash stays data.
 func rewritePath(c *credo.Context, rules []compiledRule) error {
 	r := c.Request()
-	path := wirepath.Canonical(r.URL.EscapedPath())
+	path := wirepath.Request(r.URL.EscapedPath())
 	host := internalhost.NormalizeRequest(r.Host)
 
 	for i, rule := range rules {

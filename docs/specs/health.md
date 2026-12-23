@@ -139,7 +139,7 @@ Here `cache` was added with `credo.OptionalReadiness()`; without the option its 
 - Every readiness entry carries `status`, `up` or `down`, and `latency`, in Go duration text: the time its run took, or the time until the deadline for a check that timed out.
 - With `ExposeErrors`, a failing entry also carries `error`, its captured cause text. Liveness never carries per-check entries.
 
-Each failing entry is logged at Warn as `credo: health check failed` with `kind` (`liveness` or `readiness`), `check`, `error` and `latency`, whenever it fails — a failing optional entry while `/ready` answers 200 `degraded` included. The log carries the cause text whether or not `ExposeErrors` is set.
+Each run of a check that fails is logged once at Warn as `credo: health check failed` with `kind` (`liveness` or `readiness`), `check`, `error` and `latency`, however many requests share the run and whether or not the one that started it still waits — a failing optional entry while `/ready` answers 200 `degraded` included. A request whose client goes away before its answer says nothing about the checks: it ends as on any route (499) and logs no failure. The log carries the cause text whether or not `ExposeErrors` is set.
 
 ## Shutdown
 

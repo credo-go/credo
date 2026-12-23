@@ -144,7 +144,7 @@ func (app *App) dispatch(c *Context) error {
 	path := rctx.RoutePath
 	if path == "" {
 		path = r.URL.EscapedPath()
-		if canonical := wirepath.Canonical(path); canonical != path {
+		if canonical := wirepath.Request(path); canonical != path {
 			path = canonical
 			rctx.RoutePath = canonical
 			rctx.Canonical = true
@@ -730,7 +730,7 @@ func mountSourcePath(r *http.Request) string {
 	if rctx := getRouteContext(r); rctx != nil && rctx.RoutePath != "" {
 		return rctx.RoutePath
 	}
-	return wirepath.Canonical(r.URL.EscapedPath())
+	return wirepath.Request(r.URL.EscapedPath())
 }
 
 // mountRemainder returns the canonical wire path below the mount prefix, so
