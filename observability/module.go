@@ -63,9 +63,11 @@ type TracesConfig struct {
 	// forces it to be sampled.
 	PublicEndpoint bool
 
-	// RecordPath adds the path to a request's span, as url.path. It is off
-	// because a path holds the values of its route parameters; http.route has
-	// the pattern, and the access record has the path.
+	// RecordPath adds the path to a request's span, as url.path, and the URL
+	// without its query and user information to an outbound request's, as
+	// url.full. It is off because a path holds the values of its route
+	// parameters; http.route has the pattern, and the access record and the
+	// client's log line have the path.
 	RecordPath bool
 }
 
@@ -107,7 +109,8 @@ type MetricsConfig struct {
 // last run ends, whose span would be lost.
 //
 // The module binds trace.TracerProvider, metric.MeterProvider and
-// propagation.TextMapPropagator, the W3C trace context alone. With a
+// propagation.TextMapPropagator, the W3C trace context alone, and a
+// *[Transport] for outbound requests. With a
 // processor it also binds the *sdktrace.TracerProvider behind the interface,
 // a component whose Shutdown flushes the spans within the drain's deadline;
 // with metrics on, the *sdkmetric.MeterProvider in the same way and the
@@ -165,6 +168,7 @@ func (m *module) Services(app *credo.App) {
 	tracer := m.installTraces(app, propagator)
 	meter := m.installMetrics(app)
 	app.ProvideValue[propagation.TextMapPropagator](propagator)
+	app.ProvideValue(newTransport(tracer, meter, propagator, m.cfg.Traces.RecordPath))
 	if tracer == nil && meter == nil {
 		return
 	}

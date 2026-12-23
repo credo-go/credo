@@ -16,6 +16,9 @@ type Config struct {
     Metrics        MetricsConfig
 }
 
+type Transport struct{ /* … */ } // an http.RoundTripper
+func (t *Transport) With(base http.RoundTripper) *Transport
+
 func NewPoolMetrics(mp metric.MeterProvider, name string, stats func() sql.DBStats) (*PoolMetrics, error)
 func NewCacheMetrics(mp metric.MeterProvider, name string, stats func() cache.Stats) (*CacheMetrics, error)
 ```
@@ -26,7 +29,7 @@ func NewCacheMetrics(mp metric.MeterProvider, name string, stats func() cache.St
 | `Sampler` | the SDK's | An `sdktrace.Sampler`. Nil keeps `OTEL_TRACES_SAMPLER`, else the caller's decision and every trace that begins here |
 | `PropagateOnly` | off | Passes a caller's trace on and records no span |
 | `PublicEndpoint` | off | Each request begins a trace of its own, linked to the caller's |
-| `RecordPath` | off | Adds `url.path` to a request's span |
+| `RecordPath` | off | Adds `url.path` to a request's span and `url.full`, without the query and user information, to an outbound request's |
 
 | `MetricsConfig` field | Default | Meaning |
 | --- | --- | --- |
@@ -46,6 +49,7 @@ func NewCacheMetrics(mp metric.MeterProvider, name string, stats func() cache.St
 | `trace.TracerProvider` | OpenTelemetry's no-op | no-op | an alias of the SDK's provider |
 | `*sdktrace.TracerProvider` | — | — | bound, the component `otel.tracer_provider` |
 | `propagation.TextMapPropagator` | W3C trace context | same | same |
+| `*observability.Transport` | sends only | writes the caller's `traceparent` | a span per outbound request |
 | Request tracer | — | reads `traceparent` | a span per request |
 | Run tracer | — | — | a span per scheduled run |
 | Log handler | — | yes | yes |
@@ -56,6 +60,7 @@ func NewCacheMetrics(mp metric.MeterProvider, name string, stats func() cache.St
 | `metric.MeterProvider` | OpenTelemetry's no-op | an alias of the SDK's provider |
 | `*sdkmetric.MeterProvider` | — | bound, the component `otel.meter_provider` |
 | `*prometheus.Registry` | — | bound: the module's own, with the collectors of the Go runtime and the process |
+| `*observability.Transport` | — | the histogram of outbound requests |
 | Observer | — | the request histogram |
 | Run tracer | — | the run histogram |
 | `GET` and `HEAD` on `Path` | — | the registry |
@@ -96,6 +101,16 @@ A sampler sees the attributes set at the start. A status of 500 or more sets the
 
 **Long exchanges.** A WebSocket connection or a streamed response is one span, exported when it ends.
 
+## The Outbound Request Span
+
+The module binds a `*observability.Transport`, an `http.RoundTripper` for `httpclient.WithBaseTransport` or any `http.Client`. It sends through `http.DefaultTransport`; `With(base)` returns one that sends through `base`. It opens a client span per request it is given, a child of the span in the request's context, so each attempt of a retry and each hop of a redirect has its own. The request's `traceparent` is written from it, on a copy of the request.
+
+Its name is the method, `HTTP` for one outside the known ones. Its attributes are `http.request.method`, `server.address`, `server.port` (the scheme's own when the URL names none), `http.response.status_code` and, for a status from 400 on or a failure, `error.type`: the status, `timeout`, `canceled` or `_OTHER`. An `error.type` other than `canceled` sets the error status, without a description. With `RecordPath` it also has `url.full`, without the query, the fragment and the user information. The path is otherwise on the client's log line, which has the `trace_id` of the span the call was made in.
+
+The span ends when the response's headers have arrived, as the client's log line does. A body that is read slowly, or never closed, changes neither.
+
+With tracing and metrics off the request is sent as it is. The zero `Transport` only sends.
+
 ## The Run Span
 
 Each run of a scheduled worker is a trace of its own: a root span named after the worker, with `credo.worker.run_id` and, unless the run is the one of `RunOnStart`, `credo.worker.scheduled_at` (RFC 3339). A failed run has the error status and an `error.type`: `timeout` for `ErrWorkerRunTimeout`, the code of a `fault.Error`, the kind of another `fault.Provider`, else `_OTHER`. A run that the shutdown cut short is no failure. A continuous worker has no span.
@@ -111,6 +126,7 @@ The names are OpenTelemetry's. The registry has them in Prometheus's form: `http
 | Instrument | Kind | Attributes |
 | --- | --- | --- |
 | `http.server.request.duration` | histogram, s | `http.request.method`, `http.response.status_code`, `url.scheme`; `http.route` when a route matched; `error.type` as on the span |
+| `http.client.request.duration` | histogram, s | the attributes of the [outbound request's span](#the-outbound-request-span) without `url.full` |
 | `credo.worker.run.duration` | histogram, s | `credo.worker.name`; `error.type` for a failed run |
 | `credo.worker.status` | 1 or 0 | `credo.worker.name`, `credo.worker.status`: one series per status, 1 for the current one |
 | `credo.worker.restarts` | counter | `credo.worker.name`, continuous workers |
@@ -140,7 +156,7 @@ The name is `db.client.connection.pool.name` and `credo.cache.name`. The two nam
 
 ## What a Span Does Not Carry
 
-The module's spans hold no error text, panic value, query, body, header other than the host and the user agent, route parameter value or caller's trace state (a continued trace passes its own on, as W3C requires). The provider does not record the value of a panic that passes through a span's deferred `End`, which the SDK does by default. A value the client chose is cut at 1 KiB and made valid UTF-8, which OTLP's strings are. A metric has no value the client chose at all.
+The module's spans hold no error text, panic value, query, body, header other than the host and the user agent, route parameter value or caller's trace state (a continued trace passes its own on, as W3C requires). The provider does not record the value of a panic that passes through a span's deferred `End`, which the SDK does by default. A value the client chose is cut at 1 KiB and made valid UTF-8, which OTLP's strings are. A metric has no value the client chose, with one exception an application makes itself: `server.address` of an outbound request to a URL that came from a client, such as a webhook's. Give the client that calls those a transport of its own.
 
 ## Log Records
 

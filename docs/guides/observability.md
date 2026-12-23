@@ -66,6 +66,26 @@ Pass on the `ctx` that `Start` returns: it makes the next span a child of this o
 
 A continuous worker and a component have no span to start from. They open one for each unit of work in the same way.
 
+## Outbound Requests
+
+The module binds a transport that opens a span for each request it sends and passes the trace on in the `traceparent` header. Take it where you build the client:
+
+```go
+func NewBilling(tr *observability.Transport, logger *slog.Logger) *Billing {
+    return &Billing{http: httpclient.New(
+        httpclient.WithBaseTransport(tr),
+        httpclient.WithLogging(logger),
+        httpclient.WithRetry(),
+    )}
+}
+```
+
+Send the request with the `ctx` your method was given (`http.NewRequestWithContext`), or the span has no parent. A retried call shows one span per attempt. With metrics on, `http_client_request_duration_seconds` has the latency and the errors of each server you call.
+
+- A client with a transport of its own, for its certificates or its proxy: `tr.With(base)`.
+- A server of someone else's gets the `traceparent` too. It names a trace and holds no data; build that client without the transport if it should not.
+- URLs that clients gave you, such as webhooks: build that client without the transport as well. Each host would be a series of the metric.
+
 ## What a Span Does Not Carry
 
 Spans are sent to a system that your log records may never reach. The module's own therefore hold no error text, query, body or path: a failed request shows its status and its error code, and the message is on the log record with the same `trace_id`.

@@ -21,11 +21,11 @@ It is built as a **composable `http.RoundTripper` chain**, not a custom client i
 1. **One factory, stdlib shape**: `New(opts...) *http.Client`. No custom `Get`/`Post` wrapper methods, no new request type.
 2. **Safe-by-default retry**: full-jitter exponential backoff for idempotent methods on transport errors and 5xx ([retry semantics](#retry-semantics)).
 3. **Structured outbound logging**: one `slog` line per attempt, with secrets redacted ([logging semantics](#logging-semantics)).
-4. **Composability**: each transport is exported (`NewRetryTransport`, `NewLoggingTransport`) for use on existing clients, and a tracing transport is the base transport ([trace propagation](#trace-propagation)).
+4. **Composability**: each transport is exported (`NewRetryTransport`, `NewLoggingTransport`) for use on existing clients, and the observability module's transport is the base transport ([trace propagation](#trace-propagation)).
 
 ## Non-Goals (deliberate)
 
-- **No trace propagation of its own** — no `traceparent` written, no span created: the observability module's OpenTelemetry transport does both, passed with `WithBaseTransport` ([ADR-014](../adr/014-observability.md#the-telemetry-seams-v1-freezes)).
+- **No trace propagation of its own** — no `traceparent` written, no span created: the observability module's `Transport` does both, passed with `WithBaseTransport` ([ADR-014](../adr/014-observability.md#the-telemetry-seams-v1-freezes)).
 - **No circuit breaker** — deferred until an application needs one; the core stays lean.
 - **No `app.HTTPClient()` sugar** — plain DI registration ([decision 7](#design-decisions)).
 - **No request hedging, no per-attempt timeout option** — `http.Client.Timeout` bounds the _total_ call including retries; per-call deadlines come from the request context.
@@ -124,7 +124,7 @@ Levels follow the access-log convention: `Error` for transport errors and 5xx, `
 
 ### Trace propagation
 
-The package writes no `traceparent` and creates no span. Tracing an outbound call is the observability module's OpenTelemetry transport, passed with `WithBaseTransport`: inside retry and logging, each attempt gets a span of its own, a child of the request context's span, and carries its `traceparent`. With propagation configured and nothing exported, OpenTelemetry's no-op tracer returns the parent's span context unchanged, so outbound calls still continue the inbound trace. One transport writes the header, so two propagators never disagree on the request's parent.
+The package writes no `traceparent` and creates no span. Tracing an outbound call is the observability module's [`Transport`](observability.md#the-outbound-request-span), passed with `WithBaseTransport`: inside retry and logging, each attempt gets a span of its own, a child of the request context's span, and carries its `traceparent`. With `PropagateOnly` it opens no span and writes the inbound trace on the outbound call. One transport writes the header, so two propagators never disagree on the request's parent.
 
 ## Design Decisions
 
